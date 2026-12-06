@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Ket Code</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- connect-src allows the offline voice model download (huggingface) and its wasm runtime
+     (jsdelivr); the main-process network guard still blocks both until the user consents. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://cdn.jsdelivr.net https://sapi.ipify.org">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="mascot.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="app.js"></script>
+</body></html>

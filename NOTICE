@@ -1,0 +1,18 @@
+KetCode V4 — third-party notices
+================================
+
+This product is a clean-room implementation for Aniket. It contains no code from
+any other product. The AI provider protocols it speaks (OpenAI, Anthropic, Google
+Gemini HTTP APIs) are used only as documented public HTTP interfaces.
+
+This app is licensed under the Apache License 2.0 (see LICENSE).
+
+Electron (https://www.electronjs.org) — MIT — © OpenJS Foundation and contributors
+React (https://react.dev) — MIT — © Meta Platforms, Inc. and affiliates
+esbuild (https://esbuild.github.io) — MIT — © Evan Wallace
+vitest (https://vitest.dev) — MIT — © Vitest contributors
+electron-builder (https://www.electron.build) — MIT — © electron-builder contributors
+
+Mascot "ket_mascot_original.png" — Aniket's original artwork, used unchanged.
+
+Engineering references (design study, not copied wholesale): OpenMausBot (Apache-2.0, github.com/milind-soni/OpenMausBot) and Quill (Aniket's local project) informed the checkpoint, budget, and agent-lifecycle designs.

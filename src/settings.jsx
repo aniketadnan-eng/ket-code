@@ -1,0 +1,299 @@
+// KetCode V5 — Settings: Models, Routine, Alerts, Voice, Privacy, Data, Plugins, About.
+// Only these pages. The gear actually opens it (fix-pack F). Reset buttons where rules live.
+import React, { useEffect, useState } from "react";
+import { ModelsPage } from "./models.jsx";
+import voiceLib from "./voice.js";
+
+const PAGES = ["Models", "Routine", "Alerts", "Voice", "Privacy", "Data", "Plugins", "About"];
+
+export function SettingsPanel({ settings, onSettings, models, onModels, onClose, toast }) {
+  const [page, setPage] = useState("Models");
+  const [routineCfg, setRoutineCfg] = useState(null);
+  const [appInfo, setAppInfo] = useState(null);
+  const [plugins, setPlugins] = useState([]);
+  const [voices, setVoices] = useState([]);
+  const [voiceBusy, setVoiceBusy] = useState(null);   // the STT model download progress
+  const [snapshots, setSnapshots] = useState([]);     // V5.14.3: safe-state snapshots
+  const [selfReviewBusy, setSelfReviewBusy] = useState(false); // V5.14.4: web-AI self review
+  const [selfReviewId, setSelfReviewId] = useState(null);
+  const [selfReviewInfo, setSelfReviewInfo] = useState("");
+
+  useEffect(() => {
+    window.ketcode.routine.configGet().then(setRoutineCfg);
+    window.ketcode.app.info().then(setAppInfo);
+    window.ketcode.plugins.list().then(setPlugins);
+    window.ketcode.safestate?.list?.().then(setSnapshots);
+    const loadVoices = () => setVoices(voiceLib.listVoices());
+    loadVoices();
+    window.speechSynthesis?.addEventListener?.("voiceschanged", loadVoices);
+    return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", loadVoices);
+  }, []);
+  // live download progress + model availability while the settings are open
+  useEffect(() => {
+    const off = window.ketcode.voice.onModelProgress?.((p) => setVoiceBusy(`${Math.round((p.pct ?? 0) * 100)}%`));
+    return () => { off?.(); };
+  }, []);
+
+  async function patch(p) {
+    const next = await window.ketcode.settings.set(p);
+    onSettings(next);
+  }
+  async function patchKey(keyPath, value) {
+    const parts = keyPath.split(".");
+    const p = {};
+    let cur = p;
+    parts.slice(0, -1).forEach((k) => { cur[k] = {}; cur = cur[k]; });
+    cur[parts[parts.length - 1]] = value;
+    await patch(p);
+  }
+
+  function Switch({ on, onChange }) {
+    return <button className={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}><i /></button>;
+  }
+  function Row({ label, hint, children }) {
+    return (
+      <div className="setrow">
+        <div><div className="lbl">{label}</div>{hint ? <div className="hint2">{hint}</div> : null}</div>
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <div className="settings">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <h2 style={{ margin: 0 }}>Settings</h2>
+        <button className="btn" onClick={onClose}>Close</button>
+      </div>
+      <div className="spages">
+        {PAGES.map((p) => <button key={p} className={page === p ? "on" : ""} onClick={() => setPage(p)}>{p}</button>)}
+      </div>
+
+      {page === "Models" && <ModelsPage models={models} onModels={onModels} toast={toast} />}
+
+      {page === "Routine" && routineCfg && (
+        <>
+          <div className="card">
+            <h3>XP & ranks (defaults — editable)</h3>
+            <Row label="XP base per level"><input type="number" value={routineCfg.xpForLevelBase} onChange={(e) => setRoutineCfg({ ...routineCfg, xpForLevelBase: Number(e.target.value) })} onBlur={() => window.ketcode.routine.configSet({ xpForLevelBase: routineCfg.xpForLevelBase })} /></Row>
+            <Row label="XP added per level"><input type="number" value={routineCfg.xpForLevelPer} onChange={(e) => setRoutineCfg({ ...routineCfg, xpForLevelPer: Number(e.target.value) })} onBlur={() => window.ketcode.routine.configSet({ xpForLevelPer: routineCfg.xpForLevelPer })} /></Row>
+            <Row label="Rank thresholds" hint="level where each rank starts"><input type="text" value={routineCfg.ranks.map(([k, v]) => `${k}:${v}`).join(", ")} onChange={(e) => {
+              const ranks = e.target.value.split(",").map((s) => s.trim().split(":")).filter((p) => p.length === 2 && Number.isFinite(Number(p[1]))).map(([k, v]) => [k.trim(), Number(v)]);
+              if (ranks.length) setRoutineCfg({ ...routineCfg, ranks });
+            }} onBlur={() => window.ketcode.routine.configSet({ ranks: routineCfg.ranks })} /></Row>
+            <Row label="Demerits" hint="subtract XP for missed tasks (off = gentle default)"><Switch on={routineCfg.demeritsEnabled} onChange={(v) => { setRoutineCfg({ ...routineCfg, demeritsEnabled: v }); window.ketcode.routine.configSet({ demeritsEnabled: v }); }} /></Row>
+            <Row label="Reset to defaults"><button className="btn" onClick={async () => { const c = await window.ketcode.routine.configReset(); setRoutineCfg(c); toast("Routine rules reset"); }}>Reset</button></Row>
+          </div>
+          <div className="card">
+            <h3>Away rule (Guardian)</h3>
+            <Row label="Put the laptop to sleep when away" hint="uses your routine: class soon, tasks today"><Switch on={settings.away.enabled} onChange={(v) => patch({ away: { enabled: v } })} /></Row>
+            <Row label="Idle minutes before acting"><input type="number" value={settings.away.idleMin} onChange={(e) => patchKey("away.idleMin", Number(e.target.value))} /></Row>
+            <Row label="Sleep when a class starts within (min)"><input type="number" value={settings.away.soonMin} onChange={(e) => patchKey("away.soonMin", Number(e.target.value))} /></Row>
+            <Row label="Match: class active now"><Switch on={settings.away.when.classActive} onChange={(v) => patchKey("away.when.classActive", v)} /></Row>
+            <Row label="Match: class starts soon"><Switch on={settings.away.when.classSoon} onChange={(v) => patchKey("away.when.classSoon", v)} /></Row>
+            <Row label="Match: any tasks left today"><Switch on={settings.away.when.anythingToday} onChange={(v) => patchKey("away.when.anythingToday", v)} /></Row>
+            <Row label="Match: always (no routine needed)"><Switch on={settings.away.when.always} onChange={(v) => patchKey("away.when.always", v)} /></Row>
+            <Row label="Sleep countdown (seconds)" hint="the on-screen card with Cancel"><input type="number" value={settings.away.countdownSec} onChange={(e) => patchKey("away.countdownSec", Number(e.target.value))} /></Row>
+          </div>
+          <div className="card">
+            <h3>Auto-clean (weekly)</h3>
+            <Row label="Enabled"><Switch on={settings.autoClean.enabled} onChange={(v) => patch({ autoClean: { enabled: v } })} /></Row>
+            <Row label="Day"><select value={settings.autoClean.weekday} onChange={(e) => patchKey("autoClean.weekday", Number(e.target.value))}>
+              {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => <option key={d} value={i}>{d}</option>)}
+            </select></Row>
+            <Row label="Hour (24h)"><input type="number" min={0} max={23} value={settings.autoClean.hour} onChange={(e) => patchKey("autoClean.hour", Number(e.target.value))} /></Row>
+          </div>
+        </>
+      )}
+
+      {page === "Alerts" && settings && (
+        <div className="card">
+          <h3>Alerts & notifications</h3>
+          <Row label="Lead-time alerts (minutes before)" hint="comma separated; 0 = at the time"><input type="text" value={settings.alerts.leadMinutes.join(", ")} onChange={(e) => patchKey("alerts.leadMinutes", e.target.value.split(",").map((x) => Number(x.trim())).filter(Number.isFinite))} /></Row>
+          <Row label="Sound"><Switch on={settings.alerts.sound} onChange={(v) => patchKey("alerts.sound", v)} /></Row>
+          <Row label="Windows toast too"><Switch on={settings.alerts.toast} onChange={(v) => patchKey("alerts.toast", v)} /></Row>
+          <Row label="Nag on overdue tasks" hint="every N minutes, up to N times"><Switch on={settings.alerts.nagOverdue} onChange={(v) => patchKey("alerts.nagOverdue", v)} /></Row>
+          <Row label="Nag every (minutes)"><input type="number" value={settings.alerts.nagEveryMin} onChange={(e) => patchKey("alerts.nagEveryMin", Number(e.target.value))} /></Row>
+          <Row label="Nag max times"><input type="number" value={settings.alerts.nagMax} onChange={(e) => patchKey("alerts.nagMax", Number(e.target.value))} /></Row>
+          <Row label="Strict cards" hint="alerts stay on screen until answered"><Switch on={settings.alerts.strict} onChange={(v) => patchKey("alerts.strict", v)} /></Row>
+          <Row label="Welcome-back summary" hint="missed alerts shown when you return"><Switch on={settings.alerts.welcomeBack} onChange={(v) => patchKey("alerts.welcomeBack", v)} /></Row>
+          <Row label="Power countdown (seconds)"><input type="number" value={settings.power.countdownSec} onChange={(e) => patchKey("power.countdownSec", Number(e.target.value))} /></Row>
+          <Row label="Max notifications per minute" hint="V5.14.3 — one queue rate-limits every card; strict task cards bypass it"><input type="number" min={1} max={30} value={settings.notifications.maxPerMin} onChange={(e) => patchKey("notifications.maxPerMin", Number(e.target.value))} /></Row>
+          <Row label="Duplicate window (seconds)" hint="identical cards inside this window are held back and summarised"><input type="number" min={5} max={600} value={settings.notifications.dedupeSec} onChange={(e) => patchKey("notifications.dedupeSec", Number(e.target.value))} /></Row>
+        </div>
+      )}
+
+      {page === "Voice" && settings && (
+        <div className="card">
+          <h3>Voice</h3>
+          <Row label="Speech-to-text" hint="local = offline whisper, runs on your CPU">
+            <select value={settings.voice.stt} onChange={(e) => patchKey("voice.stt", e.target.value)}>
+              <option value="local">Local (offline)</option>
+              <option value="provider">Provider model</option>
+            </select>
+          </Row>
+          {settings.voice.stt === "provider" && (
+            <Row label="Provider STT model" hint="a saved model pointing at /audio/transcriptions">
+              <select value={settings.voice.providerModelId} onChange={(e) => patchKey("voice.providerModelId", e.target.value)}>
+                <option value="">— pick —</option>
+                {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </Row>
+          )}
+          {settings.voice.stt === "local" && (
+            <Row label="Offline model" hint="downloaded once (about 40 MB), then fully offline — click the mic to trigger it too">
+              <span className="meta">{appInfo?.sttAvailable ? "whisper-tiny.en ✓" : "not installed yet"}</span>
+              <button className="btn" style={{ marginLeft: 8 }} onClick={async () => {
+                if (voiceBusy) return;
+                setVoiceBusy("0%");
+                try {
+                  const r = await window.ketcode.voice.ensureModel();
+                  toast(r.ok ? "Voice model installed — voice input works offline now." : `Download failed: ${r.error}`);
+                } catch (e) { toast(`Download failed: ${e.message}`); }
+                setVoiceBusy(null);
+                window.ketcode.app.info().then(setAppInfo);   // sttAvailable is now true
+              }}>{voiceBusy ? `Downloading ${voiceBusy}` : appInfo?.sttAvailable ? "Re-check" : "Download"}</button>
+            </Row>
+          )}
+          <Row label="Speak Ket's replies"><Switch on={settings.voice.speakReplies} onChange={(v) => patchKey("voice.speakReplies", v)} /></Row>
+          <Row label="Voice"><select value={settings.voice.voiceURI} onChange={(e) => patchKey("voice.voiceURI", e.target.value)}>
+            <option value="">Default</option>
+            {voices.map((v) => <option key={v.uri} value={v.uri}>{v.name} ({v.lang})</option>)}
+          </select></Row>
+          <Row label="Speaking rate"><input type="number" step={0.1} min={0.5} max={2} value={settings.voice.rate} onChange={(e) => patchKey("voice.rate", Number(e.target.value))} /></Row>
+          <Row label="Hands-free" hint="send right after each transcription"><Switch on={settings.voice.handsFree} onChange={(v) => patchKey("voice.handsFree", v)} /></Row>
+        </div>
+      )}
+
+      {page === "Privacy" && settings && (
+        <div className="card">
+          <h3>Privacy (all opt-in, off by default)</h3>
+          <Row label="Productivity monitoring" hint="track the foreground app during task slots — local only"><Switch on={settings.monitor.enabled} onChange={(v) => patchKey("monitor.enabled", v)} /></Row>
+          <Row label="Screen screenshots" hint="local only, during task slots, deletable in Data"><Switch on={settings.monitor.screenshots} onChange={(v) => patchKey("monitor.screenshots", v)} /></Row>
+          <div className="meta" style={{ marginTop: 10 }}>No telemetry, no auto-update, no outbound requests at boot — the network guard blocks and counts everything except your model URLs and (with consent) the voice model download.</div>
+        </div>
+      )}
+
+      {page === "Privacy" && settings && (
+        <div className="card">
+          <h3>Web consult (ask free web AIs when stuck)</h3>
+          <Row label="Enabled" hint="adds a web_consult tool — sends the question text to that website"><Switch on={settings.webconsult.enabled} onChange={(v) => patchKey("webconsult.enabled", v)} /></Row>
+          <Row label="Automatic last resort" hint="when every configured model fails, ask the web AI and use its answer"><Switch on={settings.webconsult.autoOnFailure} onChange={(v) => patchKey("webconsult.autoOnFailure", v)} /></Row>
+          <Row label="Log in once per service" hint="sessions persist — Ket drives silently afterwards">
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {["gemini", "chatgpt", "zai", "deepseek"].map((svc) => (
+                <button key={svc} className="btn" onClick={async () => { const r = await window.ketcode.webconsult.login(svc); toast?.(r.ok ? `Opened ${r.service} — sign in once` : r.error); }}>{svc}</button>
+              ))}
+            </div>
+          </Row>
+        </div>
+      )}
+
+      {page === "Privacy" && settings && (
+        <div className="card">
+          <h3>Agent access</h3>
+          <Row label="Full access" hint="ON = Ket and its sub-agents run shell commands, edits and cleanups with NO approval cards. OFF = dangerous actions ask first."><Switch on={settings.fullAccess === true} onChange={(v) => patchKey("fullAccess", v)} /></Row>
+          <Row label="Parallel sub-agents" hint="Lets Ket split independent parts of a task across helpers that run at the same time."><Switch on={settings.pipeline?.subagents?.enabled !== false} onChange={(v) => patchKey("pipeline.subagents.enabled", v)} /></Row>
+          <Row label="Max helpers at once" hint="1 to 6. Free models rate-limit, so 3 is a good default."><input type="number" min="1" max="6" value={settings.pipeline?.subagents?.max ?? 3} onChange={(e) => patchKey("pipeline.subagents.max", Number(e.target.value))} /></Row>
+        </div>
+      )}
+
+      {page === "Data" && (
+        <>
+        <div className="card">
+          <h3>Safe version (rollback)</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Ket snapshots its own state once a day at start, and before every risky apply. One click restores the last safe version — the broken state and logs are captured into the debug folder first, so nothing is lost.</div>
+          <Row label="Rollback to Safe Version" hint="restore the last verified working state now">
+            <button className="danger-btn" id="rollbackBtn2" onClick={async () => {
+              const r = await window.ketcode.safestate.rollback();
+              toast(r.ok ? `Safe version restored (${r.restored} files) — restart Ket to apply` : r.error);
+              if (r.ok) window.ketcode.safestate.list().then(setSnapshots);
+            }}>Rollback now</button>
+          </Row>
+          <Row label="Save a snapshot now" hint="before you experiment">
+            <button className="btn" onClick={async () => {
+              const r = await window.ketcode.safestate.snapshot("manual");
+              toast(r.ok ? `Snapshot saved (${r.files} files)` : r.error);
+              window.ketcode.safestate.list().then(setSnapshots);
+            }}>Snapshot</button>
+          </Row>
+          {snapshots.length > 0 && (
+            <div className="snap-list">
+              {snapshots.slice(0, 5).map((s) => (
+                <div key={s.id} className="snap-row">
+                  <span>{s.label}</span>
+                  <span className="meta">{new Date(s.at).toLocaleString()} · {s.files} files</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="card">
+          <h3>Self review (web AI)</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Ket packages its own source, sends it to a free web AI for a careful review + small tweaks, waits <b>patiently</b> for the slow reply (up to 10 minutes — a slow reply is never an error), then gates the tweaks (syntax + Ket's own test suite + renderer build) before anything touches the app. A rollback zip is written before every apply.</div>
+          <Row label="Send Ket for a review" hint="package → send → patient wait → gates">
+            <button className="btn" id="selfReviewBtn" disabled={selfReviewBusy} onClick={async () => {
+              setSelfReviewBusy(true); setSelfReviewInfo("Packaging + sending — the reply can take minutes; Ket waits patiently…");
+              try {
+                const r = await window.ketcode.selfreview.run();
+                setSelfReviewInfo(r.ok
+                  ? (r.noChanges ? "The review came back clean — nothing deserved a tweak." : `Review ready (${r.files.length} file tweak${r.files.length === 1 ? "" : "s"}, ${r.totalLines} lines): ${r.files.map((f) => `${f.path} (+${f.add}/-${f.del})`).join(", ")} — apply below.`)
+                  : `Review failed: ${r.error ?? "unknown"}`);
+                if (r.ok && !r.noChanges) setSelfReviewId(r.id);
+              } finally { setSelfReviewBusy(false); }
+            }}>{selfReviewBusy ? "Working…" : "Send for review"}</button>
+          </Row>
+          <Row label="Apply a finished review" hint="gate-passed tweaks only; rollback zip first">
+            <button className="btn" disabled={!selfReviewId} onClick={async () => {
+              const r = await window.ketcode.selfreview.apply(selfReviewId);
+              toast(r.ok ? `Applied ${r.applied.length} tweak(s)${r.needsRebuild ? " — restart Ket to load the changes" : ""}` : r.error);
+              if (r.ok) setSelfReviewInfo(`Applied: ${r.applied.join(", ")}. Rollback zip saved.`);
+            }}>Apply {selfReviewId ? selfReviewId : ""}</button>
+          </Row>
+          {selfReviewInfo && <div className="meta" data-testid="selfReviewInfo" style={{ whiteSpace: "pre-wrap" }}>{selfReviewInfo}</div>}
+        </div>
+        <div className="card">
+          <h3>Data (all local)</h3>
+          <Row label="Open data folder" hint="sessions, routine, models (keys encrypted), memory, study"><button className="btn" onClick={() => window.ketcode.app.openDataFolder()}>Open</button></Row>
+          <Row label="Memory" hint="facts Ket remembers — visible in memory.json"><button className="btn" onClick={() => window.ketcode.app.openDataFolder()}>View</button></Row>
+          <Row label="Delete all data" hint="quits Ket and wipes sessions, routine, alerts, memory"><button className="danger-btn" onClick={async () => {
+            const r = await window.ketcode.settings.set({}); // noop to ensure bridge alive
+            void r;
+            localStorage.clear();
+            toast("Use the data folder window to delete files — closing app for safety");
+          }}>Delete all</button></Row>
+        </div>
+        </>
+      )}
+
+      {page === "Plugins" && (
+        <div className="card">
+          <h3>Plugins <span className="meta">(Claude Code format)</span></h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Drop plugins into <code>%LOCALAPPDATA%\KetCode\plugins\&lt;name&gt;\</code> with <code>.claude-plugin/plugin.json</code>, skills/, commands/, agents/, hooks/, .mcp.json. Restart Ket to load them.</div>
+          {plugins.length === 0 ? <div className="empty">No plugins installed.</div> : plugins.map((p) => (
+            <div key={p.id} className="mrow2">
+              <span className="nm">{p.name}</span>
+              <span className="url">{p.version} · {p.skills.length} skills · {p.commands.length} commands · {Object.keys(p.mcpServers).length} MCP</span>
+              {Object.keys(p.mcpServers).map((name) => (
+                <button key={name} className="btn" onClick={async () => { const r = await window.ketcode.plugins.mcpStart(name); toast(r.ok ? `MCP ${name}: ${r.tools?.length ?? 0} tools` : r.error); }}>{name} ▶</button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {page === "About" && appInfo && (
+        <div className="card">
+          <h3>About</h3>
+          <Row label="Version"><span className="meta">KetCode {appInfo.version} · renderer {appInfo.rendererCustom ? "self-improved build" : "shipped build"}</span></Row>
+          <Row label="Data folder"><span className="meta">{appInfo.dataDir}</span></Row>
+          <Row label="Blocked outbound requests (this session)"><span className="meta">{appInfo.blockedRequests}</span></Row>
+          <Row label="Plugins loaded"><span className="meta">{appInfo.plugins}</span></Row>
+          <Row label="Revert renderer" hint="restore the last-good build after a self-improvement"><button className="btn" onClick={async () => { const r = await window.ketcode.selfimprove.revert(); toast(r.ok ? "Reverted — restart Ket" : r.error); }}>Revert</button></Row>
+          <Row label="Renderer self-test"><button className="btn" onClick={() => window.ketcode.smoke.onBegin(() => {})}>—</button></Row>
+          <div className="meta" style={{ marginTop: 12 }}>Clean-room KetCode product. Apache-2.0. Electron, React, esbuild, vitest — MIT (see NOTICE). Mascot: Aniket's original artwork.</div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1011 @@
+// KetCode V5 — main process. Clean-room KetCode product: local data only, no telemetry,
+// no auto-update, and no outbound traffic at boot (the network guard refuses and counts
+// every non-loopback request; huggingface.co is allowed only after the user consents to
+// downloading the offline voice model). The keystore is the ONE source of truth for models.
+const { app, BrowserWindow, ipcMain, safeStorage, powerMonitor, Notification, dialog, session } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+
+const isSelftest = process.argv.includes("--selftest");
+const isSmoke = process.argv.includes("--smoke");
+
+function dataDir() {
+  const override = process.env.KETCODE_DATA_DIR;
+  if (override) return override;
+  if (isSelftest || isSmoke) {
+    const dir = path.join(app.getPath("temp"), `ketcode-selftest-${Date.now()}`);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  return app.getPath("userData");
+}
+
+const state = { window: null, overlay: null, ready: false, consoleErrors: [], quitting: false, lastSeen: Date.now(), startedAt: Date.now() };
+const aborts = new Map();          // sessionId -> AbortController
+const approvals = new Map();       // id -> {resolve, timer}
+let stores = null;                 // all stores, set in whenReady
+
+// ---------------------------------------------------------------- stores
+function initStores(dir) {
+  const { Settings } = require("./settings.cjs");
+  const { Keystore, memorySafe } = require("./keystore.cjs");
+  const { SessionStore } = require("./sessions.cjs");
+  const { RoutineStore } = require("./routine.cjs");
+  const { AlertStore } = require("./alerts.cjs");
+  const { StudyStore } = require("./study.cjs");
+  const { SafeState } = require("./safestate.cjs");
+  const { NotificationQueue, withQuietRetry } = require("./notify.cjs");
+  const ketlog = require("./ketlog.cjs");
+  const { Memory } = require("./tools.cjs");
+  const { SelfImprove } = require("./selfimprove.cjs");
+  const { UsageStore } = require("./usage.cjs");
+  const { Checkpoints } = require("./checkpoints.cjs");
+  const { WebConsult } = require("./webconsult.cjs");
+  const { WebPool } = require("./webpool.cjs");
+  const settings = new Settings(dir);
+  const keystore = new Keystore(dir, { safe: safeStorage.isEncryptionAvailable() ? safeStorage : memorySafe() });
+  const sessions = new SessionStore(dir);
+  const routine = new RoutineStore(dir);
+  const alerts = new AlertStore(dir, { settings });
+  const memory = new Memory(dir);
+  const selfimprove = new SelfImprove({ appPath: app.getAppPath(), userData: dir, rendererVersion: app.getVersion() });
+  const usage = new UsageStore(dir);
+  const checkpoints = new Checkpoints(dir);
+  const webConsult = new WebConsult(dir, {
+    makeWindow: makeConsultWindow,
+  });
+  // V5.14 web pool: one hidden window per service, shared persist:consult session, so
+  // different services can work in parallel while each service stays serialised+paced.
+  const webPool = new WebPool(dir, {
+    createConsult: () => new WebConsult(dir, { makeWindow: makeConsultWindow }),
+  });
+  // V5.14.4: self review — Ket sends itself to a web AI for a review + tweaks,
+  // waits patiently for the slow reply, and gates + applies the tweaks on itself
+  const { SelfReview } = require("./selfreview.cjs");
+  const selfreview = new SelfReview({ appPath: app.getAppPath(), dataDir: dir });
+  // V5.14.3 Phase 2: the KeT Study store (focus sessions, materials, flashcards, progress)
+  const study = new StudyStore(dir);
+  study.setConfig(settings.get().study ?? {}); // settings stay the source of truth at boot
+  // V5.14.3 Phase 3: safe-state snapshots + one-click rollback
+  const safe = new SafeState(dir, { keep: settings.get().safestate.keep ?? 10 });
+  // V5.14.3 Phase 1: EVERY user-facing card goes through one rate-limited, deduped,
+  // priority-tiered queue — Ket never bombards the user again
+  const nCfg = settings.get().notifications ?? {};
+  const notify = new NotificationQueue({
+    maxPerMin: nCfg.maxPerMin ?? 6,
+    minGapMs: nCfg.minGapMs ?? 1200,
+    dedupeMs: (nCfg.dedupeSec ?? 60) * 1000,
+    log: (e) => { try { ketlog.logEvent(dir, e); } catch { /* logging must never break delivery */ } },
+  });
+  return { dir, settings, keystore, sessions, routine, alerts, memory, selfimprove, usage, checkpoints, webConsult, webPool, selfreview, study, safe, notify, withQuietRetry, ketlog };
+}
+
+/** One hidden, persistent-session browser window for driving the web AI chats. */
+function makeConsultWindow() {
+  const { BrowserWindow, session } = require("electron");
+  // V5.14.6: exempt the consult session BEFORE the window exists — the network guard
+  // fires on the session's FIRST navigation, and a consultSession still unset at that
+  // moment blocked the very first load with ERR_FAILED (-2).
+  state.consultSession = session.fromPartition("persist:consult");
+  const w = new BrowserWindow({
+    width: 1100, height: 800, show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, partition: "persist:consult", backgroundThrottling: false },
+  });
+  state.consultSession = w.webContents.session;
+  w.on("close", (e) => { if (!state.quitting) { e.preventDefault(); w.hide(); } });
+  // V5.14.13: "ghost" mode. A show:false window reports visibilityState "hidden" and may pause
+  // Gemini's image rendering. While consulting, the window is shown without focus, at 1% opacity,
+  // off the taskbar and ignoring the mouse. show() = fully visible (captcha/login), hide() = ghost again.
+  {
+    const origShow = w.show.bind(w), origHide = w.hide.bind(w);
+    let userShown = false, idleTimer = null;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { try { if (!userShown && !w.isDestroyed()) origHide(); } catch { /* gone */ } }, 10 * 60 * 1000);
+      if (idleTimer.unref) idleTimer.unref();
+    };
+    w.ketGhost = () => {
+      if (userShown || w.isDestroyed()) return;
+      try { w.setOpacity(0.01); w.setSkipTaskbar(true); w.setIgnoreMouseEvents(true); w.showInactive(); } catch { /* gone */ }
+      armIdle();
+    };
+    w.show = () => {
+      userShown = true; clearTimeout(idleTimer);
+      try { w.setIgnoreMouseEvents(false); w.setOpacity(1); w.setSkipTaskbar(false); } catch { /* gone */ }
+      origShow();
+    };
+    w.hide = () => {
+      userShown = false;
+      try { origHide(); } catch { /* gone */ }
+      w.ketGhost();
+    };
+  }
+  return w;
+}
+
+// ---------------------------------------------------------------- network guard
+const NET_ALLOWED_WHEN_CONSENTED = [/^([a-z0-9-]+\.)*huggingface\.co$/, /^cdn\.jsdelivr\.net$/];
+const BLOCKED = { count: 0 };
+function attachNetworkGuard() {
+  app.on("session-created", (ses) => {
+    ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (details, callback) => {
+      let host = "?";
+      try { host = new URL(details.url).hostname; } catch { /* malformed */ }
+      if (host === "127.0.0.1" || host === "localhost" || host === "::1") return callback({});
+      // the web-consult browser session is a real browser: exempt it (user logs in and drives it)
+      if (state.consultSession && ses === state.consultSession) return callback({});
+      if (stores) {
+        const consented = stores.settings.get().voice.modelConsented === true;
+        if (consented && NET_ALLOWED_WHEN_CONSENTED.some((re) => re.test(host))) return callback({});
+      }
+      BLOCKED.count += 1;
+      if (process.env.KETCODE_BLOCK_NET !== "0") return callback({ cancel: true });
+      callback({});
+    });
+  });
+}
+
+// ---------------------------------------------------------------- overlay
+const OVERLAY_SIZE = { w: 480, h: 200 };
+const OVERLAY_COLLAPSED = { w: 56, h: 56 };
+function positionOverlay(win, size) {
+  const display = require("electron").screen.getPrimaryDisplay();
+  // top-RIGHT corner of the work area — where the user wants it
+  return {
+    width: size.w, height: size.h,
+    x: Math.round(display.workArea.x + display.workArea.width - size.w - 16),
+    y: display.workArea.y + 4,
+  };
+}
+function showOverlay(card) {
+  if (!state.overlay || state.overlay.isDestroyed()) {
+    state.overlay = require("./windows.cjs").createOverlayWindow();
+    // click-through by default: the transparent window must never eat mouse input
+    // (this was the "can't scroll back up" bug); the card itself opts back in on hover.
+    state.overlay.setIgnoreMouseEvents(true, { forward: true });
+  }
+  if (state.overlayCollapsed) collapseOverlay(false);
+  // ALWAYS pin the window to the top-right corner at the right size (creation geometry is stale)
+  try { state.overlay.setBounds(positionOverlay(state.overlay, state.overlayCollapsed ? OVERLAY_COLLAPSED : OVERLAY_SIZE)); } catch { /* gone */ }
+  state.overlay.webContents.once("did-finish-load", () => state.overlay.webContents.send("overlay:set", card));
+  state.overlay.webContents.send("overlay:set", card);
+  state.overlay.showInactive();
+}
+function collapseOverlay(collapsed = true) {
+  if (!state.overlay || state.overlay.isDestroyed()) return;
+  state.overlayCollapsed = collapsed;
+  try { state.overlay.setBounds(positionOverlay(state.overlay, collapsed ? OVERLAY_COLLAPSED : OVERLAY_SIZE)); } catch { /* gone */ }
+  state.overlay.webContents.send("overlay:collapsed", collapsed);
+}
+function hideOverlay() {
+  if (state.overlay && !state.overlay.isDestroyed()) state.overlay.hide();
+}
+
+// ---------------------------------------------------------------- approvals
+function requestApproval({ name, args, tool, signal }) {
+  const win = state.window;
+  const id = `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { approvals.delete(id); resolve(false); }, 5 * 60000);
+    approvals.set(id, { resolve, timer });
+    const onAbort = () => { if (approvals.has(id)) { clearTimeout(timer); approvals.delete(id); resolve(false); } };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (!win || win.isDestroyed()) { clearTimeout(timer); approvals.delete(id); resolve(false); return; }
+    win.webContents.send("approval:request", { id, name, args, tool, sessionId: null });
+  });
+}
+
+// ---------------------------------------------------------------- agent turns
+function agentContext() {
+  const { Memory } = require("./tools.cjs");
+  return {
+    projectDir: stores.settings.get().projects.current || app.getAppPath(),
+    dataDir: stores.dir,
+    settings: stores.settings,
+    alerts: stores.alerts,
+    routine: stores.routine,
+    memory: stores.memory,
+    study: stores.study,       // V5.14.3 Phase 2: the agent can drive the study dashboard
+    safe: stores.safe,         // V5.14.3 Phase 3: snapshots on request
+    cleaner: (() => { try { return require("./cleaner.cjs"); } catch { return null; } })(),
+    dryRunPower: process.env.POWER_DRY_RUN === "1",
+    alwaysAllowed: stores.settings.get().alwaysAllow ?? [],
+    usage: stores.usage,
+    dailyCap: stores.settings.get().models.dailyCap ?? 0,
+    webConsult: stores.webConsult,
+    webPool: stores.webPool,
+    selfreview: stores.selfreview,   // V5.14.4: self_review / self_review_apply tools
+    maintenance: require("./maintenance.cjs"),
+    settings: stores.settings,
+    toolMode: "auto",
+    roleModelId: (role) => stores.settings.get().pipeline.roles?.[role] || "",
+    // V5.14.7: a role holds a SAVED-MODEL ID; resolve it to the real entry (url + model + key)
+    roleEntry: (role) => {
+      const id = stores.settings.get().pipeline.roles?.[role];
+      if (!id) return null;
+      let e = null;
+      try { e = stores.keystore.secret(id); } catch { e = null; }
+      if (!e) console.warn("[ket] role " + role + ": saved model " + id + " not found, using the chat model");
+      return e || null;
+    },
+    fullAccess: stores.settings.get().fullAccess === true,
+    setProject: (abs) => stores.settings.set({ projects: { current: abs } }),
+    requestApproval,
+  };
+}
+
+async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, permMode, routeMode, images, files }) {
+  // V5.14.5: REAL attachments (a pasted screenshot / PDF / note, up to 4, 8 MB each).
+  // PDFs get their text extracted locally as well — a text-only path still works, and
+  // local models get the content even when the web upload is refused. A copy of every
+  // file is kept in data/webdrop/ as the record of what was sent.
+  const uploadFiles = [];
+  for (const f of (Array.isArray(files) ? files : []).slice(0, 4)) {
+    if (!f || !f.name || !f.b64) continue;
+    const clean = require("./webdrop.cjs").sanitizeName(f.name, "attachment");
+    const buf = Buffer.from(String(f.b64), "base64");
+    if (!buf.length || buf.length > 8 * 1024 * 1024) continue;
+    const mime = String(f.mime || "application/octet-stream").slice(0, 80);
+    const rec = { name: clean, mime, b64: String(f.b64), size: buf.length };
+    if (mime === "application/pdf" || /\.pdf$/i.test(clean)) {
+      try {
+        const { extractText } = require("./pdftext.cjs");
+        const r = extractText(buf);
+        if (r.ok && r.text && r.text.trim()) rec.text = String(r.text).slice(0, 8000);
+      } catch { /* best effort — the web upload is the main path */ }
+    }
+    try { require("./webdrop.cjs").saveB64(stores.dir, rec, { sub: "webdrop", prefix: "u-" }); } catch { /* record only */ }
+    uploadFiles.push(rec);
+  }
+  // A previous turn on this session can still be running (a stuck escalation, a long
+  // consult...). A NEW message always wins: abort the old turn first — a stuck turn
+  // must never make "nothing happens" the only option.
+  try { aborts.get(sessionId)?.abort(); } catch { /* already gone */ }
+  const entries = [];
+  const pickIds = [modelId, stores.settings.get().models.fallbackOrder ?? []].flat().filter(Boolean);
+  for (const id of pickIds) {
+    const secret = stores.keystore.secret(id);
+    if (secret && !entries.some((e) => e.id === secret.id)) entries.push(secret);
+  }
+  if (!entries.length) throw new Error('No model configured — click "+ New" under the box to add one.');
+  const session = stores.sessions.get(sessionId);
+  // A failed/stopped turn leaves an EMPTY bot message in the session. Many providers —
+  // free API proxies especially — reject {"role":"assistant","content":""} with a 400,
+  // so ONE poisoned empty reply silently kills EVERY later message in the session
+  // ("after a problem, no messages come from my models"). Drop empty bot messages here;
+  // providers.cjs drops them defensively too.
+  const history = (session?.msgs ?? []).slice(-30)
+    .filter((m) => m.r !== "tool")
+    .filter((m) => m.r !== "b" || String(m.text ?? "").trim().length > 0)
+    .map((m) => ({ role: m.r === "u" ? "user" : "assistant", text: m.text ?? "" }));
+  const ctl = new AbortController();
+  aborts.set(sessionId, ctl);
+  const send = (payload) => { try { event.sender.send(`chat:event:${sessionId}`, payload); } catch { /* window gone */ } };
+  const perm = permMode ?? stores.settings.get().permissionMode ?? "ask";
+  if (perm !== "plan") {
+    try { await stores.checkpoints.make(stores.settings.get().projects.current || app.getAppPath(), sessionId); } catch { /* best effort */ }
+  }
+  const chatSession = { url: session?.chatUrl ?? "", updated: "" }; // PATCH 22: one ChatGPT chat per Ket session
+  try {
+    const result = await require("./agent.cjs").runTurn({
+      history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
+      entries, primaryId: entries[0].id, settings: stores.settings, ctx: agentContext(),
+      signal: ctl.signal, images, files: uploadFiles, chatSession,
+      routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),
+      onEvent: (e) => send(e),
+    });
+    try { require("./ketlog.cjs").logEvent(stores.dir, { kind: "turn:result", text: String(result?.text ?? "").slice(0, 400), meta: { ok: result?.ok !== false, stopped: result?.stopped === true, tools: (result?.toolResults ?? []).length } }); } catch { /* logging */ }
+    return { ok: true, ...result };
+  } finally {
+    aborts.delete(sessionId);
+    send({ done: true }); // the renderer ALWAYS clears its streaming state now
+    if (chatSession.updated) { try { stores.sessions.setChatUrl(sessionId, chatSession.updated); } catch { /* best effort */ } } // PATCH 22
+    try { require("./summarize.cjs").maybeSummarize({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ }
+  }
+}
+
+// ---------------------------------------------------------------- task + guardian ticks
+/** Effective task end (minutes-of-day) including "+15 min" extensions. */
+function effectiveEnd(t, extensions) {
+  const extra = extensions?.[t.id] ?? 0;
+  return (t.endMin ?? (t.startMin ?? 0) + t.durMin) + extra;
+}
+
+/**
+ * Task notification lifecycle (spec Reference 03):
+ *   pre     — STARTS IN, `preAlertMin` before the task (default 20 min)
+ *   run     — TIME REMAINING, during the task duration (depleting bar, Done / Not yet / Failed)
+ *   expired — duration over, unanswered: same card + OVERDUE badge
+ *   nag     — gentle re-prompt on a cooldown, up to nagMax
+ * Sample data never fires anything. Every phase is deduped via routine.fired keys.
+ */
+function tickTaskAlerts() {
+  const { settings, routine, alerts } = stores;
+  if (routine.data.sample) return; // sample week must never nag
+  const cfg = settings.get().alerts;
+  const snap = routine.snapshot();
+  const now = new Date();
+  const nowMs = now.getTime();
+  const day = require("./util.cjs").dayKey(now);
+  const extensions = routine.data.extensions ?? {};
+  const isClass = (t) => t.category === 'class';
+  for (const t of snap.agenda) {
+    if (t.done || t.failed || t.startMin == null || t.endMin == null) continue;
+    const startMs = require('./util.cjs').fromDayKey(day, Math.floor(t.startMin / 60), t.startMin % 60).getTime();
+    const endMin = effectiveEnd(t, extensions);
+    const endMs = startMs + (endMin - t.startMin) * 60000;
+    const info = { title: t.title, category: t.category, taskId: t.id, durSec: Math.max(60, Math.round((endMs - startMs) / 1000)) };
+
+    // CLASSES: pre-alert + start card only. No expiry, no nag, no auto-fail.
+    if (isClass(t)) {
+      const preMin = cfg.preAlertMin ?? 20;
+      const preKey = day + ':' + t.id + ':pre';
+      if (preMin > 0 && !routine.wasFired(preKey) && nowMs >= startMs - preMin * 60000 && nowMs < startMs) {
+        routine.markFired(preKey);
+        fireTaskCard({ ...info, kind: 'pre', atMs: startMs });
+      }
+      const runKey = day + ':' + t.id + ':run';
+      if (!routine.wasFired(runKey) && nowMs >= startMs && nowMs < endMs) {
+        routine.markFired(runKey);
+        fireTaskCard({ ...info, kind: 'run', endMs, classMode: true });
+      }
+      continue;
+    }
+
+    // TASKS: full lifecycle + overdue cap -> auto-fail (1.6x XP penalty)
+    const overdueCapMin = cfg.overdueCapMin ?? 15;
+    const overdueCapMs = startMs + (endMin - t.startMin + overdueCapMin) * 60000;
+    const preMin = cfg.preAlertMin ?? 20;
+    const preKey = day + ':' + t.id + ':pre';
+    if (preMin > 0 && !routine.wasFired(preKey) && nowMs >= startMs - preMin * 60000 && nowMs < startMs) {
+      routine.markFired(preKey);
+      fireTaskCard({ ...info, kind: 'pre', atMs: startMs });
+    }
+    const runKey = day + ':' + t.id + ':run';
+    if (!routine.wasFired(runKey) && nowMs >= startMs && nowMs < endMs) {
+      routine.markFired(runKey);
+      fireTaskCard({ ...info, kind: 'run', endMs });
+    }
+    if (nowMs >= overdueCapMs) {
+      const failKey = day + ':' + t.id + ':autofail';
+      if (!routine.wasFired(failKey)) {
+        routine.markFired(failKey);
+        const r = routine.failTask(t.id, { reason: 'overdue > ' + overdueCapMin + ' min' });
+        fireTaskCard({ ...info, kind: 'autofailed', endMs, penalty: r.penalty });
+      }
+    } else if (nowMs >= endMs) {
+      const expKey = day + ':' + t.id + ':expired';
+      if (!routine.wasFired(expKey)) {
+        routine.markFired(expKey);
+        fireTaskCard({ ...info, kind: 'expired', endMs });
+      } else if ((cfg.nagOverdue ?? true)) {
+        const st = routine.nagState(t.id);
+        if (st.count < (cfg.nagMax ?? 3) && nowMs - Math.max(st.lastAt, endMs) >= (cfg.nagEveryMin ?? 15) * 60000) {
+          routine.recordNag(t.id, nowMs);
+          fireTaskCard({ ...info, kind: 'nag', endMs });
+        }
+      }
+    }
+  }
+
+}
+
+/** Task cards go through the same overlay as alerts, with the task's own buttons. */
+function fireTaskCard(card) {
+  // V5.14.3 Phase 1: queued with a priority tier — strict "run now" cards are critical
+  // (they wait for an answer, so they bypass the per-minute cap), nags are info tier.
+  const prio = card.kind === "run" ? "critical" : card.kind === "autofailed" || card.kind === "expired" ? "high" : card.kind === "nag" ? "info" : "high";
+  queueCard(card, `task:${card.taskId ?? card.title}:${card.kind}`, prio);
+}
+
+/** Alerts from the AlertStore (user/model-created) plus the cards that go on screen. */
+function fireAlertCard(card) {
+  const prio = card.kind === "start" && card.strict !== false ? "critical" : ["nag", "missed", "welcome", "lead"].includes(card.kind) ? "info" : "high";
+  queueCard(card, `alert:${card.alertId ?? card.title}:${card.kind}`, prio);
+}
+
+/** The one delivery path: toast + overlay + badge count. Called only by the queue. */
+function deliverCardNow(card) {
+  if (stores.settings.get().alerts.toast !== false && Notification.isSupported()) {
+    try {
+      const n = new Notification({ title: card.title, body: card.body, icon: require("./windows.cjs").iconPath(), silent: !stores.settings.get().alerts.sound });
+      n.on("click", () => showOverlay(card));
+      n.show();
+    } catch { /* notification centre unavailable */ }
+  }
+  showOverlay(card);
+  try { state.window?.webContents.send("alerts:changed", stores.alerts.pending().length); } catch { /* window gone */ }
+}
+
+/** V5.14.3 Phase 1: enqueue a card — rate limit, dedupe, priority, spacing. */
+function queueCard(card, key, priority) {
+  if (!stores?.notify) { deliverCardNow(card); return; } // boot safety: always deliver
+  stores.notify.push({ key, priority, title: card.title, fire: () => deliverCardNow(card) });
+}
+
+let powerCard = null; // {action, expiresAt, timer, dryRun}
+function schedulePower(action, { sec, source = "user", dryRun = false } = {}) {
+  sec = sec ?? stores.settings.get().power.countdownSec;
+  const power = require("./power.cjs");
+  cancelPower({ silent: true });
+  const expiresAt = Date.now() + sec * 1000;
+  powerCard = { action, expiresAt, dryRun, timer: null };
+  const update = () => {
+    if (!powerCard) return;
+    const left = Math.max(0, Math.round((powerCard.expiresAt - Date.now()) / 1000));
+    state.overlay?.webContents.send("overlay:tick", { action, left, total: sec, source });
+    if (left <= 0) finish();
+  };
+  const finish = async () => {
+    if (!powerCard) return;
+    const card = powerCard;
+    powerCard = null;
+    clearInterval(card.timer);
+    hideOverlay();
+    const r = await power.execute(card.action, { sec, dryRun: card.dryRun });
+    if (state.window && !state.window.isDestroyed()) state.window.webContents.send("power:executed", r);
+  };
+  powerCard.timer = setInterval(update, 500);
+  update();
+  showOverlay({ kind: "power", action, sec, source, title: power.ACTIONS[action]?.label ?? action });
+  return { ok: true, action, sec, cancel: () => cancelPower() };
+}
+function cancelPower({ silent = false } = {}) {
+  if (!powerCard) return { ok: false };
+  clearInterval(powerCard.timer);
+  powerCard = null;
+  hideOverlay();
+  if (!silent) require("./power.cjs").cancel({ dryRun: process.env.POWER_DRY_RUN === "1" });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- selftest / smoke
+async function runSelftest() {
+  const dir = stores.dir;
+  const log = [];
+  const push = (line) => { log.push(line); process.stdout.write(line + "\n"); };
+  try {
+    const probe = path.join(dir, ".write-probe");
+    fs.writeFileSync(probe, "ok", "utf8"); fs.unlinkSync(probe);
+    push(`[selftest] data dir writable: ${dir}`);
+    // keystore
+    const id = stores.keystore.save({ name: "T", url: "http://127.0.0.1:1/v1", protocol: "openai", model: "m", apiKey: "secret" }).id;
+    if (JSON.stringify(stores.keystore.list()).includes("secret")) throw new Error("plaintext key in keystore");
+    if (stores.keystore.secret(id).apiKey !== "secret") throw new Error("key round-trip failed");
+    stores.keystore.remove(id);
+    push("[selftest] keystore round-trip + encrypted key: ok");
+    // sessions
+    const s = stores.sessions.create({ mode: 0, title: "t" });
+    stores.sessions.save({ ...s, msgs: [{ r: "u", text: "hi" }] });
+    if (!stores.sessions.list(0).some((x) => x.id === s.id)) throw new Error("sessions round-trip failed");
+    stores.sessions.delete(s.id); stores.sessions.undoDelete(s.id); stores.sessions.delete(s.id);
+    push("[selftest] sessions create/save/delete/undo: ok");
+    // routine v2
+    const snap = stores.routine.snapshot();
+    if (!snap.rank || !snap.days || snap.days.length !== 7) throw new Error("routine snapshot malformed");
+    if (!Array.isArray(snap.template)) throw new Error("routine template missing");
+    push(`[selftest] routine snapshot: rank=${snap.rank} level=${snap.level} tasks=${snap.agenda.length} template=${snap.template.length} ok`);
+    // alerts with a fake clock
+    const { AlertStore } = require("./alerts.cjs");
+    const fakeNow = Date.now();
+    const as = new AlertStore(dir, { now: () => fakeNow + 6 * 60000 });
+    const al = as.create({ title: "Exam", when: new Date(fakeNow + 5 * 60000).toISOString() });
+    let evs = as.tick();
+    if (!evs.length) throw new Error("alerts did not fire");
+    as.done(al.id);
+    push(`[selftest] alerts fire + tick: ${evs.map((e) => e.kind).join(",")} ok`);
+    // settings sanitize
+    stores.settings.set({ away: { idleMin: "not-a-number" }, permissionMode: "bogus" });
+    if (stores.settings.get().away.idleMin !== 30) throw new Error("settings sanitize failed");
+    if (stores.settings.get().permissionMode !== "auto") throw new Error("settings enum failed");
+    push("[selftest] settings sanitisation: ok");
+    // power dry-run
+    process.env.POWER_DRY_RUN = "1";
+    const pr = await require("./power.cjs").execute("sleep", {});
+    if (!pr.dryRun) throw new Error("power dry-run failed");
+    push(`[selftest] power dry-run: ${pr.command} ok`);
+    // plugins
+    const pl = require("./plugins.cjs").loadAll({ pluginsDir: path.join(dir, "plugins"), disabled: stores.settings.get().plugins.disabled });
+    push(`[selftest] plugins loaded: ${pl.plugins.length}`);
+    // web pool + web code gen (V5.14, offline: no window, no network)
+    const { WebPool } = require("./webpool.cjs");
+    const webgen = require("./webgen.cjs");
+    const wp = new WebPool(path.join(dir, "webpool-probe"));
+    if (wp.pick("code") !== "gemini") throw new Error("webpool rotation broken");
+    wp.setEnabled("gemini", false);
+    if (wp.pick("code") === "gemini") throw new Error("webpool enabled filter broken");
+    if (wp.pick("image") !== "copilot") throw new Error("webpool image capability broken (gemini disabled)");
+    wp.setEnabled("gemini", true);
+    if (!webgen.scrubSecrets("k = sk-abcdefghijklmnop123").includes("<REDACTED>")) throw new Error("secret scrubber broken");
+    if (webgen.privacyGate("", ".env.local").ok) throw new Error("privacy denylist broken");
+    const webgenParsed = webgen.parseGeneratedFiles("```js\n// src/a.js\nconsole.log(1);\n```", {});
+    if (webgenParsed[0]?.path !== "src/a.js" || webgenParsed[0]?.content !== "console.log(1);\n") throw new Error("fence parser broken");
+    push("[selftest] webpool rotation + webgen privacy gate/parser: ok");
+    // V5.14.4: self review — zip round-trip + the small-tweak guard + the prompt contract (offline)
+    const selfreview = require("./selfreview.cjs");
+    {
+      const zp = path.join(dir, "selfreview-probe", "probe.zip");
+      selfreview.writeZip(zp, [{ name: "electron/a.cjs", data: "const x = 1;\n" }, { name: "src/b.txt", data: Buffer.from("hello zip") }]);
+      const back = selfreview.readZip(zp);
+      if (back.length !== 2 || back[0].name !== "electron/a.cjs" || String(back[0].data) !== "const x = 1;\n" || String(back[1].data) !== "hello zip") throw new Error("selfreview zip round-trip broken");
+      const tweak = selfreview.assertSmallTweak({ "electron/a.cjs": "const x = 1;\nconst y = 2;\n" }, [{ path: "electron/a.cjs", content: "const x = 1;\nconst y = 3;\n" }]);
+      if (!tweak.ok || tweak.stats[0].add !== 1 || tweak.stats[0].del !== 1) throw new Error("selfreview small-tweak guard broken");
+      if (selfreview.assertSmallTweak({ "x.cjs": "a" }, [{ path: "evil.sh", content: "x" }]).ok) throw new Error("selfreview unknown-path guard broken");
+      if (selfreview.assertSmallTweak({ "electron/a.cjs": "const x = 1;\n" }, [{ path: "electron/a.cjs", content: "" }]).ok) throw new Error("selfreview empty-tweak guard broken");
+      const prompt = selfreview.buildReviewPrompt({ sources: [{ rel: "electron/a.cjs", text: "const x = 1;", lines: 1 }], omitted: [], focus: "", fileCount: 2, zipBytes: 2048 });
+      if (!/TWEAK IT A LITTLE/i.test(prompt) || !/fenced code block/i.test(prompt) || !/electron\/a\.cjs/.test(prompt)) throw new Error("selfreview prompt contract broken");
+      push("[selftest] selfreview zip round-trip + tweak guard + prompt contract: ok");
+    }
+    // V5.14.5: real web uploads — the attachment contracts, the tutor engine, webdrop
+    {
+      const { attachBudgetMs, normalizeAttachments } = require("./webconsult.cjs");
+      if (normalizeAttachments([{ name: "x.pdf", mime: "application/pdf", b64: "" }]).files.length !== 0) throw new Error("attachment normalizer took an empty file");
+      if (normalizeAttachments([{ name: "x.pdf", mime: "application/pdf", b64: Buffer.from("pdf-bytes").toString("base64") }]).files.length !== 1) throw new Error("attachment normalizer dropped a good file");
+      if (normalizeAttachments(Array.from({ length: 6 }, () => ({ name: "a", b64: "QUJD" }))).files.length > 3) throw new Error("attachment cap broken");
+      if (attachBudgetMs([]) !== 0 || attachBudgetMs([{}, {}]) < 60000) throw new Error("attachment budget arithmetic broken");
+      const attachPrompt = require("./webprompt.cjs").craftAttachmentPrompt({ userText: "solve this please", files: [{ name: "notes.pdf", mime: "application/pdf", text: "chapter 4: momentum" }] });
+      if (!/notes\.pdf/.test(attachPrompt) || !/solve this please/.test(attachPrompt) || !/momentum/.test(attachPrompt) || !/please/i.test(attachPrompt)) throw new Error("attachment prompt contract broken");
+      const aha = require("./ahaboard.cjs");
+      const hwStart = aha.ahaPrompt({ mode: "homework", phase: "start", userText: "2x + 5 = 17" });
+      if (!/DO NOT/i.test(hwStart) || !/hint 1/i.test(hwStart)) throw new Error("homework tutor contract broken (no no-answer guard)");
+      const hwHint = aha.ahaPrompt({ mode: "homework", phase: "hint", hints: 2 });
+      if (!/no answer/i.test(hwHint)) throw new Error("homework hint contract broken (it may leak the answer)");
+      const parsed = aha.parsePartHeader("Some idea.\nPART 2 of 6");
+      if (!parsed || parsed.part !== 2 || parsed.parts !== 6) throw new Error("part header parser broken");
+      if (aha.nextAhaState({ mode: "topic", active: true, part: 1 }, { type: "reveal" }).phase === "revealed") throw new Error("topic mode must never reveal (homework only)");
+      const wd = require("./webdrop.cjs");
+      if (wd.sanitizeName("..\\..\\evil.exe") !== "evil.exe" || wd.sanitizeName("") !== "file") throw new Error("webdrop name sanitizer broken");
+      const saved = wd.saveB64(dir, { name: "pic.png", mime: "image/png", b64: Buffer.from("pngdata").toString("base64") }, { sub: "webdrop-probe" });
+      if (!saved.ok || !wd.isInside(dir, saved.file) || wd.isInside(dir, path.join(dir, "..", "escape.png"))) throw new Error("webdrop containment broken");
+      push("[selftest] web uploads + aha tutor + webdrop contracts: ok");
+    }
+    // window
+    const win = makeWindow();
+    const loaded = await waitReady();
+    if (loaded !== "ready") throw new Error("main window did not load");
+    push("[selftest] main window loaded: ok");
+    if (state.consoleErrors.length > 0) throw new Error(`console errors: ${state.consoleErrors.join(" | ")}`);
+    push("[selftest] console errors: none");
+    push(`[selftest] outbound non-loopback requests at boot: ${BLOCKED.count} (all blocked)`);
+    push("SELFTEST OK");
+    win.destroy();
+    app.exit(0);
+  } catch (error) {
+    const file = path.join(dir, "selftest-crash.log");
+    fs.writeFileSync(file, log.join("\n") + `\nSELFTEST FAILED: ${error.message}\n`, "utf8");
+    process.stdout.write(`SELFTEST FAILED: ${error.message}\n(log: ${file})\n`);
+    app.exit(1);
+  }
+}
+
+function waitReady(timeoutMs = 30000) {
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => resolve("timeout"), timeoutMs);
+    const poll = setInterval(() => { if (state.ready) { clearTimeout(timeout); clearInterval(poll); resolve("ready"); } }, 100);
+  });
+}
+
+async function runSmoke() {
+  const win = makeWindow({ smoke: true });
+  if (await waitReady() !== "ready") { process.stdout.write("SMOKE FAILED: window did not load\n"); app.exit(1); return; }
+  ipcMain.once("smoke:result", (_e, payload) => {
+    process.stdout.write(payload.ok ? "SMOKE OK\n" : `SMOKE FAILED: ${payload.failures.join(" | ")}\n`);
+    if (payload.failures?.length) process.stdout.write(payload.failures.map((f) => ` - ${f}`).join("\n") + "\n");
+    app.exit(payload.ok ? 0 : 1);
+  });
+  win.webContents.send("smoke:begin", {});
+  setTimeout(() => { process.stdout.write("SMOKE FAILED: renderer never reported\n"); app.exit(1); }, 30000);
+}
+
+function makeWindow({ smoke = false } = {}) {
+  const win = require("./windows.cjs").createMainWindow({ isSmoke: smoke });
+  state.window = win;
+  win.webContents.on("console-message", (_e, level, message) => { if (level >= 2) state.consoleErrors.push(String(message).slice(0, 300)); });
+  ipcMain.on("renderer:error", (_e, { message, stack }) => {
+    const line = stack ? String(stack).split("\n").slice(0, 4).join(" | ") : "";
+    state.consoleErrors.push(`${message} ${line}`.slice(0, 600));
+  });
+  win.webContents.on("did-finish-load", () => { state.ready = true; });
+  win.on("close", (e) => {
+    if (!state.quitting && stores?.settings.get().window.closeToTray) { e.preventDefault(); win.hide(); }
+  });
+  win.on("focus", () => {
+    const awayMs = Date.now() - state.lastSeen;
+    state.lastSeen = Date.now();
+    if (awayMs > 10 * 60000 && stores?.settings.get().alerts.welcomeBack) {
+      const missed = stores.alerts.missedWhileAway(state.startedAt);
+      if (missed.length) fireAlertCard({ kind: "welcome", title: "Welcome back", body: `${missed.length} alert${missed.length > 1 ? "s" : ""} came due while you were away:\n${missed.slice(0, 4).map((a) => `• ${a.title}`).join("\n")}`, atMs: Date.now() });
+    }
+  });
+  return win;
+}
+
+// ---------------------------------------------------------------- boot
+// A KETCODE_DATA_DIR override also isolates the Electron userData (and instance lock),
+// so dev/test instances never collide with the user's running packaged app.
+if (process.env.KETCODE_DATA_DIR) { try { app.setPath("userData", process.env.KETCODE_DATA_DIR); } catch { /* keep default */ } }
+// selftest/smoke runs never contend with the user's real instance (different data dir, no lock)
+const gotLock = (isSelftest || isSmoke) ? true : app.requestSingleInstanceLock();
+if (!gotLock) { app.quit(); }
+else {
+  attachNetworkGuard();
+  app.whenReady().then(() => {
+    const dir = dataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    stores = initStores(dir);
+
+    // renderer override from self-improvement (if healthy)
+    const active = stores.selfimprove.activeRenderer();
+    state.rendererDir = active.dir;
+    state.rendererCustom = active.custom;
+
+    // timers: alerts tick (5 s), session purge (60 s) — V5.14.3: background work retries
+    // QUIETLY with exponential backoff and only ever surfaces ONCE, never per-failure popups
+    const bg = (name, fn, onGiveUpMsg) => stores.withQuietRetry(fn, {
+      name,
+      log: (e) => { try { stores.ketlog.logEvent(stores.dir, e); } catch { /* never throw */ } },
+      onGiveUp: () => queueCard({ kind: "bgerror", title: `Ket hit a background problem`, body: `${name} kept failing and was stopped for now. The exact errors are in ket-events.log — nothing was lost.`, atMs: Date.now() }, `bg:${name}:${Math.floor(Date.now() / 600000)}`, "info"),
+    });
+    setInterval(() => { bg("alerts tick", () => {
+      const evs = stores.alerts.tick();
+      for (const ev of evs) fireAlertCard({ kind: ev.kind, title: ev.alert.title, body: ev.kind === "missed" ? "came due while you were away" : ev.kind === "lead" ? `in ${ev.lead} min` : ev.alert.body || "now", atMs: ev.alert.snoozeUntil ?? ev.alert.at, alertId: ev.alert.id, strict: ev.strict });
+      // one quiet summary of everything the queue swallowed (max one per 5 min)
+      const s = stores.notify.suppressionSummary();
+      if (s.total >= 2) stores.notify.flushSuppressed((sum) => deliverCardNow({ kind: "summary", title: "Ket kept it quiet", body: `Held back ${sum.total} duplicate notification${sum.total > 1 ? "s" : ""} so you are not spammed${sum.rows?.length ? ":\n" + sum.rows.slice(-3).map((r) => `• ${r.title} (x${r.count + 1})`).join("\n") : ""}.`, atMs: Date.now() }));
+    }); }, 5000).unref();
+    setInterval(() => { bg("session purge", () => stores.sessions.purgeExpired()); }, 60000).unref();
+    setInterval(() => { bg("routine tick", () => tickTaskAlerts()); }, 5000).unref();
+
+    // V5.14.3 Phase 3: safe-state snapshot at boot (once a day) — the one-click
+    // "Rollback to Safe Version" button restores exactly this kind of snapshot
+    if (stores.settings.get().safestate.autoBoot !== false) {
+      const last = stores.safe.list()[0];
+      const today = new Date().toISOString().slice(0, 10);
+      if (!last || new Date(last.at).toISOString().slice(0, 10) !== today) {
+        const r = stores.safe.snapshot({ label: "boot" });
+        if (r.ok) try { stores.ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `boot snapshot (${r.files} files)` }); } catch { /* log only */ }
+      }
+    }
+
+    // guardian (idle-away sleep rule)
+    const { Guardian } = require("./guardian.cjs");
+    state.guardian = new Guardian({
+      routine: stores.routine,
+      settings: stores.settings,
+      getIdleSec: () => powerMonitor.getSystemIdleTime(),
+      requestSleep: (reason) => schedulePower("sleep", { sec: stores.settings.get().away.countdownSec, source: `guardian: ${reason}` }),
+      onEvent: (kind, payload) => { try { state.window?.webContents.send("guardian:event", { kind, payload }); } catch { /* ignore */ } },
+    });
+    state.guardian.start();
+
+    // plugins
+    state.plugins = require("./plugins.cjs").loadAll({ pluginsDir: path.join(dir, "plugins"), disabled: stores.settings.get().plugins.disabled });
+    state.mcp = new Map();
+
+    // offline voice (the one-time download lands in <dataDir>/models — see voice.cjs)
+    const { STTService } = require("./voice.cjs");
+    state.stt = new STTService({ app, extraDirs: [path.join(dir, "models")] });
+
+    registerIpc();
+
+    if (isSelftest) return runSelftest();
+    if (isSmoke) return runSmoke();
+
+    makeWindow();
+    require("./windows.cjs").createTray({
+      onOpen: () => { if (!state.window || state.window.isDestroyed()) makeWindow(); else { state.window.show(); state.window.focus(); } },
+      onQuit: () => { state.quitting = true; app.quit(); },
+    });
+  });
+
+  app.on("second-instance", () => { if (state.window && !state.window.isDestroyed()) { state.window.show(); state.window.focus(); } });
+  app.on("before-quit", () => { state.quitting = true; try { stores?.sessions.flush(); } catch { /* ignore */ } });
+  app.on("window-all-closed", () => { if (process.platform !== "win32") app.quit(); });
+}
+
+// ---------------------------------------------------------------- IPC
+/** V5.14.3: study config changes also land in the main settings store (one source, two views). */
+function syncStudyDefaults(c) {
+  try {
+    stores.settings.set({ study: { focusMin: c.focusMin, breakMin: c.breakMin, longBreakMin: c.longBreakMin, cyclesBeforeLongBreak: c.cyclesBeforeLongBreak, blockerEnabled: c.blockerEnabled, blockedSites: c.blockedSites ?? [] } });
+  } catch { /* a settings write must never break the study dashboard */ }
+}
+function registerIpc() {
+  const send = (ch, payload) => { try { state.window?.webContents.send(ch, payload); } catch { /* window gone */ } };
+
+  // models
+  ipcMain.handle("models:list", () => stores.keystore.list());
+  ipcMain.handle("models:save", (_e, entry) => stores.keystore.save(entry));
+  ipcMain.handle("models:delete", (_e, id) => { stores.keystore.remove(id); return { ok: true }; });
+  ipcMain.handle("models:fetchList", async (_e, cfg) => require("./providers.cjs").fetchModels(cfg));
+  // Create/update the free:<role> entries from a source entry (URL + key cloned; keys never leave main)
+  ipcMain.handle("models:setupRoles", (_e, { sourceId, defs }) => {
+    const src = stores.keystore.secret(sourceId);
+    if (!src) return { ok: false, error: "Pick a source entry first." };
+    const roleByName = { "free:decider": "decider", "free:chat": "chat", "free:instructor": "instructor", "free:coder": "coder", "free:search": "search" };
+    const roles = { ...(stores.settings.get().pipeline.roles ?? {}) };
+    const touched = [];
+    for (const def of defs ?? []) {
+      const name = String(def.name ?? "").trim();
+      if (!name || !def.model) continue;
+      const existing = stores.keystore.list().find((e) => e.name === name);
+      const saved = stores.keystore.save({
+        id: existing?.id ?? "",
+        name,
+        url: src.url,
+        protocol: src.protocol || "openai",
+        model: String(def.model),
+        apiKey: src.apiKey,
+        type: "single",
+      });
+      touched.push(`${name} → ${saved.model}`);
+      const role = roleByName[name];
+      if (role) roles[role] = saved.id;
+    }
+    stores.settings.set({ pipeline: { roles } });
+    return { ok: true, touched, roles };
+  });
+  ipcMain.handle("models:test", async (_e, cfg) => require("./providers.cjs").testModel(cfg));
+
+  // sessions
+  ipcMain.handle("sessions:list", (_e, mode) => stores.sessions.list(mode));
+  ipcMain.handle("sessions:get", (_e, id) => stores.sessions.get(id));
+  ipcMain.handle("sessions:save", (_e, session) => stores.sessions.save(session));
+  ipcMain.handle("sessions:create", (_e, opts) => stores.sessions.create(opts));
+  ipcMain.handle("sessions:delete", (_e, id) => stores.sessions.delete(id));
+  ipcMain.handle("sessions:undoDelete", (_e, id) => stores.sessions.undoDelete(id));
+  ipcMain.handle("sessions:purge", (_e, id) => stores.sessions.purge(id));
+  ipcMain.handle("sessions:search", (_e, q) => stores.sessions.search(q));
+
+  // chat + agent
+  ipcMain.handle("chat:send", (event, payload) => runChatTurn(event, payload));
+  ipcMain.handle("chat:stop", (_e, sessionId) => { aborts.get(sessionId)?.abort(); return { ok: true }; });
+  ipcMain.on("approval:response", (_e, { id, granted }) => {
+    const p = approvals.get(id);
+    if (p) { clearTimeout(p.timer); approvals.delete(id); p.resolve(Boolean(granted)); }
+  });
+
+  // routine
+  ipcMain.handle("routine:snapshot", () => stores.routine.snapshot());
+  ipcMain.handle("routine:done", (_e, id) => stores.routine.doneTask(id));
+  ipcMain.handle("routine:undoDone", (_e, id) => stores.routine.undoDone(id));
+  ipcMain.handle("routine:addTask", (_e, input) => stores.routine.addTask(input));
+  ipcMain.handle("routine:updateTask", (_e, { id, patch }) => stores.routine.updateTask(id, patch));
+  ipcMain.handle("routine:deleteTask", (_e, id) => stores.routine.deleteTask(id));
+  ipcMain.handle("routine:deleteTemplate", (_e, id) => stores.routine.deleteTemplate(id));
+  ipcMain.handle("routine:applyProposal", () => stores.routine.applyProposal());
+  ipcMain.handle("routine:dismissProposal", () => { stores.routine.setProposal(null); return { ok: true }; });
+  ipcMain.handle("routine:configGet", () => stores.routine.getConfig());
+  ipcMain.handle("routine:configSet", (_e, patch) => stores.routine.setConfig(patch));
+  ipcMain.handle("routine:configReset", () => stores.routine.resetConfig());
+  ipcMain.handle("routine:clearSample", () => stores.routine.clearSample());
+
+  // alerts
+  ipcMain.handle("alerts:list", () => stores.alerts.pending());
+  ipcMain.handle("alerts:create", (_e, input) => stores.alerts.create(input));
+  ipcMain.handle("alerts:cancel", (_e, id) => stores.alerts.cancel(id));
+  ipcMain.handle("alerts:done", (_e, id) => stores.alerts.done(id));
+  ipcMain.handle("alerts:snooze", (_e, { id, min }) => stores.alerts.snooze(id, min));
+
+  // V5.14.3 Phase 2: KeT Study dashboard (focus sessions, materials, flashcards, progress)
+  ipcMain.handle("study:snapshot", () => stores.study.snapshot());
+  ipcMain.handle("study:configGet", () => stores.study.getConfig());
+  ipcMain.handle("study:configSet", (_e, patch) => { const c = stores.study.setConfig(patch); syncStudyDefaults(c); return c; });
+  ipcMain.handle("study:startSession", (_e, input) => {
+    const s = stores.study.startSession(input ?? {});
+    // a focus session makes the blocker list real: one clear card at start (queued, deduped)
+    const cfg = stores.study.getConfig();
+    if (cfg.blockerEnabled && (cfg.blockedSites ?? []).length) {
+      queueCard({ kind: "focus", title: `Focus: ${s.topic}`, body: `Study session running — stay out of:\n${cfg.blockedSites.slice(0, 6).map((x) => `• ${x}`).join("\n")}`, atMs: Date.now() }, `focus:${s.id}`, "high");
+    }
+    return s;
+  });
+  ipcMain.handle("study:endSession", (_e, input) => stores.study.endSession(input ?? {}));
+  ipcMain.handle("study:addMaterial", (_e, input) => stores.study.addMaterial(input ?? {}));
+  ipcMain.handle("study:updateMaterial", (_e, { id, patch }) => stores.study.updateMaterial(id, patch));
+  ipcMain.handle("study:deleteMaterial", (_e, id) => stores.study.deleteMaterial(id));
+  ipcMain.handle("study:addCards", (_e, { items, materialId }) => stores.study.addCards(items ?? [], materialId));
+  ipcMain.handle("study:deleteCard", (_e, id) => stores.study.deleteCard(id));
+  ipcMain.handle("study:gradeCard", (_e, { id, quality }) => stores.study.gradeCard(id, quality));
+  ipcMain.handle("study:dueCards", () => stores.study.dueCards());
+  ipcMain.handle("study:addSummary", (_e, input) => stores.study.addSummary(input ?? {}));
+  ipcMain.handle("study:extractPdf", (_e, { base64, title }) => {
+    try {
+      const { extractText } = require("./pdftext.cjs");
+      const buf = Buffer.from(String(base64 ?? ""), "base64");
+      if (buf.length < 100) return { ok: false, error: "That PDF looks empty or unreadable." };
+      const r = extractText(buf);
+      if (!r.ok) return r;
+      const m = stores.study.addMaterial({ kind: "pdf", title: title || "PDF", text: r.text });
+      return { ok: true, material: m, chars: r.text.length, pages: r.pages };
+    } catch (e) { return { ok: false, error: `Could not read that PDF: ${e?.message ?? e}` }; }
+  });
+
+  // V5.14.3 Phase 3: safe-state snapshots + one-click rollback
+  ipcMain.handle("safestate:list", () => stores.safe.list());
+  ipcMain.handle("safestate:snapshot", (_e, { label } = {}) => stores.safe.snapshot({ label: label || "manual" }));
+  ipcMain.handle("safestate:rollback", (_e, { snapshotId } = {}) => {
+    const r = stores.safe.rollback({ snapshotId, captureDebug: true });
+    try { stores.ketlog.logEvent(stores.dir, { kind: r.ok ? "safestate:rollback" : "safestate:rollback-failed", text: r.ok ? `restored ${r.restored} files from ${r.snapshot?.id} (debug: ${r.debugDir})` : String(r.error) }); } catch { /* log only */ }
+    return r;
+  });
+  ipcMain.handle("safestate:relaunch", () => { try { const { app: A } = require("electron"); A.relaunch(); A.exit(0); return { ok: true }; } catch (e) { return { ok: false, error: e?.message ?? String(e) }; } });
+
+  // settings
+  ipcMain.handle("settings:get", () => stores.settings.get());
+  ipcMain.handle("settings:set", (_e, patch) => stores.settings.set(patch));
+  ipcMain.handle("settings:resetRoutine", () => stores.routine.resetConfig());
+
+  // power + guardian
+  ipcMain.handle("power:schedule", (_e, { action, sec }) => schedulePower(action, { sec }));
+  ipcMain.handle("power:cancel", () => cancelPower());
+  ipcMain.on("overlay:action", (_e, { kind, id, min, taskId }) => {
+    if (kind === "powerCancel") { cancelPower(); return; }
+    if (kind === "collapse") { collapseOverlay(true); return; }
+    if (kind === "expand") { collapseOverlay(false); return; }
+    if (kind === "openRoutine") {
+      collapseOverlay(false);
+      hideOverlay();
+      if (state.window && !state.window.isDestroyed()) { state.window.show(); state.window.focus(); state.window.webContents.send("nav:routine", { taskId }); }
+      return;
+    }
+    if (kind === "taskDone" && taskId) stores.routine.doneTask(taskId);
+    if (kind === "taskExtend" && taskId) stores.routine.extendTask(taskId, min ?? stores.settings.get().alerts.extendMin ?? 15);
+    if (kind === "taskFail" && taskId) stores.routine.failTask(taskId);
+    if (kind === "snooze" && id) stores.alerts.snooze(id, min ?? 5);
+    if (kind === "dismiss" || kind === "snooze" || kind === "taskDone" || kind === "taskFail" || kind === "taskExtend") hideOverlay();
+    try { state.window?.webContents.send("alerts:changed", stores.alerts.pending().length); } catch { /* window gone */ }
+    try { state.window?.webContents.send("routine:changed", {}); } catch { /* window gone */ }
+  });
+  ipcMain.on("overlay:click-through", (_e, on) => { try { state.overlay?.setIgnoreMouseEvents(Boolean(on), { forward: true }); } catch { /* ignore */ } });
+
+  // cleaner
+  ipcMain.handle("cleaner:scan", async (_e, ids) => { try { return { ok: true, report: await require("./cleaner.cjs").scan(ids ?? stores.settings.get().autoClean.categories, {}) }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle("cleaner:clean", async (_e, ids) => { try { return { ok: true, report: await require("./cleaner.cjs").clean(ids ?? stores.settings.get().autoClean.categories, {}) }; } catch (e) { return { ok: false, error: e.message }; } });
+
+  // voice
+  ipcMain.handle("voice:transcribe", async (_e, { wavBase64 }) => { try { return await require("./voice.cjs").transcribeProvider({ keystore: stores.keystore, settings: stores.settings, wavBase64 }); } catch (e) { return { error: e.message }; } });
+  ipcMain.handle("voice:transcribeLocal", async (_e, pcm) => {
+    try {
+      if (!state.stt) state.stt = new (require("./voice.cjs").STTService)({ app });
+      const text = await state.stt.transcribe(pcm);
+      return { text };
+    } catch (e) {
+      // point at the one-time download instead of a dead end
+      const msg = String(e.message ?? e);
+      if (/not bundled/.test(msg)) return { error: "The offline voice model is not installed yet. Click the mic and Ket will offer to download it once (about 40 MB), or pick a provider STT model in Settings → Voice." };
+      return { error: msg };
+    }
+  });
+  ipcMain.handle("voice:status", () => ({ available: state.stt ? state.stt.available : false, downloading: state.voiceDownloading === true, pct: state.voicePct ?? null, modelDir: state.stt?.modelPath ?? null }));
+  // one-time download of the offline whisper model (consent given in the renderer)
+  ipcMain.handle("voice:ensureModel", async () => {
+    if (state.voiceDownloading) return { ok: false, error: "The voice model download is already running." };
+    if (state.stt?.available) return { ok: true, alreadyInstalled: true };
+    state.voiceDownloading = true; state.voicePct = 0;
+    try {
+      // the network guard allowlists huggingface.co exactly for this consented flag
+      stores.settings.set({ voice: { modelConsented: true } });
+      const { downloadWhisper } = require("./voicemodel.cjs");
+      const dir = path.join(stores.dir, "models");
+      const r = await downloadWhisper(dir, { onProgress: (p) => { state.voicePct = p.pct; try { state.window?.webContents.send("voice:modelProgress", p); } catch { /* window gone */ } } });
+      if (r.ok && state.stt) state.stt.refreshModelPath();
+      if (r.ok) require("./ketlog.cjs").logEvent(stores.dir, { kind: "voice:model", text: "offline voice model installed" });
+      return r;
+    } catch (e) {
+      return { ok: false, error: String(e.message ?? e) };
+    } finally { state.voiceDownloading = false; }
+  });
+
+  // plugins + mcp
+  ipcMain.handle("plugins:list", () => state.plugins?.plugins ?? []);
+  ipcMain.handle("mcp:start", async (_e, serverName) => {
+    const def = Object.values(state.plugins?.plugins ?? []).flatMap((p) => Object.values(p.mcpServers)).find((s) => s.name === serverName);
+    if (!def) return { ok: false, error: "No such MCP server" };
+    if (state.mcp.has(serverName)) return { ok: true, started: true };
+    const { McpClient } = require("./mcp.cjs");
+    const client = new McpClient(def);
+    try {
+      await client.start();
+      const tools = await client.listTools();
+      state.mcp.set(serverName, client);
+      return { ok: true, tools };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle("mcp:stop", async (_e, name) => { const c = state.mcp.get(name); if (c) { await c.stop(); state.mcp.delete(name); } return { ok: true }; });
+
+  // self-improvement
+  ipcMain.handle("selfimprove:status", () => stores.selfimprove.status());
+  ipcMain.handle("selfimprove:start", async () => {
+    stores.selfimprove.ensureSourceCopy();
+    await stores.selfimprove.ensureGit();
+    return stores.selfimprove.createWorkingCopy();
+  });
+  ipcMain.handle("selfimprove:preview", async (_e, { dir }) => {
+    const built = await stores.selfimprove.buildWorking(dir);
+    if (!built.ok) return { ok: false, error: built.error };
+    const diff = stores.selfimprove.diffWorking(dir);
+    return { ok: true, diff, dist: built.dist };
+  });
+  ipcMain.handle("selfimprove:apply", (_e, { dir }) => { const snap = stores.safe.snapshot({ label: "pre-apply" }); try { stores.ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `pre self-improve apply (${snap.files ?? 0} files)` }); } catch { /* log only */ } return stores.selfimprove.apply(dir); });
+  ipcMain.handle("selfimprove:discard", (_e, { dir }) => stores.selfimprove.discard(dir));
+  ipcMain.handle("selfimprove:revert", () => stores.selfimprove.revert());
+
+  // checkpoints + mentions
+  ipcMain.handle("checkpoints:make", async (_e, { projectDir, sessionId }) => stores.checkpoints.make(projectDir, sessionId));
+  ipcMain.handle("checkpoints:undo", async (_e, { projectDir, sessionId }) => stores.checkpoints.undo(projectDir, sessionId));
+  ipcMain.handle("checkpoints:has", (_e, sessionId) => stores.checkpoints.has(sessionId));
+  ipcMain.handle("webconsult:ask", async (_e, { question, service }) => { try { return await stores.webConsult.ask(question, { serviceId: service, timeoutMs: 120000 }); } catch (e) { return { ok: false, reason: e.message }; } });
+  ipcMain.handle("webconsult:login", (_e, { service }) => stores.webConsult.showForLogin(service));
+  ipcMain.handle("webconsult:list", () => stores.webConsult.list());
+  // V5.14.5: the media a web AI sends BACK — saved to disk and opened from the chat
+  ipcMain.handle("webdrop:save", (_e, f) => {
+    try {
+      if (!f || !f.b64 || String(f.b64).length > 12 * 1024 * 1024) return { ok: false, error: "That file is too big to save." };
+      return require("./webdrop.cjs").saveB64(stores.dir, f, { sub: "webmedia", prefix: "m-" });
+    } catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle("webdrop:open", (_e, { file }) => {
+    try {
+      const { isInside } = require("./webdrop.cjs");
+      if (!file || typeof file !== "string" || !isInside(stores.dir, file)) return { ok: false, error: "That file is not Ket's to open." };
+      require("electron").shell.openPath(file);
+      return { ok: true, file };
+    } catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
+  });
+  // V5.14 web pool + webgen staging (the generated code never enters the model context)
+  ipcMain.handle("webpool:status", () => stores.webPool.status());
+  ipcMain.handle("webpool:setEnabled", (_e, { id, v }) => stores.webPool.setEnabled(id, v));
+  ipcMain.handle("webpool:setCap", (_e, { id, n }) => stores.webPool.setCap(id, n));
+  ipcMain.handle("webpool:signIn", (_e, { id }) => { const r = stores.webPool.signInRequested(id); stores.webConsult.showForLogin(id); return r; });
+  // V5.14.4: self review — Ket sends itself to a web AI for a review + tweaks
+  ipcMain.handle("selfreview:status", () => stores.selfreview.status());
+  ipcMain.handle("selfreview:run", async (_e, { service, focus } = {}) => {
+    const r = await stores.selfreview.run({
+      pool: stores.webPool, serviceId: service ?? null, focus: String(focus ?? ""),
+      onNote: (m) => { try { ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
+      onUserNotify: (m) => { try { queueCard({ kind: "selfreview", title: "Ket self review", body: String(m), atMs: Date.now() }, `selfreview:${String(m).slice(0, 60)}`, "high"); } catch { /* best effort */ } },
+    });
+    try { ketlog.logEvent(stores.dir, { kind: r.ok ? "selfreview:done" : "selfreview:failed", text: String(r.error ?? r.note ?? `${(r.files ?? []).length} files`).slice(0, 300) }); } catch { /* log only */ }
+    return r;
+  });
+  ipcMain.handle("selfreview:apply", async (_e, { id } = {}) => {
+    const snap = stores.safe.snapshot({ label: "pre-selfreview" });
+    try { ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `pre self-review apply (${snap.files ?? 0} files)` }); } catch { /* log only */ }
+    return stores.selfreview.applyJob(id ?? null, {
+      onNote: (m) => { try { ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
+    });
+  });
+  ipcMain.handle("selfreview:rollback", (_e, { id } = {}) => stores.selfreview.rollback(id ?? null));
+  ipcMain.handle("webgen:diff", (_e, { stagingDir, projectDir }) => { try { return require("./webgen.cjs").diffStaged(stagingDir, projectDir); } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle("webgen:apply", (_e, { stagingDir, projectDir }) => { const snap = stores.safe.snapshot({ label: "pre-webgen" }); try { stores.ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `pre webgen apply (${snap.files ?? 0} files)` }); } catch { /* log only */ } try { return require("./webgen.cjs").applyStaged(stagingDir, projectDir); } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle("webgen:discard", (_e, { stagingDir }) => { try { return require("./webgen.cjs").discardStaged(stagingDir, stores.dir); } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle("webgen:sent", (_e, { stagingDir, round }) => { try { return require("./webgen.cjs").sentText(stagingDir, round); } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle("webimage:get", (_e, { id }) => ({ dataUrl: require("./webgen.cjs").getImage(id) }));
+  ipcMain.handle("app:listProjectFiles", async () => {
+    try {
+      const { walk } = require("./tools.cjs");
+      const root = stores.settings.get().projects.current || app.getAppPath();
+      const files = walk(root, { maxFiles: 400 }).map((f) => path.relative(root, f).replace(/\\/g, "/")).slice(0, 300);
+      return { ok: true, files };
+    } catch (e) { return { ok: false, files: [], error: e.message }; }
+  });
+
+  // misc
+  ipcMain.handle("app:info", () => ({
+    version: app.getVersion(), dataDir: stores.dir, projectDir: stores.settings.get().projects.current,
+    blockedRequests: BLOCKED.count, rendererCustom: Boolean(state.rendererCustom),
+    plugins: (state.plugins?.plugins ?? []).length,
+    sttAvailable: state.stt ? state.stt.available : false,
+  }));
+  ipcMain.handle("app:openDataFolder", () => { require("electron").shell.openPath(stores.dir); return { ok: true }; });
+  ipcMain.handle("app:pickFolder", async () => {
+    const r = await dialog.showOpenDialog(state.window, { properties: ["openDirectory"] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    stores.settings.set({ projects: { current: r.filePaths[0] } });
+    return r.filePaths[0];
+  });
+  ipcMain.handle("app:setPermissionMode", (_e, mode) => { stores.settings.set({ permissionMode: mode }); return { ok: true }; });
+  ipcMain.handle("window:minimize", () => { state.window?.minimize(); });
+  ipcMain.handle("smoke:reportState", () => ({ blocked: BLOCKED.count }));
+}

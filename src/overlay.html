@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>KetCode overlay</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<style>
+:root{--blue:#4f8cff;--teal:#3fd0c9;--danger:#e5736b;--text:#ececec;--text-dim:#a8a8a8;--text-faint:#777;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:transparent;overflow:hidden}
+body{font:15px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:var(--text);user-select:none}
+#root{height:100%;display:flex;align-items:flex-start;justify-content:flex-end;padding:4px 0 0 0;flex-direction:column;align-items:flex-end}
+/* task card: matches the approved reference — deep navy, teal bar, huge ms timer */
+.ov-card{width:100%;background:rgba(13,17,26,.94);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:11px 14px 8px;box-shadow:0 10px 32px rgba(0,0,0,.45);animation:ovpop .3s var(--ease);overflow:hidden;position:relative}
+@keyframes ovpop{from{transform:translateY(-26px);opacity:0}}
+.ov-head{display:flex;align-items:center;gap:10px}
+.ov-title{flex:1;font-size:14px;font-weight:600;letter-spacing:.1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ov-chip{flex:none;font-size:10px;font-weight:600;letter-spacing:.05em;padding:1px 9px;border:1px solid rgba(79,140,255,.45);border-radius:999px;color:#8ab0ff;background:transparent}
+.ov-bar{height:4px;background:rgba(255,255,255,.07);border-radius:9px;overflow:hidden;margin:7px 0 5px}
+.ov-bar i{display:block;height:100%;background:var(--teal);border-radius:9px}
+.ov-timer-row{display:flex;justify-content:space-between;align-items:baseline;margin:1px 0 3px}
+.ov-timer-label{font-size:9.5px;letter-spacing:.12em;color:#7d89a3}
+.ov-timer{font:600 19px/1.15 "Cascadia Mono",Consolas,monospace;color:#dfe5ee;font-variant-numeric:tabular-nums}
+.ov-timer.red,.ov-timer-label.red{color:#d9b06b}
+.ov-desc{color:#8a97b3;font-size:12px;margin:1px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.ov-btns button{font:inherit;cursor:pointer;border-radius:7px;padding:3px 10px;font-size:11.5px;font-weight:500;border:0;background:transparent;color:#98a3ba;transition:color .15s,background .15s}
+.ov-btns button:active{transform:scale(.97)}
+.ov-allow{background:rgba(63,208,201,.16);color:var(--teal);border:1px solid rgba(63,208,201,.4)}
+.ov-allow:hover{background:rgba(63,208,201,.1)}
+.ov-ghost:hover{color:#e8edf5;background:rgba(255,255,255,.06)}
+.ov-ghost:hover{color:#fff;background:rgba(255,255,255,.1)}
+.ov-hint{color:var(--text-faint);font-size:10px;margin-top:8px;text-align:center}
+.ov-kind{display:inline-block;color:var(--blue);font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin-top:7px;padding:2px 8px;border:1px solid rgba(79,140,255,.35);border-radius:999px}
+.ov-kind.nag{color:var(--danger);border-color:rgba(229,115,107,.4)}
+/* user-alert ring card */
+.ov-card.alert{padding:16px 18px 12px}
+.ov-ring text{font-family:Consolas,monospace;font-weight:600}
+/* collapsed circle */
+.ov-quote{max-width:100%;margin-top:8px;padding-right:6px;text-align:right;font-size:12.5px;font-style:italic;color:#c3cde4;opacity:0;animation:quoteIn .5s .12s var(--ease) forwards;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 8px rgba(0,0,0,.9)}
+@keyframes quoteIn{to{opacity:1}}
+.ov-circle{position:relative;width:60px;height:60px;display:grid;place-items:center;cursor:pointer;animation:ovpop .2s var(--ease);filter:drop-shadow(0 6px 18px rgba(0,0,0,.5))}
+.ov-circle-label{position:absolute;left:62px;top:20px;white-space:nowrap;font-size:12px;color:var(--text-dim);background:rgba(24,26,32,.9);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:2px 8px;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="overlay.js"></script>
+</body></html>

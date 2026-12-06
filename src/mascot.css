@@ -1,0 +1,19 @@
+/* Animated Ket mascot. Uses assets/ket-mascot.png (TRANSPARENT png, 498x372).
+   Markup:
+   <div class="ket" style="--size:120px">
+     <img class="ket-img" src="assets/ket-mascot.png" alt="">
+     <span class="ket-eye l"></span><span class="ket-eye r"></span>
+   </div>
+   Eye coords are % of the 498x372 image (measured from the file). */
+.ket{position:relative;width:var(--size,96px);aspect-ratio:498/372;animation:ket-float 4s ease-in-out infinite;cursor:pointer}
+.ket-img{width:100%;height:100%;display:block;transform-origin:50% 95%;animation:ket-breathe 3.2s ease-in-out infinite;pointer-events:none;user-select:none}
+.ket-eye{position:absolute;background:#3a5a8a;border-radius:50%;transform:scaleY(0);transform-origin:50% 0;animation:ket-blink 5.5s infinite}
+.ket-eye.l{left:25.9%;top:35.2%;width:6.2%;height:11.4%}
+.ket-eye.r{left:40.0%;top:33.8%;width:6.4%;height:11.2%}
+.ket:hover .ket-img{animation:ket-squish .5s var(--ease)}
+.ket:active .ket-img{transform:scale(1.06,.92)}
+@keyframes ket-float{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-4px) rotate(-1deg)}}
+@keyframes ket-breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.015,1.025)}}
+@keyframes ket-blink{0%,92%,100%{transform:scaleY(0)}94%,96%{transform:scaleY(1)}}
+@keyframes ket-squish{0%{transform:scale(1)}40%{transform:scale(1.07,.93)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.ket,.ket-img,.ket-eye{animation:none}}

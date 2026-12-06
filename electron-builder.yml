@@ -1,0 +1,29 @@
+appId: com.aniket.ketcode
+productName: KetCode
+directories:
+  output: release
+files:
+  - electron/**/*
+  - dist/**/*
+  - package.json
+  - LICENSE
+  - NOTICE
+extraResources:
+  - from: models
+    to: models
+  - from: assets/ket-icon.ico
+    to: assets/ket-icon.ico
+asarUnpack:
+  - node_modules/onnxruntime-node/**
+  - node_modules/@img/**
+win:
+  icon: assets/ket-icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+  artifactName: KetCode-${version}-${arch}.exe
+portable:
+  artifactName: KetCode-${version}-${arch}.exe
+electronDownload:
+  cache: C:\Users\Aniket\AppData\Local\electron\Cache

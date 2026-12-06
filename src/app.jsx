@@ -1,0 +1,909 @@
+// KetCode V5 — the app UI: shell (sidebar, modes, sessions) + chat (streaming, thinking
+// indicator, stop, markdown, tool cards, approvals, undo toasts) + composer (Enter/Shift+
+// Enter, IME-safe, auto-grow, mic) + routine/settings/models views. Same ids as the
+// prototype (#hide #reopen #new #modes .mode .sugg #box #send #stop #modelSel #addModel
+// #msgs …) so the acceptance checks pass unchanged.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { renderMarkdown, attachCopyButtons } from "./markdown.js";
+import voice from "./voice.js";
+import { ModelDialog } from "./models.jsx";
+import { RoutineDash, TimetableView } from "./routine.jsx";
+import { SettingsPanel } from "./settings.jsx";
+import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
+
+const MODES = [
+  ["Ket Code", "⌨", "What should Ket Code build?", [
+    ["Fix a bug", "Find and repair it"],
+    ["Build a feature", "Describe it, I'll plan it"],
+    ["Explain code", "Paste code and ask anything"]]],
+  ["Ket Study", "✎", "What are we studying?", [
+    ["Explain a topic", "Step by step"],
+    ["Quiz me", "From your notes"],
+    ["Check a proof", "Logic, discrete maths"]]],
+  ["Ket Talk", "◍", "How are you feeling?", [
+    ["Journal", "Write it out"],
+    ["Rough day", "Talk it through"],
+    ["Reflect", "What went well?"]]],
+  ["Ket Routine", "◷", "Ask about your routine…", [
+    ["Today's quests", "See what the System asks of you"],
+    ["Exam plan", "I have a final coming up"],
+    ["Weekly review", "How did the week go?"]]],
+];
+const SUBS = ["Ready when you are.", "Let's learn something.", "I'm listening.", "Your system awaits."];
+const greet = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
+const PERMS = [["plan", "Plan"], ["ask", "Ask"], ["auto", "Auto"]];
+// V5.14.5: attachments — a tiny icon + a readable size for the chips
+const fileIcon = (mime, name = "") => /^image\//.test(String(mime)) ? "✦" : /pdf/i.test(String(mime)) || /\.pdf$/i.test(name) ? "▤" : "≡";
+const fmtKB = (size) => { const kb = Math.max(1, Math.round((size ?? 0) / 1024)); return kb < 1024 ? `${kb} KB` : `${(kb / 1024).toFixed(1)} MB`; };
+const ROUTES = [
+  ["auto", "Auto", "Auto — smart routing: Ket decides when a free web AI takes the heavy work"],
+  ["web", "Web", "Web Help — ask a free web AI FIRST (crafted, polite prompt), then Ket finishes with your own models. Near-infinite free tokens."],
+  ["self", "Self", "Self — your own models only. Never any web AI this turn."],
+];
+
+export function App() {
+  const [mode, setMode] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [attachFiles, setAttachFiles] = useState([]);   // V5.14.5: pasted/attached files → uploaded to the web AI
+  const [models, setModels] = useState([]);          // keystore entries (no key material)
+  const [modelPick, setModelPick] = useState("auto");
+  const [sessionLists, setSessionLists] = useState([[], [], [], []]);
+  const [cur, setCur] = useState(null);              // {id,title,msgs,mode}
+  const [chatTab, setChatTab] = useState(false);
+  const [box, setBox] = useState("");
+  const [status, setStatus] = useState("Ready");
+  const [modal, setModal] = useState(false);
+  const [editModel, setEditModel] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settings, setSettings] = useState(null);
+  const [permMode, setPermMode] = useState("ask");
+  const [routeMode, setRouteMode] = useState("auto");   // auto | web | self (the route buttons)
+  const [voiceBusy, setVoiceBusy] = useState(null);      // "downloading" | pct when fetching the STT model
+  const [stream, setStream] = useState(null);        // {sessionId, stage, note, t0}
+  const [toasts, setToasts] = useState([]);
+  const [approvals, setApprovals] = useState({});    // id -> {name,args,tool,state}
+  const [alertsCount, setAlertsCount] = useState(0);
+  const [projectDir, setProjectDir] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [search, setSearch] = useState("");
+  const [canUndo, setCanUndo] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [mention, setMention] = useState(null);   // {query, items}
+  const projectFiles = useRef([]);
+  const boxRef = useRef(null);
+  const msgsRef = useRef(null);
+  const nearBottomRef = useRef(true);
+  const [, forceTick] = useState(0);
+  const toastRefs = useRef({});
+
+  const refreshModels = useCallback(async () => {
+    try {
+      const store = await window.ketcode.models.list();
+      const rows = Array.isArray(store) ? store : (store?.entries ?? []);
+      setModels(rows.filter((m) => m && typeof m === "object"));
+    } catch { /* booting */ }
+  }, []);
+  const refreshSessions = useCallback(async (m) => {
+    try {
+      const rows = (await window.ketcode.sessions.list(m)) ?? [];
+      setSessionLists((prev) => { const n = [...prev]; n[m] = rows; return n; });
+    } catch { /* booting */ }
+  }, []);
+  useEffect(() => { refreshModels(); refreshSessions(mode); window.ketcode.settings.get().then(setSettings); window.ketcode.app.info().then((i) => setProjectDir(i.projectDir)); }, [refreshModels, refreshSessions, mode]);
+  useEffect(() => { const t = setInterval(refreshModels, 3000); return () => clearInterval(t); }, [refreshModels]); // model list stays fresh even after IPC-side saves
+  useEffect(() => { window.ketcode.app.listProjectFiles().then((r) => { projectFiles.current = r.files ?? []; }); }, []);
+  useEffect(() => { window.ketcode.settings.get().then((s) => setPermMode(s.permissionMode ?? "auto")); }, []);
+  // route mode persists (routing.mode in settings) so the choice survives restarts
+  useEffect(() => {
+    window.ketcode.settings.get().then((s) => { if (ROUTES.some(([v]) => v === s?.routing?.mode)) setRouteMode(s.routing.mode); });
+  }, []);
+  useEffect(() => window.ketcode.voice.onModelProgress?.((p) => setVoiceBusy((v) => (v === null ? v : `${Math.round((p.pct ?? 0) * 100)}%`))), []);
+
+  // approvals from main (agent tool calls)
+  useEffect(() => window.ketcode.approvals.onRequest((req) => {
+    setApprovals((prev) => ({ ...prev, [req.id]: { ...req, state: "asked" } }));
+  }), []);
+  useEffect(() => window.ketcode.alerts.onChange((n) => setAlertsCount(n)), []);
+  useEffect(() => window.ketcode.app.onNavigate(({ taskId }) => { setMode(3); setCur(null); setChatTab(false); setShowSettings(false); }), []);
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        if (stream) { window.ketcode.chat.stop(stream.sessionId); return; }
+        if (showSettings) setShowSettings(false);
+        else if (modal) setModal(false);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("searchInput")?.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); newSession(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stream, showSettings, modal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeModel = useMemo(() => {
+    if (models.length === 0) return null;
+    if (modelPick === "auto") return models[0];
+    return models.find((m) => m.id === modelPick) ?? models[0];
+  }, [models, modelPick]);
+
+  const routine = mode === 3;
+  const study = mode === 1;
+  const [boardOn, setBoardOn] = useState(false);   // V5.14.3: the chalk Board view (Ket Study)
+  const [boardKind, setBoardKind] = useState("chalk"); // V5.14.5: "chalk" | "aha" — two ways to study on a board
+  const showSystem = routine && !cur && !chatTab;
+  const showStudy = study && !cur && !chatTab && !boardOn;
+  const showBoard = study && !boardOn ? false : boardOn;
+
+  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); refreshSessions(i); }
+  function newSession() { setCur(null); setChatTab(true); setShowSettings(false); boxRef.current?.focus(); }
+  async function openSession(id) {
+    const s = await window.ketcode.sessions.get(id);
+    if (s) {
+      // drop ghost rows (empty bot bubbles from interrupted turns)
+      const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || m.stopped));
+      setCur({ ...s, msgs });
+      setChatTab(false);
+    }
+  }
+  function deleteSession(id) {
+    const list = sessionLists[mode];
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    setSessionLists((prev) => { const n = [...prev]; n[mode] = n[mode].filter((s) => s.id !== id); return n; });
+    if (cur?.id === id) setCur(null);
+    window.ketcode.sessions.delete(id);
+    const toastId = `t-${Date.now()}`;
+    toastRefs.current[toastId] = () => {
+      window.ketcode.sessions.undoDelete(id);
+      refreshSessions(mode);
+      setToasts((prev) => prev.filter((t) => t.id !== toastId));
+    };
+    setToasts((prev) => [...prev, { id: toastId, msg: "Session deleted", undo: true }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== toastId));
+      delete toastRefs.current[toastId];
+      window.ketcode.sessions.purge(id).catch(() => {}); // grace window over -> gone for good
+    }, 6000);
+  }
+  function pushToast(msg) {
+    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, msg, undo: false }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
+  }
+
+  // ---- chat ----
+  function patchMsg(sessionId, fn) {
+    setCur((prev) => (prev && prev.id === sessionId ? { ...prev, msgs: fn(prev.msgs) } : prev));
+  }
+  // ---- V5.14.5: attachments (attach button · drag-drop · paste) — up to 4 files, 8 MB each.
+  // Images/PDFs are uploaded into the web AI chat as REAL files; local models still get
+  // images natively + any extracted PDF text. ----
+  const fileInputRef = useRef(null);
+  const readAsBase64 = (file) => new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => { const s = String(fr.result); res(s.slice(s.indexOf(",") + 1)); };
+    fr.onerror = () => rej(new Error("could not read that file"));
+    fr.readAsDataURL(file);
+  });
+  async function addFiles(list) {
+    const incoming = [...(list ?? [])].filter(Boolean);
+    if (!incoming.length) return;
+    const next = [...attachFiles];
+    for (const f of incoming.slice(0, 4)) {
+      if (next.length >= 4) { pushToast("At most 4 files per message"); break; }
+      if (f.size > 8 * 1024 * 1024) { pushToast(`"${f.name}" is over 8 MB — too big to attach`); continue; }
+      try { next.push({ name: f.name, mime: f.type || "application/octet-stream", b64: await readAsBase64(f), size: f.size }); }
+      catch { pushToast(`Could not read "${f.name}"`); }
+    }
+    setAttachFiles(next);
+    boxRef.current?.focus();
+  }
+  function removeFile(i) { setAttachFiles((prev) => prev.filter((_, j) => j !== i)); }
+
+  const offRef = useRef(null);   // the previous turn's event listener — detached before a new send
+  async function send(textOverride, opts = {}) {
+    const text = (textOverride ?? box).trim();
+    // unstick a hung previous turn (a dead escalate/consult must never block the composer
+    // forever — Enter doing NOTHING is the "no messages come from my models" symptom).
+    // Idle > 90 s with no events = the turn is stuck: abort it and send the new message.
+    const streamStuck = Boolean(stream && Date.now() - (stream.lastEvAt ?? stream.t0 ?? 0) > 90000);
+    if (streamStuck) {
+      try { await window.ketcode.chat.stop(stream.sessionId); } catch { /* already gone */ }
+      setStream(null);
+      setStatus("Ready");
+    }
+    if ((!text && !attachFiles.length) || (stream && !streamStuck)) return;
+    const files = attachFiles;
+    if (!text && !files.length) return;
+    if (offRef.current) { try { offRef.current(); } catch { /* already off */ } offRef.current = null; }
+    setBox(""); setAttachFiles([]); setStatus(files.length ? "Uploading to the web AI…" : "Thinking…");
+    nearBottomRef.current = true;
+    let thread = cur;
+    let baseMsgs = [];
+    if (!thread) {
+      thread = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: files.length ? (files[0].name || "Files") : text.slice(0, 40), mode, msgs: [] };
+      setCur(thread);
+      setChatTab(false);
+    } else {
+      baseMsgs = thread.msgs ?? [];
+    }
+    const userMsg = { r: "u", text, files: files.map((f) => ({ name: f.name, mime: f.mime, size: f.size })) };
+    const botMsg = { r: "b", text: "", tools: [], userText: text, media: [] };
+    const seeded = [...baseMsgs, userMsg, botMsg];
+    // persist IMMEDIATELY so a hung/stopped turn can never lose the message
+    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode, msgs: seeded }).then(() => refreshSessions(mode)).catch(() => {});
+    patchMsg(thread.id, (msgs) => [...(msgs ?? []), userMsg, botMsg]);
+    setStream({ sessionId: thread.id, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
+    const off = window.ketcode.chat.onEvent(thread.id, (ev) => {
+      if (ev.done) setStream(null);
+      setStream((s) => (s && s.sessionId === thread.id ? { ...s, lastEvAt: Date.now() } : s));
+      if (ev.stage) setStream((s) => (s && s.sessionId === thread.id ? { ...s, stage: ev.stage, note: ev.note ?? s.note } : s));
+      if (ev.token) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: m.text + ev.token } : m)));
+      if (ev.reasoning) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, think: (m.think ?? "") + ev.reasoning } : m)));
+      if (ev.media) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, media: [...(m.media ?? []), ...ev.media] } : m)));
+      if (ev.tool) patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
+        if (i !== msgs.length - 1) return mm;
+        const tools = mm.tools ?? [];
+        const j = tools.findIndex((t) => t.id === ev.tool.id || (t.name === ev.tool.name && t.state === "asked" && ev.tool.state !== "asked"));
+        const next = j >= 0 ? tools.map((t, k) => (k === j ? { ...t, ...ev.tool } : t)) : [...tools, ev.tool];
+        return { ...mm, tools: next };
+      }));
+      if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)));
+      if (ev.subagent) patchMsg(thread.id, (msgs) => msgs.map((m, i) => {
+        if (i !== msgs.length - 1) return m;
+        const list = m.agents ?? [];
+        const a = ev.subagent;
+        const j = list.findIndex((x) => x.id === a.id);
+        const stepped = a.state === "running" && a.note !== "started" ? 1 : 0;
+        const row = { id: a.id, role: a.role, task: a.task, state: a.state, note: a.note, steps: (j >= 0 ? (list[j].steps ?? 0) : 0) + stepped };
+        return { ...m, agents: j >= 0 ? list.map((x, k) => (k === j ? row : x)) : [...list, row] };
+      }));
+      if (ev.done) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 && m.agents ? { ...m, agents: m.agents.map((x) => (x.state === "running" ? { ...x, state: "done" } : x)) } : m)));
+    });
+    offRef.current = off;
+    try {
+      const turnResult = await window.ketcode.chat.send({
+        sessionId: thread.id, mode, text: text || (files.length ? `Please look at my attached file(s) — ${files.map((f) => f.name).join(", ")}` : ""),
+        modelId: activeModel?.id, permMode, routeMode,
+        files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
+        images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
+      });
+      const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
+      setCanUndo(mutated && turnResult?.ok !== false);
+      setStatus("Ready");
+      setCur((live) => {
+        if (live?.id === thread.id) {
+          window.ketcode.sessions.save({ id: live.id, title: live.title, mode, msgs: live.msgs }).then(() => refreshSessions(mode));
+          const last = live.msgs?.[live.msgs.length - 1];
+          if (settings?.voice?.speakReplies && last?.r === "b" && last.text && !last.error) voice.speak(last.text, settings.voice);
+        }
+        return live;
+      });
+    } catch (e) {
+      patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: e.message } : m)));
+      setStatus("Error");
+    } finally {
+      off();
+      setStream(null);
+      setApprovals({});
+      if (opts.refocus !== false) boxRef.current?.focus();
+    }
+  }
+  async function stop() {
+    if (stream) {
+      await window.ketcode.chat.stop(stream.sessionId);
+      patchMsg(stream.sessionId, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
+    }
+    voice.stopSpeaking();
+    setStream(null); // clear immediately — the turn may take a moment to settle
+    setStatus("Stopped");
+    // persist whatever is on screen right now
+    setCur((live) => { if (live) window.ketcode.sessions.save({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs }).catch(() => {}); return live; });
+  }
+  function retry(msgIndex) {
+    if (!cur) return;
+    const m = cur.msgs[msgIndex];
+    if (!m?.userText) return;
+    setCur((prev) => ({ ...prev, msgs: prev.msgs.slice(0, msgIndex - 1) }));
+    setTimeout(() => send(m.userText), 30);
+  }
+  async function onApprove(id, granted) {
+    setApprovals((prev) => ({ ...prev, [id]: { ...prev[id], state: granted ? "granted" : "denied" } }));
+    window.ketcode.approvals.respond(id, granted);
+  }
+
+  // markdown containers get copy buttons after each render
+  useEffect(() => { attachCopyButtons(msgsRef.current); });
+
+  // auto-scroll while streaming when near bottom — NEVER pins when idle, so you can
+  // always scroll back up once the reply has finished
+  useEffect(() => {
+    const el = msgsRef.current;
+    if (el && stream && nearBottomRef.current) el.scrollTop = el.scrollHeight;
+  });
+  function onScroll() {
+    const el = msgsRef.current;
+    if (!el) return;
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    forceTick((x) => x + 1);
+  }
+
+  // ---- voice ----
+  async function ensureVoiceReady() {
+    // local STT needs the offline model — offer the one-time download instead of failing
+    if (settings?.voice?.stt === "provider") {
+      if (settings.voice.providerModelId) return true;
+      pushToast("Pick a provider STT model in Settings → Voice first.");
+      return false;
+    }
+    let st = null;
+    try { st = await window.ketcode.voice.status(); } catch { /* bridge hiccup */ }
+    if (st?.available) return true;
+    if (st?.downloading) { pushToast(`Voice model is downloading (${Math.round((st.pct ?? 0) * 100)}%) — try again in a moment.`); return false; }
+    if (!window.confirm("Voice needs its offline model once (about 40 MB from huggingface.co). Download it now? After that it works fully offline.")) return false;
+    setVoiceBusy("0%");
+    setStatus("Downloading voice model…");
+    try {
+      const r = await window.ketcode.voice.ensureModel();
+      if (!r.ok) { pushToast(`Voice model download failed: ${r.error}`); return false; }
+      pushToast("Voice model installed — voice input works offline now.");
+      return true;
+    } catch (e) {
+      pushToast(`Voice model download failed: ${e.message}`);
+      return false;
+    } finally { setVoiceBusy(null); setStatus("Ready"); }
+  }
+  async function toggleMic() {
+    if (recording) {
+      setRecording(false);
+      const { pcm } = await voice.stopRecording();
+      setStatus("Transcribing…");
+      try {
+        const text = await voice.transcribe(pcm, { settings: settings ?? {} });
+        setBox((b) => (b ? `${b} ${text}` : text));
+        setStatus("Ready");
+        boxRef.current?.focus();
+        if (settings?.voice?.handsFree && text) send(text);
+      } catch (e) { pushToast(e.message); setStatus("Ready"); }
+    } else {
+      if (!(await ensureVoiceReady())) return;
+      try { await voice.startRecording(); setRecording(true); }
+      catch (e) { pushToast(`Microphone unavailable: ${e.message}`); }
+    }
+  }
+
+  const m = MODES[mode];
+  const filtered = sessionLists[mode].filter((s) => !search || s.title.toLowerCase().includes(search.toLowerCase()));
+
+  // smoke hooks (packaged exe --smoke)
+  useEffect(() => { window.ketcode.smoke.onBegin(() => runSmokeAssertions()); }, []);
+
+  return (
+    <>
+      <div className="titlebar-drag" />
+      <div className={`app${collapsed ? " collapsed" : ""}`} id="app">
+        <aside className="sidebar">
+          <div className="sb-head">
+            <div className="logo"><img src="assets/ket-mascot.png" alt="" /></div>
+            <div className="sb-title">Ket Code</div>
+            <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
+          </div>
+          <button className="btn-new" id="new" onClick={newSession}>+ New</button>
+          <label className="search">
+            <span>⌕</span>
+            <input id="searchInput" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <kbd>Ctrl K</kbd>
+          </label>
+          <div className="sessions" id="sessions">
+            {filtered.map((s) => (
+              <div key={s.id} className={`sess${cur?.id === s.id ? " on" : ""}`} onClick={() => openSession(s.id)}>
+                <span>{s.title}</span>
+                <button className="del" title="Delete session" aria-label="Delete session"
+                  onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>×</button>
+              </div>
+            ))}
+            {filtered.length === 0 && <div className="empty">No sessions yet</div>}
+          </div>
+          <div className="viewall">View all</div>
+          <div className="modes" id="modes">
+            {MODES.map((mm, i) => (
+              <button key={mm[0]} className={`mode${i === mode ? " on" : ""}`} data-i={i} onClick={() => switchMode(i)}>
+                <span className="ico">{mm[1]}</span>{mm[0]}
+                {i === 3 && alertsCount > 0 ? <span style={{ marginLeft: "auto", color: "var(--danger)" }}>●{alertsCount}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="sb-foot">
+            <button title="Settings" id="gear" onClick={() => setShowSettings(true)}>⚙</button>
+            <button id="rollbackBtn" title="Rollback to Safe Version — restore Ket's last verified working state in one click"
+              onClick={async () => {
+                const r = await window.ketcode.safestate.rollback();
+                if (r.ok) {
+                  pushToast(`Safe version restored (${r.restored} files) — restart Ket to apply`);
+                  const rid = `t-${Date.now()}`;
+                  setToasts((prev) => [...prev, { id: rid, msg: "Safe version restored", undo: true }]);
+                  toastRefs.current[rid] = async () => { await window.ketcode.safestate.relaunch(); };
+                  toastRefs.current[rid].label = "Restart now";
+                  setTimeout(() => { setToasts((prev) => prev.filter((t) => t.id !== rid)); delete toastRefs.current[rid]; }, 12000);
+                } else pushToast(r.error ?? "No safe version saved yet");
+              }}>⭅</button>
+            <span>Local · private</span>
+          </div>
+        </aside>
+
+        <section className="main">
+          <header className="topbar">
+            <button className="icon-btn reopen" id="reopen" title="Show sidebar" onClick={() => setCollapsed(false)}>❯</button>
+            <h1 id="title">{cur ? cur.title : routine ? "Ket Routine" : "New session"}</h1>
+            {settings?.fullAccess === true ? <button className="fa-badge" title="Full access is ON: no approval cards. Click to open Settings." onClick={() => setShowSettings(true)}>FULL ACCESS</button> : null}
+            {mode === 0 && (
+              <button id="projectBtn" style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-pill)", padding: "3px 12px", fontSize: 12, color: "var(--text-dim)" }}
+                title="Project folder for Ket Code tools" onClick={async () => { const p = await window.ketcode.app.pickFolder(); if (p) setProjectDir(p); }}>
+                {projectDir ? `📁 ${projectDir.split(/[\\/]/).pop()}` : "📁 Pick project"}
+              </button>
+            )}
+            <div className="seg" id="seg" style={{ display: routine || study ? "flex" : "none" }}>
+              {study ? (
+                <>
+                  <button className={!showStudy && !showBoard ? "" : "on"} onClick={() => { setChatTab(false); setBoardOn(false); }}>Study</button>
+                  <button className={!showStudy && !showBoard ? "on" : ""} onClick={() => { setChatTab(true); setBoardOn(false); }}>Chat</button>
+                </>
+              ) : (
+                <>
+                  <button className={!showSystem ? "" : "on"} onClick={() => setChatTab(false)}>System</button>
+                  <button className={showSystem ? "" : "on"} onClick={() => setChatTab(true)}>Chat</button>
+                </>
+              )}
+            </div>
+            {study ? (
+              <>
+                <button id="ahaBtn" className={`bb-toggle${showBoard && boardKind === "aha" ? " on" : ""}`} title="The Aha tutor — learn a topic part by part, prep an exam from your notes, or get homework hints ONE at a time (it never just gives the answer)"
+                  onClick={() => { if (showBoard && boardKind === "aha") { setBoardOn(false); } else { setBoardKind("aha"); setBoardOn(true); } }}>Aha tutor</button>
+                <button id="boardBtn" className={`bb-toggle${showBoard && boardKind === "chalk" ? " on" : ""}`} title="The chalk board — drop a PDF or picture, paste, ask, and the answer gets written in chalk"
+                  onClick={() => { if (showBoard && boardKind === "chalk") { setBoardOn(false); } else { setBoardKind("chalk"); setBoardOn(true); } }}>{showBoard && boardKind === "chalk" ? "Chat view" : "Board"}</button>
+              </>
+            ) : null}
+          </header>
+
+          {showSettings ? (
+            <div className="view on" id="v-settings">
+              <SettingsPanel settings={settings} onSettings={setSettings} models={models} onModels={refreshModels} onClose={() => setShowSettings(false)} toast={pushToast} />
+            </div>
+          ) : (
+            <>
+              <div className={`view${showSystem ? "" : " on"}`} id="v-chat" style={{ overflow: "hidden" }}>
+                <div className={`chat${cur ? "" : " on"}`} id="empty">
+                  <div className="ket" style={{ "--size": "120px" }}>
+                    <img className="ket-img" src="assets/ket-mascot.png" alt="" />
+                    <span className="ket-eye l"></span><span className="ket-eye r"></span>
+                  </div>
+                  <div className="hello" id="hello">{greet()}</div>
+                  <div className="sub" id="subline">{SUBS[mode]}</div>
+                  <div className="cards" id="suggs">
+                    {m[3].map((c) => (
+                      <button key={c[0]} className="sugg" onClick={() => { setBox(c[0]); boxRef.current?.focus(); }}>
+                        <b>{c[0]}</b><span>{c[1]}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
+                  <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>
+                    {(cur?.msgs ?? []).map((x, i) => <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove} />)}
+                    {stream && (
+                      <div className="bot a" id="live">
+                        <LiveThink stream={stream} />
+                      </div>
+                    )}
+                  </div>
+                  {!nearBottomRef.current && <button className="jump" onClick={() => { nearBottomRef.current = true; const el = msgsRef.current; if (el) el.scrollTop = el.scrollHeight; }}>↓ Bottom</button>}
+                </div>
+              </div>
+
+              <div className={`view${showStudy ? " on" : ""}`} id="v-study">
+                <StudyDash
+                  onToast={pushToast}
+                  onBoard={() => setBoardOn(true)}
+                  onAsk={(t) => { setBoardOn(false); setChatTab(true); setCur(null); setTimeout(() => send(t), 30); }}
+                />
+              </div>
+
+              <div className={`view${showBoard ? " on" : ""}`} id="v-board" style={{ overflow: "hidden" }}>
+                {boardKind === "aha"
+                  ? <AhaBoard onToast={pushToast} permMode={permMode} routeMode={routeMode} />
+                  : <Blackboard onToast={pushToast} permMode={permMode} routeMode={routeMode} />}
+              </div>
+
+              <div className={`view${showSystem ? " on" : ""}`} id="v-system">
+                <RoutineDash onToast={pushToast} />
+              </div>
+
+              <div className="composer-wrap" id="composerWrap" style={{ display: showSystem || showBoard ? "none" : "flex" }}
+                onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("dropzone"); }}
+                onDragLeave={(e) => e.currentTarget.classList.remove("dropzone")}
+                onDrop={(e) => { e.preventDefault(); e.currentTarget.classList.remove("dropzone"); addFiles([...(e.dataTransfer?.files ?? [])]); }}
+              >
+                <div className="composer">
+                  {mention && mention.items.length > 0 ? (
+                    <div className="mention-pop" id="mentionPop">
+                      {mention.items.map((f) => (
+                        <button key={f} className="mention-item" onMouseDown={(e) => { e.preventDefault(); setBox((b) => b.replace(/@([^\s@]*)$/, `@${f} `)); setMention(null); }}>
+                          <span className="mono">{f}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {attachFiles.length > 0 ? (
+                    <div className="attach-chips" id="attachChips">
+                      {attachFiles.map((f, i) => (
+                        <span key={`${f.name}-${i}`} className="attach-chip" title={`${f.name} — uploaded into the web AI chat`}>
+                          <span className="chip-icon">{fileIcon(f.mime, f.name)}</span>
+                          <span className="chip-name">{f.name}</span>
+                          <span className="chip-size">{fmtKB(f.size)}</span>
+                          <button className="chip-x" title="Remove" onClick={() => removeFile(i)}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="row1">
+                    <input ref={fileInputRef} id="attachInput" type="file" multiple accept="image/*,application/pdf,text/plain,.md,.csv,.json,.js,.cjs,.py,.html,.css" style={{ display: "none" }}
+                      onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+                    <button className="plus" id="attachBtn" title="Attach a picture or PDF — it gets uploaded into the web AI chat (Ctrl+V pastes a screenshot)" onClick={() => fileInputRef.current?.click()}>+</button>
+                    <textarea id="box" ref={boxRef} rows={1} placeholder={m[2]} value={box}
+                      onPaste={(e) => { const fs = [...(e.clipboardData?.files ?? [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
+                      onChange={(e) => {
+                        setBox(e.target.value);
+                        e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
+                        const m2 = /(?:^|\s)@([^\s@]*)$/.exec(e.target.value);
+                        if (m2 && mode === 0) {
+                          const q = m2[1].toLowerCase();
+                          setMention({ query: q, items: projectFiles.current.filter((f) => f.toLowerCase().includes(q)).slice(0, 8) });
+                        } else setMention(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (mention && mention.items.length && ["Enter", "Tab"].includes(e.key) && !e.isComposing) {
+                          e.preventDefault();
+                          const pick = mention.items[0];
+                          setBox((b) => b.replace(/@([^\s@]*)$/, `@${pick} `));
+                          setMention(null);
+                          return;
+                        }
+                        if (e.key === "Escape" && mention) { setMention(null); return; }
+                        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+                      }} />
+                    <button className={`mic${recording ? " rec" : ""}`} id="mic" title={voiceBusy ? `Voice model ${voiceBusy}` : recording ? "Stop and transcribe" : "Voice input"} onClick={toggleMic}>{voiceBusy ? voiceBusy : recording ? "■" : "🎙"}</button>
+                    {stream
+                      ? <button className="send stop" id="stop" onClick={stop}>Stop</button>
+                      : <button className="send" id="send" disabled={!box.trim() && !attachFiles.length} onClick={() => send()}>Send</button>}
+                  </div>
+                  <div className="row2">
+                    <span id="state">{status}{routeMode === "web" ? " · Web help" : routeMode === "self" ? " · Self only" : ""}</span>
+                    {canUndo && mode === 0 && !stream ? (
+                      <button className="undo-btn" id="undoTask" disabled={undoing}
+                        onClick={async () => {
+                          setUndoing(true);
+                          const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
+                          setUndoing(false); setCanUndo(false);
+                          pushToast(r.ok ? `Task undone — project restored to ${r.restoredTo}` : r.error);
+                        }}>↩ Undo last task</button>
+                    ) : null}
+                    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                      <div className="route-seg" id="routeSeg" title="Web Help = ask a free web AI first · Self = your models only, never web AI">
+                        {ROUTES.map(([v, label, hint]) => (
+                          <button key={v} className={routeMode === v ? "on" : ""} title={hint}
+                            onClick={async () => { setRouteMode(v); await window.ketcode.settings.set({ routing: { mode: v } }); }}>{label}</button>
+                        ))}
+                      </div>
+                      <div className="perm" id="perm" title="Plan = read-only proposal · Ask = approve each action · Auto = Ket acts">
+                        {PERMS.map(([v, label]) => (
+                          <button key={v} className={permMode === v ? "on" : ""} onClick={async () => { setPermMode(v); await window.ketcode.app.setPermissionMode(v); }}>{label}</button>
+                        ))}
+                      </div>
+                      <div className="model-pick">
+                        <select id="modelSel" value={modelPick} onChange={(e) => setModelPick(e.target.value)}>
+                          {models.length === 0
+                            ? <option value="auto">No model</option>
+                            : <>
+                                <option value="auto">Auto — {models[0].name}</option>
+                                {models.map((mm) => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
+                              </>}
+                        </select>
+                        <button className="add" id="addModel" onClick={() => { setEditModel(null); setModal(true); }}>+ New</button>
+                        {models.length > 0 && <button className="add" onClick={() => { setEditModel(activeModel); setModal(true); }} title="Edit the selected model">Edit</button>}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+
+      {modal && <ModelDialog models={models} edit={editModel} onClose={() => setModal(false)} onSaved={refreshModels} />}
+      <div className="toasts">
+        {toasts.map((t) => (
+          <div className="toast" id="toast" key={t.id}>
+            <span id="toastmsg">{t.msg}</span>
+            {t.undo && toastRefs.current[t.id] ? <button id="undo" onClick={() => { toastRefs.current[t.id]?.(); }}>{toastRefs.current[t.id].label ?? "Undo"}</button> : null}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+const THINK_VERBS = ["Untangling", "Pondering", "Connecting the dots", "Working it out", "Chasing it down", "Almost there"];
+/** Generic stages rotate through friendly verbs; real stages (Coding, Searching...) show as-is. */
+function thinkLabel(stream) {
+  const secs = Math.floor((Date.now() - (stream?.t0 ?? Date.now())) / 1000);
+  const stage = stream?.stage;
+  if (stage && !["Deciding", "Reasoning", "Thinking"].includes(stage)) return stage;
+  return THINK_VERBS[Math.floor(secs / 5) % THINK_VERBS.length];
+}
+
+/** One row per parallel helper (spawn_subagents). */
+function SubagentCard({ agents }) {
+  const running = agents.filter((a) => a.state === "running").length;
+  const failed = agents.filter((a) => a.state === "failed").length;
+  const title = running ? `${running} of ${agents.length} helpers working` : `${agents.length} helpers finished${failed ? `, ${failed} failed` : ""}`;
+  return (
+    <div className="sacard">
+      <div className="sa-title">{title}</div>
+      {agents.map((a) => (
+        <div key={a.id} className={`sa-row ${a.state}`} title={a.note || ""}>
+          <span className="sa-dot"></span>
+          <span className="sa-role">{a.role}</span>
+          <span className="sa-task">{a.task}</span>
+          <span className="sa-state">{a.state === "running" ? (a.steps ? `${a.steps} steps` : "starting") : a.state}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+/** Streaming indicator (shown under the streaming bot message). */
+export function LiveThink({ stream }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(t); }, []);
+  return (
+    <div>
+      <div className="think">
+        <span className="orb"></span>
+        <span className="word">{thinkLabel(stream)}</span>
+        <span className="el">{Math.round((Date.now() - (stream?.t0 ?? Date.now())) / 1000)}s</span>
+      </div>
+      {stream?.note ? <div className="steps">{stream.note}</div> : null}
+    </div>
+  );
+}
+
+/** One message row. Bot rows carry class "a" with a .body child (behaviors contract).
+ *  Empty bot rows (interrupted turns) render nothing instead of a ghost bubble.
+ *  V5.14.5: user rows show their attachment chips; bot rows show the media a web AI
+ *  sent back (images inline, files as openable cards). */
+function Message({ msg, i, onRetry, approvals, onApprove }) {
+  if (msg.r === "u") {
+    if (!msg.text && !(msg.files ?? []).length) return null;
+    return (
+      <div className="me u">
+        {(msg.files ?? []).length ? (
+          <div className="attach-chips sent">
+            {(msg.files ?? []).map((f, j) => (
+              <span key={`${f.name}-${j}`} className="attach-chip" title="Sent into the web AI chat as a real file">
+                <span className="chip-icon">{fileIcon(f.mime, f.name)}</span>
+                <span className="chip-name">{f.name}</span>
+                <span className="chip-size">{fmtKB(f.size)}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {msg.text ? <div className="u-text">{msg.text}</div> : null}
+      </div>
+    );
+  }
+  const hasContent = msg.text || msg.error || msg.stopped || msg.think || (msg.tools ?? []).length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
+  if (!hasContent) return null;
+  const tools = msg.tools ?? [];
+  const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
+  return (
+    <div className="bot a">
+      {(msg.media ?? []).length ? (
+        <div className="media-row">
+          {(msg.media ?? []).map((m, j) => (/^image\//.test(String(m.mime))
+            ? <img key={`${m.name}-${j}`} className="media-img" src={`data:${m.mime};base64,${m.b64}`} alt={m.name} title={`${m.name} — from the web AI`} />
+            : <MediaFileCard key={`${m.name}-${j}`} m={m} onRetry={onRetry} i={i} />))}
+        </div>
+      ) : null}
+      {(msg.agents ?? []).length ? <SubagentCard agents={msg.agents} /> : null}
+      {tools.map((t, j) => (
+        <ToolCard key={t.id ?? j} tool={t}
+          approval={t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null}
+          onApprove={onApprove} />
+      ))}
+      {msg.think ? (
+        <details className="thinkblock">
+          <summary>thought process</summary>
+          <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.think) }} />
+        </details>
+      ) : null}
+      {msg.text ? <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} /> : null}
+      {msg.stopped && <div className="stopped">Stopped.</div>}
+      {msg.error ? (
+        <div className="err">
+          <span>{msg.error}</span>
+          <button onClick={() => onRetry(i)}>Retry</button>
+        </div>
+      ) : null}
+      {msg.text && !msg.error ? (
+        <div className="msg-actions">
+          <button onClick={() => navigator.clipboard.writeText(msg.text).catch(() => {})}>Copy</button>
+          <button onClick={() => onRetry(i)}>Retry</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** V5.14.5: a non-image file the web AI sent back — saved + opened from the chat. */
+function MediaFileCard({ m }) {
+  const [state, setState] = useState("");
+  return (
+    <div className="media-file">
+      <span className="chip-icon">{fileIcon(m.mime, m.name)}</span>
+      <span className="chip-name">{m.name}</span>
+      <span className="chip-size">{m.mime || "file"}</span>
+      <button onClick={async () => {
+        setState("opening…");
+        try {
+          const saved = await window.ketcode.webdrop.save(m);
+          if (!saved?.ok) { setState(saved?.error ?? "could not save"); return; }
+          const r = await window.ketcode.webdrop.open(saved.file);
+          setState(r?.ok ? "" : (r?.error || "could not open"));
+          if (r?.ok) setTimeout(() => setState(""), 1500);
+        } catch (e) { setState(String(e?.message ?? e)); }
+      }}>{state || "Open"}</button>
+      {state ? <span className="chip-size">{state}</span> : null}
+    </div>
+  );
+}
+
+function toolSummary(tool) {
+  const a = tool.args ?? {};
+  if (tool.name === "spawn_subagents") { const n = (a.agents ?? []).length; return n ? `${n} helpers` : "helpers"; }
+  const v = a.path ?? a.file ?? a.command ?? a.url ?? a.question ?? a.query ?? a.prompt ?? Object.values(a).find((x) => typeof x === "string") ?? "";
+  let s = String(v).replace(/\s+/g, " ").trim();
+  if (s.length > 70) s = s.slice(0, 70) + "...";
+  if (tool.result && tool.result.ok === false && tool.result.error) s += (s ? "  -  " : "") + String(tool.result.error).slice(0, 60);
+  return s;
+}
+
+/** Collapsed by default: one line (name, short summary, state). Click for the details. */
+function ToolCard({ tool, approval, onApprove }) {
+  const [open, setOpen] = useState(false);
+  const failed = tool.state === "done" && tool.result && tool.result.ok === false;
+  const [imgUrl, setImgUrl] = useState(null); // V5.14.7: web_image returns only an imageId, fetch the picture by id
+  const imgId = tool.result && tool.result.imageId;
+  useEffect(() => { let live = true; if (imgId && window.ketcode && window.ketcode.webimage) { window.ketcode.webimage.get(imgId).then((r) => { if (live && r && r.dataUrl) setImgUrl(r.dataUrl); }).catch(() => {}); } return () => { live = false; }; }, [imgId]);
+  const stateLabel = { asked: "waiting for approval", running: "running...", done: failed ? "failed" : "done", denied: "declined" }[tool.state] ?? tool.state;
+  const show = open || Boolean(approval);
+  return (
+    <div className={`toolcard ${tool.state}${failed ? " failed" : ""}`}>
+      <div className="t-head" onClick={() => setOpen((o) => !o)} title="Click for details">
+        <span className="t-name">{tool.name}</span>
+        <span className="t-sum">{toolSummary(tool)}</span>
+        <span className="t-state">{stateLabel}</span>
+      </div>
+      {show && tool.args && Object.keys(tool.args).length ? <div className="t-args">{JSON.stringify(tool.args).slice(0, 160)}</div> : null}
+      {approval ? (
+        <div className="appr">
+          <div className="t">Ket wants to run <span className="tool">{approval.name}</span> - approve?</div>
+          <pre>{JSON.stringify(approval.args, null, 2).slice(0, 800)}</pre>
+          <div className="btns">
+            <button className="deny" onClick={() => onApprove(approval.id, false)}>Decline</button>
+            <button className="allow" onClick={() => onApprove(approval.id, true)}>Allow</button>
+          </div>
+        </div>
+      ) : null}
+      {(tool.result?.dataUrl || imgUrl) ? <img src={tool.result?.dataUrl || imgUrl} alt="generated" style={{ maxWidth: "100%", borderRadius: 10, marginTop: 8, display: "block" }} /> : null}
+      {show && tool.result ? <div className="t-result">{formatResult(tool.result).slice(0, 900)}</div> : null}
+    </div>
+  );
+}
+
+function formatResult(result) {
+  if (result == null) return "";
+  if (typeof result === "string") return result;
+  if (result.error) return `✗ ${result.error}`;
+  if (result.text && result.ok) return String(result.text).slice(0, 600);
+  if (result.firesAt) return `✓ will fire at ${result.firesAt}`;
+  if (result.summary) return result.summary;
+  return JSON.stringify(result, null, 1).slice(0, 600);
+}
+
+/** --smoke: element assertions, reported to main (exit code gates the build). */
+function runSmokeAssertions() {
+  const fails = [];
+  const need = (ok, name) => { if (!ok) fails.push(name); };
+  try {
+    need(document.getElementById("hide"), "#hide");
+    need(document.getElementById("reopen"), "#reopen");
+    need(document.getElementById("new"), "#new");
+    need(document.querySelectorAll(".mode").length === 4, "4 mode buttons");
+    need(document.getElementById("box") && document.getElementById("send"), "composer");
+    need(document.getElementById("modelSel") && document.getElementById("addModel"), "model picker");
+    // V5.14.2: the route buttons (Auto / Web help / Self) + the mic
+    need(document.getElementById("routeSeg"), "#routeSeg");
+    need(document.querySelectorAll("#routeSeg button").length === 3, "3 route buttons (Auto/Web/Self)");
+    need(document.getElementById("mic"), "#mic");
+    need(document.querySelectorAll(".sugg").length === 3, "3 suggestion cards");
+  } catch (e) { fails.push(`exception: ${e.message}`); }
+  setTimeout(async () => {
+    try {
+      // V5.14.2: Web help mode shows in the status line, and Auto comes back
+      const webBtn = document.querySelector("#routeSeg button:nth-child(2)");
+      if (webBtn) {
+        webBtn.click();
+        await new Promise((r) => setTimeout(r, 250));
+        need(document.getElementById("state").innerText.toLowerCase().includes("web help"), "Web help mode shows in the status line");
+        document.querySelector("#routeSeg button")?.click(); // back to Auto
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      document.getElementById("addModel").click();
+      await new Promise((r) => setTimeout(r, 250));
+      for (const id of ["f-name", "f-url", "f-key", "f-model", "test", "save", "cancel"]) need(document.getElementById(id), `model dialog ${id}`);
+      document.getElementById("cancel").click();
+      document.querySelector('.mode[data-i="3"]')?.click();
+      await new Promise((r) => setTimeout(r, 500));
+      need(document.querySelector("#v-system.on"), "routine opens System dashboard");
+      const dash = document.getElementById("dash");
+      if (dash) {
+        for (const t of ["level", "daily quests", "system", "ai proposal", "workout", "completion"]) need(dash.innerText.toLowerCase().includes(t), `dashboard "${t}"`);
+      } else need(false, "#dash");
+      // V5.14.3 Phase 2: the KeT Study dashboard + the chalk Board
+      document.querySelector('.mode[data-i="1"]')?.click();
+      await new Promise((r) => setTimeout(r, 500));
+      need(document.querySelector("#v-study.on"), "study opens the Study dashboard");
+      const sdash = document.getElementById("dash-study");
+      if (sdash) {
+        for (const t of ["focus session", "knowledge hub", "progress", "streak"]) need(sdash.innerText.toLowerCase().includes(t), `study dashboard "${t}"`);
+      } else need(false, "#dash-study");
+      need(document.getElementById("boardToggle"), "#boardToggle (Open the Board)");
+      document.getElementById("boardBtn")?.click();
+      await new Promise((r) => setTimeout(r, 350));
+      need(document.querySelector("#v-board.on"), "Board opens in place of chat");
+      need(document.getElementById("blackboard"), "#blackboard renders");
+      need(document.getElementById("boardBox") && document.getElementById("boardSend"), "board composer");
+      document.getElementById("boardBtn")?.click();
+      await new Promise((r) => setTimeout(r, 250));
+      need(document.querySelector("#v-study.on"), "Board closes back to the Study dashboard");
+      // V5.14.5: the Aha tutor board (topic / exam prep / homework) + the attach button
+      need(document.getElementById("ahaBtn"), "#ahaBtn (Aha tutor)");
+      document.getElementById("ahaBtn")?.click();
+      await new Promise((r) => setTimeout(r, 350));
+      need(document.querySelector("#v-board.on"), "Aha board opens");
+      need(document.getElementById("ahaboard"), "#ahaboard renders");
+      need(document.querySelectorAll(".aha-mode").length === 3, "3 aha modes (topic / exam / homework)");
+      document.querySelector(".aha-mode")?.click();               // pick a mode -> the tutor bar appears
+      await new Promise((r) => setTimeout(r, 250));
+      need(Boolean(document.getElementById("ahaTopicInput")), "#ahaTopicInput (after picking a mode)");
+      document.getElementById("ahaBtn")?.click();
+      await new Promise((r) => setTimeout(r, 250));
+      need(document.querySelector("#v-study.on"), "Aha board closes back to the Study dashboard");
+      need(document.getElementById("attachBtn"), "#attachBtn (attach a picture or PDF)");
+      need(document.getElementById("attachInput"), "#attachInput (the hidden file picker)");
+      // V5.14.3 Phase 3: the one-click Rollback to Safe Version button
+      need(document.getElementById("rollbackBtn"), "#rollbackBtn (Rollback to Safe Version)");
+      // V5.14.4: the Self review card (Settings → Data) — Ket sends itself to a web AI
+      document.getElementById("gear").click();
+      await new Promise((r) => setTimeout(r, 400));
+      need(Boolean(document.getElementById("v-settings")), "settings opens");
+      const dataTab = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Data");
+      need(Boolean(dataTab), "settings Data tab");
+      dataTab?.click();
+      await new Promise((r) => setTimeout(r, 350));
+      need(document.getElementById("selfReviewBtn"), "#selfReviewBtn (Send Ket for a review)");
+      const srCard = document.getElementById("selfReviewBtn")?.closest(".card");
+      need(Boolean(srCard && /self review \(web ai\)/i.test(srCard.textContent)), "Self review card title");
+    } catch (e) { fails.push(`exception: ${e.message}`); }
+    window.ketcode.smoke.report({ ok: fails.length === 0, failures: fails });
+  }, 350);
+}

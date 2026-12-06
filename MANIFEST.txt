@@ -1,0 +1,132 @@
+# KetCode Release 5.14.5 - File Manifest
+
+This file lists every file in ketcode-fix-5.14.5.zip, using relative paths from the zip root.
+
+## Files
+
+.gitattributes
+.gitignore
+CHANGES-V5.14.1.md
+CHANGES-V5.14.2.md
+CHANGES-V5.14.3.md
+CHANGES-V5.14.4.md
+CHANGES-V5.14.5.md
+DEBUG-INFO.md
+FIX-NOTES.txt
+LICENSE
+MANIFEST.txt
+NOTICE
+README.md
+assets/ket-icon-1024.png
+assets/ket-icon-256.png
+assets/ket-icon.ico
+assets/ket-mascot.png
+build_exe.ps1
+electron-builder.yml
+electron/agent.cjs
+electron/ahaboard.cjs
+electron/alerts.cjs
+electron/checkpoints.cjs
+electron/cleaner.cjs
+electron/guardian.cjs
+electron/ketlog.cjs
+electron/keystore.cjs
+electron/main.cjs
+electron/maintenance.cjs
+electron/mcp.cjs
+electron/notify.cjs
+electron/overlay-preload.cjs
+electron/pdftext.cjs
+electron/plugins.cjs
+electron/power.cjs
+electron/preload.cjs
+electron/providers.cjs
+electron/routine.cjs
+electron/safestate.cjs
+electron/selfimprove.cjs
+electron/selfreview.cjs
+electron/sessions.cjs
+electron/settings.cjs
+electron/stt-worker.mjs
+electron/study.cjs
+electron/tools.cjs
+electron/usage.cjs
+electron/util.cjs
+electron/voice.cjs
+electron/voicemodel.cjs
+electron/webconsult.cjs
+electron/webdrop.cjs
+electron/webgen.cjs
+electron/webpool.cjs
+electron/webprompt.cjs
+electron/windows.cjs
+electron/zcode.cjs
+package-lock.json
+package.json
+scripts/_patch_escalate.py
+scripts/_patch_v59.py
+scripts/build-renderer.cjs
+scripts/capture-shots-v5143.py
+scripts/capture-shots.py
+scripts/cdp-cat-proof.mjs
+scripts/e2e-selfreview.cjs
+scripts/make-check-page.cjs
+scripts/serve-dist.py
+src/app.css
+src/app.jsx
+src/entry.jsx
+src/index.html
+src/markdown.js
+src/mascot.css
+src/models.jsx
+src/overlay.html
+src/overlay.jsx
+src/routine.jsx
+src/settings.jsx
+src/study.jsx
+src/tokens.css
+src/voice.js
+test/cleaner.test.mjs
+test/fix-5-14-2.test.mjs
+test/mcp.test.mjs
+test/model-tests.py
+test/phase1-5.test.mjs
+test/selfreview.test.mjs
+test/test-bridge.js
+test/unit.test.mjs
+test/v5-14-5.test.mjs
+test/web-ai-retest.test.mjs
+test/web.test.mjs
+test/webconsult.test.mjs
+
+## Excluded from the zip
+
+node_modules/ (npm install restores it)
+dist/ (rebuilt by scripts/build-renderer.cjs)
+build/ (electron-builder output)
+
+## Notes
+
+- The offline Whisper model (whisper-tiny.en q8) is NOT bundled in any source zip - first
+  mic use offers a one-time ~40 MB download (voicemodel.cjs), after which STT is fully offline
+- New in 5.14.2: electron/webprompt.cjs, electron/voicemodel.cjs, electron/ketlog.cjs,
+  test/fix-5-14-2.test.mjs
+- New in 5.14.3: electron/notify.cjs, electron/study.cjs, electron/pdftext.cjs,
+  electron/safestate.cjs, src/study.jsx, test/phase1-5.test.mjs,
+  scripts/capture-shots-v5143.py
+- New in the 5.14.3 retest round: test/web-ai-retest.test.mjs (15 adversarial
+  web-AI tests; 4 real bugs fixed in electron/webconsult.cjs)
+- New in 5.14.4 (SELF REVIEW): electron/selfreview.cjs, test/selfreview.test.mjs,
+  scripts/e2e-selfreview.cjs — Ket sends itself to a web AI for a review + small
+  tweaks, waits patiently for the slow reply, gates the tweaks (syntax + the app's
+  own suite + renderer build) and applies them on itself with a rollback zip first
+- New in 5.14.5 (REAL WEB UPLOADS + AHA TUTOR): electron/webdrop.cjs (upload/media
+  storage + containment guards), electron/ahaboard.cjs (the tutor engine: topic /
+  exam prep / homework, PART/HINT contracts, the homework-only reveal guard),
+  test/v5-14-5.test.mjs (26 tests) — real file uploads into the web chats (3
+  verified routes, patient uploading states, refusals never an error), media back
+  into the chat, the self-review order zai -> chatgpt -> gemini with the real zip
+  attached, and the Aha tutor board in Ket Study
+- After replacing files run the gates:
+  npm install && node scripts/build-renderer.cjs && npx vitest run &&
+  npx electron . --selftest && npx electron . --smoke

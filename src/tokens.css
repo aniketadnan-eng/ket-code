@@ -1,0 +1,28 @@
+/* KetCode design tokens. Colors SAMPLED from the user's reference screenshots
+   (07-routine-1920, 09-config-editor-1280). Do not "improve" them. */
+:root{
+  --bg-sidebar:#191919;      /* left sidebar */
+  --bg-main:#1f1f1f;         /* main area */
+  --bg-card:#262626;         /* cards, composer, mode buttons */
+  --bg-input:#2d2d2d;        /* search, inputs */
+  --bg-modal:#333333;        /* modal surface */
+  --line:#333333;            /* 1px borders / top bar line */
+  --text:#ececec;
+  --text-dim:#a8a8a8;
+  --text-faint:#777;
+  --blue:#4f8cff;            /* New, Send, active outline, focus */
+  --blue-press:#3f78e6;
+  --teal:#3fd0c9;            /* Routine accent: XP bars, completed */
+  --teal-deep:#2ea8a0;       /* Apply button */
+  --teal-card:#16332f;       /* AI proposal card bg */
+  --danger:#e5736b;
+  --radius-card:14px;
+  --radius-btn:10px;
+  --radius-pill:999px;
+  --sidebar-w:264px;
+  --topbar-h:52px;
+  --font:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  --mono:"Cascadia Mono",Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --t:.22s;
+}

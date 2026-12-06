@@ -1,0 +1,77 @@
+# What this is
+KetCode V5.14.5 — the REAL WEB UPLOADS pack (paste a screenshot, drop a PDF, or hit
+the + button: the file is uploaded into ChatGPT/Gemini/z.ai as a REAL file, and the
+images/files the web AI sends BACK show up in the Ket chat; self review now follows
+z.ai -> ChatGPT -> Gemini with the actual ZIP uploaded as a file; Ket Study gets the
+AHA TUTOR — ahaboard.ai-style intuitive teaching: Topic / Exam prep / Homework with
+ONE hint at a time). On top of the 5.14.4 self-review pack, the 5.14.3 master-directive
+pack, and the 5.14.2 fix pack. Extract it OVER your project folder (same structure,
+every file replaces the old one 1:1; new files are additions). Full details:
+CHANGES-V5.14.5.md.
+
+# Gates (all run 3 consecutive times on the build machine)
+  node scripts/build-renderer.cjs    -> OK
+  npx vitest run                     -> 236 passed | 1 skipped
+  npx electron . --selftest          -> SELFTEST OK
+  npx electron . --smoke             -> SMOKE OK
+
+# What's new in this pack
+1. REAL FILE UPLOADS (Ket Code + Ket Study): paste a screenshot / drop a PDF / + button
+   -> the file is uploaded into the web AI chat as a real file. Three routes (the
+   composer's own file input -> drag-and-drop -> paste), each VERIFIED by the
+   attachment chip before the next is tried; an "uploading..." state is waited out
+   patiently; a chat that refuses a file is NEVER an error (the ask continues as
+   text, and a PDF's text is also extracted locally). Images/files the web AI sends
+   back are captured and shown right in the chat (images inline, files openable).
+2. Files route to a web AI FIRST (they are the only ones that can truly read a file)
+   unless the turn is Self-only; local models still get images + the PDF text.
+3. SELF REVIEW: the zip is uploaded as a REAL file on every attempt, in your order —
+   z.ai first, then ChatGPT, then Gemini (a failure moves on with an honest note).
+   The inlined sources stay the reliable fallback; the result reports zipUploaded.
+4. THE AHA TUTOR (Ket Study -> "Aha tutor"): Topic ("PART 3 of 6" lessons,
+   explain-differently), Exam prep (key points + classic traps + one-question-at-a-
+   time quiz on the shaky bits), Homework (ONE hint at a time — the full solution
+   only on an explicit "I give up" with a confirm). Drop or pin a picture/PDF on it.
+5. Bugs fixed: a const deadline crashed every slow upload ("Assignment to constant
+   variable"); "PART 3/7" headers were never parsed; a no-changes review lost its
+   zipUploaded flag.
+
+# Previous pack (5.14.4) — kept for reference
+KetCode V5.14.4 — the SELF REVIEW pack (Ket sends itself to a free web AI for a
+review + small tweaks, waits patiently for the slow reply, gates the tweaks, applies
+them on itself with a rollback zip first) on top of the 5.14.3 master-directive pack
+(notification spam, KeT Study dashboard + chalk Blackboard, one-click safe-state
+rollback, CAPTCHA protocol, guardrails, the web-AI retest round) and the 5.14.2 fix
+pack (silent-stop, voice, Web Help/Self, crafted prompts, open_app, self-healing).
+Extract it OVER your project folder (same structure, every file replaces the old one
+1:1; new files are additions). Full details: CHANGES-V5.14.4.md.
+
+# What's new in this pack
+1. SELF REVIEW: say "review yourself with the web AI" (or Settings → Data → Self
+   review → Send for review). Ket packages its own source (a real zip + the sources
+   inline in the prompt, secrets scrubbed), sends it, WAITS PATIENTLY for the slow
+   reply (a 10-minute answer poll — a slow reply is never an error), gets the tweaks
+   back as a real zip, gates them (node --check + Ket's OWN 210-test suite inside a
+   fresh working copy + the renderer build), and applies them on itself — a rollback
+   zip is written before anything is touched.
+2. The tweaks are SMALL by contract: at most 12 files, ~60% of any file, 800 lines
+   total. A rewrite is refused ("that is a rewrite, not a tweak"); files Ket never
+   pasted are rejected; a clean "looks good" review is a success, not an error.
+3. New tools: self_review + self_review_apply; new Settings → Data card; the web
+   pool now carries caller budgets through (the big prompt + big reply fit).
+
+# After replacing, run the gates
+npm install
+node scripts/build-renderer.cjs
+npx vitest run            # 210 passed | 1 skipped (the skipped one runs+passes where ZCode is installed)
+npx electron . --selftest
+npx electron . --smoke
+
+# First voice use
+Click the mic -> confirm the one-time model download -> done, voice works offline
+afterwards (Settings -> Voice shows the status too).
+
+# Try the new stuff
+- Ket Study -> the "Study" tab: start a focus session, add a note, drop a PDF on
+  the Board, review your due cards.
+- The shield button (bottom-left of the sidebar) = Rollback to Safe Version.

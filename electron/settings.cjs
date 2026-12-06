@@ -1,0 +1,193 @@
+// KetCode V5 — settings store. ONE schema with defaults; unknown keys are dropped and wrong
+// types fall back to the default, so a corrupt settings.json can never crash the app.
+const fs = require("node:fs");
+const path = require("node:path");
+const { readJson, writeJsonAtomic, deepMerge } = require("./util.cjs");
+
+// Leaf spec: { kind: 'bool'|'int'|'num'|'str'|'enum'|'intArr'|'strArr'|'obj', default, min?, max?, enum? }
+const S = (kind, def, extra = {}) => ({ kind, default: def, ...extra });
+const DEFAULTS_SPEC = {
+  version: S("int", 1),
+  permissionMode: S("enum", "auto", { enum: ["plan", "ask", "auto"] }),
+  // V5.14.7 Full access: when on, EVERY tool runs without approval cards (Auto+).
+  fullAccess: S("bool", false),
+  alwaysAllow: S("strArr", []),
+  pipeline: {
+    rounds: S("int", 3, { min: 1, max: 10 }),
+    maxSteps: S("int", 25, { min: 1, max: 100 }),
+    swarm: S("bool", false),
+    // V5.14.2: a provider that emits nothing for this long counts as stalled -> retry,
+    // then walk to the next model (never a silent dead end)
+    stallSec: S("int", 45, { min: 20, max: 120 }),
+    // "" = same as Chat. Chat itself: "" = the model picked in the composer.
+    roles: S("obj", { chat: "", decider: "", instructor: "", search: "", coder: "", image: "" }),
+    // V5.14.7 Claude-Code-style parallel sub-agents (spawn_subagents tool)
+    subagents: { enabled: S("bool", true), max: S("int", 3, { min: 1, max: 6 }) },
+  },
+  models: { fallbackOrder: S("strArr", []), dailyCap: S("int", 0, { min: 0, max: 100000 }) },
+  alerts: {
+    leadMinutes: S("intArr", [30, 10, 5, 0]),
+    preAlertMin: S("int", 20, { min: 0, max: 120 }),
+    overdueCapMin: S("int", 15, { min: 5, max: 120 }),
+    extendMin: S("int", 15, { min: 5, max: 120 }),
+    sound: S("bool", true),
+    toast: S("bool", true),
+    nagOverdue: S("bool", true),
+    nagEveryMin: S("int", 15, { min: 1, max: 180 }),
+    nagMax: S("int", 3, { min: 0, max: 10 }),
+    strict: S("bool", true),          // task alerts wait to be answered, no auto-hide
+    fullscreen: S("bool", false),     // "start now" alerts take the whole screen until answered
+    welcomeBack: S("bool", true),
+  },
+  away: {
+    enabled: S("bool", true),
+    idleMin: S("int", 30, { min: 1, max: 480 }),
+    when: { classActive: S("bool", true), classSoon: S("bool", true), anythingToday: S("bool", true), always: S("bool", false) },
+    soonMin: S("int", 15, { min: 0, max: 180 }),
+    countdownSec: S("int", 60, { min: 10, max: 900 }),
+  },
+  autoClean: {
+    enabled: S("bool", false),
+    weekday: S("int", 0, { min: 0, max: 6 }),   // 0 = Sunday
+    hour: S("int", 3, { min: 0, max: 23 }),
+    categories: S("strArr", ["userTemp", "winTemp", "crashDumps", "recycleBin"]),
+  },
+  power: { countdownSec: S("int", 60, { min: 10, max: 900 }) },
+  voice: {
+    stt: S("enum", "local", { enum: ["local", "provider"] }),
+    providerModelId: S("str", ""),
+    modelId: S("str", ""),
+    // V5.14.2: set once the user accepts the one-time offline model download (the
+    // network guard allowlists huggingface.co only with this flag — it was unknown to
+    // the schema before, so consent could never actually be stored)
+    modelConsented: S("bool", false),
+    speakReplies: S("bool", true),
+    voiceURI: S("str", ""),
+    rate: S("num", 1, { min: 0.5, max: 2 }),
+    handsFree: S("bool", false),
+  },
+  monitor: {
+    enabled: S("bool", false),            // opt-in: foreground-app tracking during task slots
+    screenshots: S("bool", false),        // opt-in: local screenshots during task slots
+    workApps: S("strArr", []),
+  },
+  window: { closeToTray: S("bool", true), startAtLogin: S("bool", false) },
+  agents: {
+    enabled: S("bool", true),
+    
+    // V5.14.1: the escalation used to run for 15 minutes with the chat showing nothing —
+    // 5 minutes default, clamped 60-900 s (legacy, unused since Z Code was removed)
+    timeoutSec: S("int", 300, { min: 60, max: 900 }),
+  },
+  webconsult: {
+    enabled: S("bool", true),
+    autoOnFailure: S("bool", true),
+    service: S("str", ""),
+  },
+  // V5.14 web-first routing: which work classes go to the free web AIs first.
+  // "web-first" = route to the web tool; "models-only" = the paid models do it.
+  webfirst: {
+    classes: S("obj", { code_gen: "web-first", image: "web-first", long_text: "web-first", second_opinion: "models-only" }),
+  },
+  // V5.14.2 route modes (the composer buttons): auto = settings-driven web-first
+  // routing · web = consult a free web AI FIRST with a crafted prompt · self = his
+  // own models only, never any web AI
+  routing: {
+    mode: S("enum", "auto", { enum: ["auto", "web", "self"] }),
+  },
+  // V5.14.3 Phase 1: the notification queue (rate limit, dedupe window, min gap)
+  notifications: {
+    maxPerMin: S("int", 6, { min: 1, max: 30 }),
+    minGapMs: S("int", 1200, { min: 0, max: 10000 }),
+    dedupeSec: S("int", 60, { min: 5, max: 600 }),
+  },
+  // V5.14.3 Phase 2: KeT Study — focus session + distraction blocker defaults
+  study: {
+    focusMin: S("int", 25, { min: 5, max: 180 }),
+    breakMin: S("int", 5, { min: 1, max: 60 }),
+    longBreakMin: S("int", 15, { min: 5, max: 90 }),
+    cyclesBeforeLongBreak: S("int", 4, { min: 2, max: 8 }),
+    blockerEnabled: S("bool", false),
+    blockedSites: S("strArr", []),
+  },
+  // V5.14.3 Phase 3: safe-state snapshots (auto at boot + before risky applies)
+  safestate: {
+    keep: S("int", 10, { min: 3, max: 30 }),
+    autoBoot: S("bool", true),
+  },
+  plugins: { disabled: S("strArr", []) },
+  projects: { recent: S("strArr", []), current: S("str", "") },
+};
+
+function coerce(spec, value, keyPath) {
+  if (value === undefined || value === null) return spec.default;
+  switch (spec.kind) {
+    case "bool": return typeof value === "boolean" ? value : spec.default;
+    case "int": {
+      const n = typeof value === "string" ? Number(value) : value;
+      if (!Number.isFinite(n)) return spec.default;
+      return Math.min(spec.max ?? Infinity, Math.max(spec.min ?? -Infinity, Math.round(n)));
+    }
+    case "num": {
+      const n = typeof value === "string" ? Number(value) : value;
+      if (!Number.isFinite(n)) return spec.default;
+      return Math.min(spec.max ?? Infinity, Math.max(spec.min ?? -Infinity, n));
+    }
+    case "str": return typeof value === "string" ? value : String(value);
+    case "enum": return spec.enum.includes(value) ? value : spec.default;
+    case "intArr": return Array.isArray(value) ? value.map((x) => Math.round(Number(x))).filter((x) => Number.isFinite(x)).slice(0, 20) : spec.default;
+    case "strArr": return Array.isArray(value) ? value.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 500) : spec.default;
+    case "obj": {
+      if (typeof value !== "object" || Array.isArray(value)) return { ...spec.default };
+      return { ...spec.default, ...value };
+    }
+    default: return value;
+  }
+}
+
+/** Walks the schema: keeps known keys with valid types, everything else gets its default. */
+function sanitize(spec, value, keyPath = "") {
+  if (spec && spec.kind) return coerce(spec, value, keyPath);
+  if (!spec || typeof spec !== "object") return value;
+  const out = {};
+  for (const [k, sub] of Object.entries(spec)) out[k] = sanitize(sub, value?.[k], keyPath ? `${keyPath}.${k}` : k);
+  return out;
+}
+
+function defaults() { return sanitize(DEFAULTS_SPEC, {}); }
+
+class Settings {
+  constructor(dir, { file = "settings.json" } = {}) {
+    this.file = path.join(dir, file);
+    this.listeners = new Set();
+    this.data = sanitize(DEFAULTS_SPEC, readJson(this.file, {}));
+    this.pending = null;
+  }
+  get() { return this.data; }
+  /** Deep-merges a patch, validates it, saves (async, coalesced) and notifies listeners. */
+  set(patch) {
+    const prev = this.data;
+    this.data = sanitize(DEFAULTS_SPEC, deepMerge(prev, patch || {}));
+    this.scheduleSave();
+    if (prev !== this.data) for (const fn of this.listeners) { try { fn(this.data, prev); } catch { /* listener error must not break the store */ } }
+    return this.data;
+  }
+  setKey(keyPath, value) {
+    const patch = {};
+    let cur = patch;
+    const parts = keyPath.split(".");
+    parts.slice(0, -1).forEach((p) => { cur[p] = {}; cur = cur[p]; });
+    cur[parts[parts.length - 1]] = value;
+    return this.set(patch);
+  }
+  reset() { return this.set(sanitize(DEFAULTS_SPEC, {})); }
+  scheduleSave() {
+    if (this.pending) return;
+    this.pending = setTimeout(() => { this.pending = null; this.flush(); }, 150);
+    if (this.pending.unref) this.pending.unref();
+  }
+  flush() { try { writeJsonAtomic(this.file, this.data); } catch { /* read-only profile: keep working in memory */ } }
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+}
+
+module.exports = { Settings, DEFAULTS_SPEC, defaults, sanitize };

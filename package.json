@@ -1,0 +1,35 @@
+{
+  "name": "ketcode",
+  "version": "5.14.7",
+  "description": "KetCode — Ket Code, Ket Study, Ket Talk, Ket Routine",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build:renderer": "node scripts/build-renderer.cjs",
+    "test": "vitest run --reporter=dot",
+    "selftest": "electron . --selftest",
+    "smoke": "electron . --smoke",
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "Aniket",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "dompurify": "^3.5.0",
+    "lucide-react": "^1.83.0",
+    "marked": "^18.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "electron": "^33.3.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2",
+    "vitest": "^2.1.9"
+  },
+  "allowScripts": {
+    "electron": true,
+    "esbuild": true
+  }
+}
