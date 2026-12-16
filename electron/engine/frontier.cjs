@@ -61,7 +61,7 @@ async function consultFrontier({
   const requestedService = String(args.service || "gemini").toLowerCase();
   const serviceName = ALLOWED_SERVICES.includes(requestedService) ? requestedService : "gemini";
 
-  emit({ tier: { id: "frontier", label: "Frontier Web AI", model: serviceName } });
+  emit({ tier: "frontier", model: serviceName });
 
   if (typeof askWeb !== "function") {
     return { ok: false, service: serviceName, error: "Frontier web consult handler not configured" };

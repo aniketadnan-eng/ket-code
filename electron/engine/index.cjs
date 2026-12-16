@@ -6,6 +6,7 @@ const { classifyIntent } = require("./router.cjs");
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
+const { tierForEntry } = require("./adapters.cjs");
 const {
   buildEscalationBrief,
   validateAdvice,
@@ -58,7 +59,7 @@ async function runTurn(opts = {}) {
   const alwaysAllowed = s?.alwaysAllowed || [];
 
   if (typeof callModel !== "function") {
-    emit({ tier: { id: "cloud", label: "Free Cloud", model: modelLabel } });
+    emit({ tier: tierForEntry(entries?.[0]), model: modelLabel });
     return { ok: true, text: "", toolResults: [], stopped: false };
   }
 
@@ -121,9 +122,6 @@ async function runTurn(opts = {}) {
     mode,
     projectDir,
     fullAccess,
-    modelLabel,
-    tierId: "cloud",
-    tierLabel: "Free Cloud",
     gateway,
     callModel,
     onEvent: emit,
@@ -220,9 +218,6 @@ async function runTurn(opts = {}) {
       mode,
       projectDir,
       fullAccess,
-      modelLabel,
-      tierId: "cloud",
-      tierLabel: "Free Cloud",
       gateway,
       callModel,
       onEvent: emit,

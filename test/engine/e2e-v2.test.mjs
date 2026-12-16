@@ -62,7 +62,7 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     }
   });
 
-  it("executes end-to-end edit_file in a temp git workspace and emits tier, tool, and diff events", async () => {
+  it("executes end-to-end edit_file in a temp git workspace and emits tool and diff events", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-e2e-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "app.js"), "const val = 1;\n", "utf8");
@@ -101,7 +101,6 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
 
       expect(res.ok).toBe(true);
       expect(fs.readFileSync(path.join(tmp, "app.js"), "utf8")).toBe("const val = 2;\n");
-      expect(events.some((e) => e.tier?.id === "cloud")).toBe(true);
       expect(events.some((e) => e.tool?.name === "edit_file" && e.tool?.state === "done")).toBe(true);
       const diffEvt = events.find((e) => e.diff);
       expect(diffEvt).toBeTruthy();

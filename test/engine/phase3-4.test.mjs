@@ -105,7 +105,7 @@ describe("Phase 3: frontier.cjs (B3 & B11)", () => {
       expect(res.fallback).toBe("plain");
       expect(askWeb).toHaveBeenCalledTimes(2);
       expect(askWeb.mock.calls[0][0].files[0].content).toContain("const x = 1;");
-      expect(events.some((e) => e.tier?.id === "frontier" && e.tier?.model === "copilot")).toBe(true);
+      expect(events.some((e) => e.tier === "frontier" && e.model === "copilot")).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -229,8 +229,7 @@ describe("Phase 4: router.cjs, critic.cjs, and 3-tier escalation", () => {
       expect(res.ok).toBe(true);
       expect(res.escalated).toBe(true);
       expect(askWeb).toHaveBeenCalledTimes(1);
-      expect(events.some((e) => e.tier?.id === "cloud")).toBe(true);
-      expect(events.some((e) => e.tier?.id === "frontier")).toBe(true);
+      expect(events.some((e) => e.tier === "frontier")).toBe(true);
       expect(fs.readFileSync(path.join(tmp, "app.js"), "utf8")).toBe("const x = 1;");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

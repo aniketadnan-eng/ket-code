@@ -15,7 +15,41 @@ const https = require("node:https");
  */
 const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
 
-function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal } = {}) {
+/** True when a base URL points to localhost, loopback, a private LAN IP, link-local, or *.local. */
+function isLocalHost(baseUrl) {
+  const raw = String(baseUrl || "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
+    let host = u.hostname.toLowerCase();
+    if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+    if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
+    if (host.endsWith(".local")) return true;
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!m) return false;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 255 || b > 255) return false;
+    if (a === 127) return true;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve the tier label for a provider entry; explicit local boolean wins. */
+function tierForEntry(entry) {
+  if (!entry) return "cloud";
+  if (entry.local === true) return "local";
+  if (entry.local === false) return "cloud";
+  return isLocalHost(entry.url) ? "local" : "cloud";
+}
+
+function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null } = {}) {
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   let checkpointTaken = false;
@@ -89,7 +123,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     return out;
   }
 
-  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs } = {}) {
+  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
     const fullMessages = normalizeMessages(messages, systemPrompt);
@@ -160,6 +194,9 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
           lastErr = res.error;
           continue;
         }
+        const emitEvent =
+          typeof callEvent === "function" ? callEvent : typeof onEvent === "function" ? onEvent : null;
+        if (emitEvent) emitEvent({ tier: tierForEntry(entry), model: entry.model });
         return { text, toolCalls, usage: res?.usage || null };
       } catch (err) {
         if (err?.aborted || err?.name === "AbortError" || sig?.aborted) throw err;
@@ -290,4 +327,4 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   };
 }
 
-module.exports = { createLiveAdapters };
+module.exports = { createLiveAdapters, isLocalHost, tierForEntry };

@@ -402,7 +402,7 @@ export function App() {
         const next = j >= 0 ? tools.map((t, k) => (k === j ? { ...t, ...ev.tool } : t)) : [...tools, ev.tool];
         return { ...mm, tools: next };
       }));
-      if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: ev.tier } : m)));
+      if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: typeof ev.tier === "string" ? { id: ev.tier, model: ev.model } : ev.tier } : m)));
       if (ev.diff) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, diff: ev.diff } : m)));
       if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)));
       if (ev.subagent) patchMsg(thread.id, (msgs) => msgs.map((m, i) => {

@@ -153,7 +153,7 @@ describe("Fix 1: escalation context, validation, and stall signals", () => {
       expect(sent).toContain("Fix the failing build in src/app.js");
       expect(sent).toContain("Run the checks and fix the failure");
       expect(sent).toMatch(/consecutive|failed|stall/i);
-      expect(events.some((e) => e.tier?.id === "frontier")).toBe(true);
+      expect(events.some((e) => e.tier === "frontier")).toBe(true);
 
       const tagged = seenMessages.slice(10).some((msgs) =>
         msgs.some((m) => String(m.content || m.text || "").includes(ADVISOR_TAG))

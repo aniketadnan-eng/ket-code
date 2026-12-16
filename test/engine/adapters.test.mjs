@@ -39,7 +39,7 @@ describe("Phase 5: Live Adapters & Streaming Events", () => {
     expect(res).toBeNull();
   });
 
-  it("emits { tier }, { textDelta }, and { diff } events during a file-editing turn", async () => {
+  it("emits { textDelta } and { diff } events during a file-editing turn", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-p5-"));
     const events = [];
     let step = 0;
@@ -67,7 +67,6 @@ describe("Phase 5: Live Adapters & Streaming Events", () => {
       });
 
       expect(res.ok).toBe(true);
-      expect(events.some((e) => e.tier?.id === "cloud")).toBe(true);
       expect(events.some((e) => e.textDelta === "Created hello.js.")).toBe(true);
       const diffEvt = events.find((e) => e.diff);
       expect(diffEvt).toBeTruthy();

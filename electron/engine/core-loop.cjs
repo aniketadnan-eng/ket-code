@@ -89,9 +89,6 @@ async function runCoreLoop({
   mode = "ask",
   projectDir = process.cwd(),
   fullAccess = false,
-  modelLabel = "default",
-  tierId = "cloud",
-  tierLabel = "Free Cloud",
   gateway,
   callModel,
   onEvent = () => {},
@@ -100,7 +97,6 @@ async function runCoreLoop({
   depth = 0,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
-  emit({ tier: { id: tierId, label: tierLabel, model: modelLabel } });
 
   if (signal?.aborted) {
     return { ok: false, aborted: true, text: "", toolResults: [] };
@@ -144,6 +140,7 @@ async function runCoreLoop({
       tools,
       signal,
       depth,
+      onEvent: emit,
       onTextDelta: (delta) => {
         if (delta) {
           streamedThisStep = true;
