@@ -10,7 +10,14 @@ const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
 const { tierForEntry } = require("./adapters.cjs");
 const { appendEvent } = require("../eventlog.cjs");
-const { loadSkills, buildSkillCatalog, buildSkillLoadResult } = require("./skills.cjs");
+const {
+  loadSkills,
+  buildSkillCatalog,
+  buildSkillLoadResult,
+  matchSkills,
+  parseSlashSkill,
+  MAX_TURN_SKILLS,
+} = require("./skills.cjs");
 const {
   buildEscalationBrief,
   validateAdvice,
@@ -119,14 +126,6 @@ async function runTurn(opts = {}) {
     return { ok: false, aborted: true, text: "", toolResults: [] };
   }
 
-  // Tier 0: Intent Gate
-  const route = await classifyIntent({ userText, hasHistory: history.length > 0, callLocal, onEvent: emit });
-  if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
-    emit({ token: route.reply });
-    emit({ done: true });
-    return { ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent };
-  }
-
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   const fullAccess = Boolean(s?.fullAccess);
@@ -138,6 +137,53 @@ async function runTurn(opts = {}) {
     : loadSkills({ workspaceDir: projectDir, homeDir });
   const skillsCatalog = buildSkillCatalog(skills);
   const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
+
+  // Skills: /skillname forces a skill; otherwise router pre-match picks up to 2.
+  let effectiveUserText = userText;
+  const selectedSkills = [];
+  const selectSkill = (skill, reason) => {
+    if (!skill || selectedSkills.length >= MAX_TURN_SKILLS) return;
+    if (selectedSkills.some((x) => x.skill.name === skill.name)) return;
+    selectedSkills.push({ skill, reason });
+  };
+  const slash = parseSlashSkill(effectiveUserText, skills);
+  if (slash.matched) {
+    effectiveUserText = slash.text;
+    selectSkill(slash.matched, "slash");
+  }
+  for (const match of matchSkills(effectiveUserText, skills)) {
+    if (selectedSkills.length >= MAX_TURN_SKILLS) break;
+    selectSkill(match.skill, "router");
+  }
+  for (const sel of selectedSkills) {
+    emit({
+      stage: `using skill: ${sel.skill.name}`,
+      note: `using skill: ${sel.skill.name}`,
+      skill: sel.skill.name,
+      reason: sel.reason,
+    });
+  }
+  if (slash.matched && !effectiveUserText.trim()) {
+    effectiveUserText = `Use the ${slash.matched.name} skill.`;
+  }
+  const skillBodies = selectedSkills.map(({ skill }) => ({
+    name: skill.name,
+    body: buildSkillLoadResult(skill).body,
+  }));
+
+  // Tier 0: Intent Gate
+  const route = await classifyIntent({
+    userText: effectiveUserText,
+    hasHistory: history.length > 0 || selectedSkills.length > 0,
+    callLocal,
+    onEvent: emit,
+  });
+  if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
+    emit({ token: route.reply });
+    emit({ done: true });
+    return { ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent };
+  }
+
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
   const effectiveMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
 
@@ -214,7 +260,7 @@ async function runTurn(opts = {}) {
 
   // Tier 1: Free Cloud Core Loop
   let tier1 = await runCoreLoop({
-    userText,
+    userText: effectiveUserText,
     history,
     mode,
     projectDir,
@@ -227,6 +273,7 @@ async function runTurn(opts = {}) {
     maxTokens: effectiveMaxTokens,
     contextTokens: effectiveContextTokens,
     skillsCatalog,
+    skillBodies,
   });
 
   if (tier1.aborted) return tier1;
@@ -247,7 +294,7 @@ async function runTurn(opts = {}) {
   let criticRejections = 0;
   if (editedFiles.length > 0) {
     criticRes = await reviewEdits({
-      userText,
+      userText: effectiveUserText,
       projectDir,
       editedFiles,
       isVerified: Boolean(tier1.isVerified),
@@ -290,7 +337,7 @@ async function runTurn(opts = {}) {
     if (!stall.stalled) break;
 
     const brief = buildEscalationBrief({
-      userText,
+      userText: effectiveUserText,
       history,
       toolResults: current.toolResults || [],
       editedFiles,
@@ -337,7 +384,7 @@ async function runTurn(opts = {}) {
     });
 
     const rescueTurn = await runCoreLoop({
-      userText: `${userText}\n\n${ADVISOR_TAG}\n${check.text}`,
+      userText: `${effectiveUserText}\n\n${ADVISOR_TAG}\n${check.text}`,
       history,
       mode,
       projectDir,
@@ -350,6 +397,7 @@ async function runTurn(opts = {}) {
       maxTokens: effectiveMaxTokens,
       contextTokens: effectiveContextTokens,
       skillsCatalog,
+      skillBodies,
     });
     if (rescueTurn.aborted) return rescueTurn;
     escalations += 1;
@@ -364,7 +412,7 @@ async function runTurn(opts = {}) {
     editedFiles = editedFilesOf(current.toolResults);
     if (rescueEdited.length > 0) {
       criticRes = await reviewEdits({
-        userText,
+        userText: effectiveUserText,
         projectDir,
         editedFiles,
         isVerified: Boolean(rescueTurn.isVerified),

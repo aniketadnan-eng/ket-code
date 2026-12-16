@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const skillsMod = require("../../electron/engine/skills.cjs");
 const { runTurn } = require("../../electron/engine/index.cjs");
 const { ENGINE_TOOL_DEFS } = require("../../electron/engine/tools.cjs");
+const { compactOlderMessages } = require("../../electron/engine/context.cjs");
 
 const tmpDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `ket-skills-${name}-`));
 const rm = (dir) => fs.rmSync(dir, { recursive: true, force: true });
@@ -267,5 +268,191 @@ describe("Task 7b: catalog and load_skill tool", () => {
       rm(home);
       rm(ws);
     }
+  });
+});
+
+describe("Task 7c: router pre-match, slash commands, and pinning", () => {
+  const makeSkill = (root, name, description, body = `${name} body`) =>
+    writeSkill(path.join(root, ".ketcode", "skills"), name, `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`);
+
+  const skillMessages = (params) =>
+    (params.messages || []).filter((m) => m && m.role === "system" && m.skill);
+  const skillEventNames = (events) =>
+    events
+      .filter((e) => e && (String(e.note || "").startsWith("using skill: ") || String(e.stage || "").startsWith("using skill: ")))
+      .map((e) => (String(e.stage || "").startsWith("using skill: ") ? String(e.stage) : String(e.note)).replace(/^using skill: /, ""));
+
+  it("scores skill name + description token overlap with stop words removed", () => {
+    const skills = [
+      { name: "verify-before-done", description: "Run checks and verify the work before saying it is done." },
+      { name: "windows-powershell", description: "Use PowerShell commands on Windows machines." },
+    ];
+    const strong = skillsMod.matchSkills("Please verify the work before saying it is done", skills);
+    expect(strong.length).toBeGreaterThan(0);
+    expect(strong[0].skill.name).toBe("verify-before-done");
+    expect(strong[0].score).toBeGreaterThanOrEqual(2);
+
+    expect(skillsMod.matchSkills("Please fix the bug in app.js", skills)).toEqual([]);
+    // Only stop words overlap -> no match.
+    expect(skillsMod.matchSkills("the of and please with it", skills)).toEqual([]);
+    // One shared token is below the threshold (weak match).
+    expect(skillsMod.matchSkills("verify", skills)).toEqual([]);
+  });
+
+  it("loads a strongly matched skill, emits a visible status, and keeps its body through compaction", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      makeSkill(ws, "verify-before-done", "Run checks and verify the work before saying it is done.", "VERIFY_BODY_MARKER");
+      const history = [];
+      for (let i = 0; i < 12; i += 1) {
+        history.push({ role: "assistant", toolCalls: [{ id: `r${i}`, name: "read_file", args: { path: `f${i}.js` } }] });
+        history.push({ role: "tool", name: "read_file", toolCallId: `r${i}`, content: `${i}:${"y".repeat(2000)}` });
+      }
+      let captured = null;
+      const events = [];
+      await runTurn({
+        userText: "Please verify the work before saying it is done",
+        history,
+        mode: "auto",
+        entries: [{ id: "local", url: "http://127.0.0.1:8080/v1", model: "qwen", contextTokens: 100 }],
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async (params) => {
+          captured = params;
+          return { text: "done", toolCalls: [] };
+        }),
+        onEvent: (e) => events.push(e),
+      });
+      const msgs = skillMessages(captured);
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0].skill).toBe("verify-before-done");
+      expect(msgs[0].content).toContain("VERIFY_BODY_MARKER");
+      expect(msgs[0].pinned).toBe(true);
+      expect(skillEventNames(events)).toEqual(["verify-before-done"]);
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("does not load a skill on a weak match", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      makeSkill(ws, "verify-before-done", "Run checks and verify the work before saying it is done.", "VERIFY_BODY_MARKER");
+      let captured = null;
+      const events = [];
+      await runTurn({
+        userText: "Please fix the bug in app.js now",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async (params) => {
+          captured = params;
+          return { text: "done", toolCalls: [] };
+        }),
+        onEvent: (e) => events.push(e),
+      });
+      expect(skillMessages(captured)).toHaveLength(0);
+      expect(JSON.stringify(captured.messages)).not.toContain("VERIFY_BODY_MARKER");
+      expect(skillEventNames(events)).toEqual([]);
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("forces a skill with /skillname at the start and strips the prefix", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      makeSkill(ws, "verify-before-done", "Validate work quality.", "SLASH_BODY_MARKER");
+      let captured = null;
+      const events = [];
+      await runTurn({
+        userText: "/verify-before-done check the build now",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async (params) => {
+          captured = params;
+          return { text: "done", toolCalls: [] };
+        }),
+        onEvent: (e) => events.push(e),
+      });
+      expect(skillEventNames(events)).toContain("verify-before-done");
+      expect(skillMessages(captured)).toHaveLength(1);
+      expect(skillMessages(captured)[0].content).toContain("SLASH_BODY_MARKER");
+      const lastUser = captured.messages.filter((m) => m.role === "user").at(-1);
+      expect(lastUser.content).toBe("check the build now");
+      expect(lastUser.content).not.toContain("/verify-before-done");
+
+      // Unknown slash prefix is left untouched and loads nothing.
+      let captured2 = null;
+      const events2 = [];
+      await runTurn({
+        userText: "/unknown-skill do the work now",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async (params) => {
+          captured2 = params;
+          return { text: "done", toolCalls: [] };
+        }),
+        onEvent: (e) => events2.push(e),
+      });
+      expect(skillEventNames(events2)).toEqual([]);
+      expect(captured2.messages.filter((m) => m.role === "user").at(-1).content).toBe("/unknown-skill do the work now");
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("loads at most 2 skills per turn", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      for (const name of ["alpha-skill", "beta-skill", "gamma-skill"]) {
+        makeSkill(ws, name, "alpha beta gamma delta", `${name} body`);
+      }
+      let captured = null;
+      const events = [];
+      await runTurn({
+        userText: "alpha beta gamma delta please",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async (params) => {
+          captured = params;
+          return { text: "done", toolCalls: [] };
+        }),
+        onEvent: (e) => events.push(e),
+      });
+      expect(skillEventNames(events)).toHaveLength(2);
+      expect(skillMessages(captured)).toHaveLength(2);
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("pins skill bodies and pinned tool messages in context compaction", () => {
+    const msgs = [
+      { role: "system", content: "--- Skill: verify-before-done ---\nBODY", text: "--- Skill: verify-before-done ---\nBODY", pinned: true, skill: "verify-before-done" },
+      { role: "assistant", toolCalls: [{ id: "p1", name: "read_file", args: { path: "src/pinned.js" } }] },
+      { role: "tool", name: "read_file", toolCallId: "p1", content: `PINNED:${"p".repeat(1000)}`, pinned: true },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        role: "assistant",
+        toolCalls: [{ id: `r${i}`, name: "read_file", args: { path: `src/f${i}.js` } }],
+      })).flatMap((assistantMsg, i) => [assistantMsg, { role: "tool", name: "read_file", toolCallId: `r${i}`, content: `${i}:${"x".repeat(1000)}` }]),
+    ];
+    const compacted = compactOlderMessages(msgs, { contextTokens: 1 });
+    expect(compacted[0].content).toContain("BODY");
+    expect(compacted[0].pinned).toBe(true);
+    expect(compacted[2].content).toContain("PINNED:");
+    // An unpinned old read is still compacted (i=0 tool is at index 4).
+    expect(compacted[4].content).toContain("[compacted");
   });
 });

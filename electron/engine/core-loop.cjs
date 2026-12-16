@@ -101,6 +101,7 @@ async function runCoreLoop({
   contextTokens,
   images = [],
   skillsCatalog = "",
+  skillBodies = [],
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -133,6 +134,18 @@ async function runCoreLoop({
       })),
     { role: "user", content: userText, text: userText, ...(userImages.length ? { images: userImages } : {}) },
   ];
+
+  // Loaded skill bodies are pinned so compaction keeps them for the whole turn.
+  const skillMessages = (Array.isArray(skillBodies) ? skillBodies : [])
+    .filter((sk) => sk && sk.name)
+    .map((sk) => {
+      const content = `--- Skill: ${sk.name} ---\n${String(sk.body ?? "")}`;
+      return { role: "system", content, text: content, pinned: true, skill: String(sk.name) };
+    });
+  if (skillMessages.length) {
+    const userIdx = messages.length - 1;
+    messages.splice(userIdx, 0, ...skillMessages);
+  }
 
   const toolResults = [];
   let finalText = "";

@@ -227,6 +227,63 @@ function buildSkillCatalog(skills) {
   return lines.join("\n");
 }
 
+const STOP_WORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "if", "then", "else", "for", "of", "to", "in", "on", "at",
+  "by", "with", "from", "as", "is", "are", "was", "were", "be", "been", "being", "it", "its",
+  "this", "that", "these", "those", "i", "you", "he", "she", "we", "they", "me", "my", "your",
+  "our", "their", "them", "us", "do", "does", "did", "have", "has", "had", "can", "could",
+  "should", "would", "will", "shall", "may", "might", "must", "please", "just", "very", "so",
+  "than", "too", "also", "into", "about", "over", "under", "after", "when", "use", "using",
+  "used", "skill", "skills", "help", "helps", "task", "tasks",
+]);
+const SKILL_MATCH_THRESHOLD = 2;
+const MAX_TURN_SKILLS = 2;
+
+function tokenize(text) {
+  const out = new Set();
+  for (const tok of String(text ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)) {
+    if (tok.length >= 2 && !STOP_WORDS.has(tok)) out.add(tok);
+  }
+  return out;
+}
+
+/**
+ * Score skill name + description against the user message by lowercased token overlap.
+ * Returns matches at or above the threshold, sorted by score then name.
+ */
+function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD } = {}) {
+  const userTokens = tokenize(userText);
+  if (!userTokens.size) return [];
+  const out = [];
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    if (!skill || !skill.name) continue;
+    const skillTokens = tokenize(`${skill.name} ${skill.description || ""}`);
+    const matched = [];
+    for (const tok of skillTokens) {
+      if (userTokens.has(tok)) matched.push(tok);
+    }
+    if (matched.length >= threshold) out.push({ skill, score: matched.length, matched });
+  }
+  out.sort((a, b) => b.score - a.score || String(a.skill.name).localeCompare(String(b.skill.name)));
+  return out;
+}
+
+/** Parse a leading /skillname command. Unknown names leave the text unchanged. */
+function parseSlashSkill(userText, skills) {
+  const text = String(userText ?? "");
+  const m = /^\s*\/([A-Za-z0-9][A-Za-z0-9._-]*)(?:[ \t]+|\r?\n|$)/.exec(text);
+  if (!m) return { matched: null, text };
+  const name = m[1].toLowerCase();
+  const skill = (Array.isArray(skills) ? skills : []).find(
+    (s) => s && String(s.name).toLowerCase() === name
+  );
+  if (!skill) return { matched: null, text };
+  const rest = text.slice(m[0].length).replace(/^\s+/, "").trim();
+  return { matched: skill, text: rest };
+}
+
 /** Build the load_skill tool result: body capped at ~16k chars plus helper file names. */
 function buildSkillLoadResult(skill) {
   const rawBody = String(skill?.body ?? "");
@@ -255,4 +312,9 @@ module.exports = {
   truncateText,
   buildSkillCatalog,
   buildSkillLoadResult,
+  tokenize,
+  matchSkills,
+  parseSlashSkill,
+  SKILL_MATCH_THRESHOLD,
+  MAX_TURN_SKILLS,
 };

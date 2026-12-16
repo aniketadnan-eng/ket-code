@@ -1,6 +1,7 @@
 "use strict";
 
 const COMPACTABLE_TOOLS = new Set(["read_file", "grep", "search_files"]);
+const PINNED_TOOLS = new Set(["load_skill"]);
 const KEEP_RECENT_TOOLS = 8;
 const KEEP_MIN_CHARS = 32000; // legacy fallback when no contextTokens/provider entry is supplied
 const LOOP_READ_LIMIT = 3;
@@ -117,7 +118,9 @@ function compactOlderMessages(messages, opts = {}) {
   }
 
   return list.map((m, idx) => {
-    if (keep.has(idx) || !m || m.role !== "tool" || !COMPACTABLE_TOOLS.has(m.name)) return m;
+    // Pinned messages (injected skill bodies, load_skill results, flagged tool output) are never compacted.
+    if (m && (m.pinned === true || m.skill)) return m;
+    if (keep.has(idx) || !m || m.role !== "tool" || PINNED_TOOLS.has(m.name) || !COMPACTABLE_TOOLS.has(m.name)) return m;
     const content = String(m.content ?? m.text ?? "");
     if (content.length <= 300) return m;
     const info = m.toolCallId ? callInfo.get(String(m.toolCallId)) : null;
@@ -130,6 +133,7 @@ module.exports = {
   compactOlderMessages,
   normalizePathKey,
   compactStub,
+  PINNED_TOOLS,
   contextTokensFor,
   budgetCharsForContext,
   KEEP_RECENT_TOOLS,
