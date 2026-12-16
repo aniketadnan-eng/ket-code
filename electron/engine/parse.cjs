@@ -16,9 +16,13 @@ function tryParseJson(val) {
     try {
       return JSON.parse(trimmed);
     } catch {
+      const repaired = repairJson(trimmed);
+      if (repaired !== null) return repaired;
       return val;
     }
   }
+  const repaired = repairJson(trimmed);
+  if (repaired !== null && typeof repaired === "object") return repaired;
   return val;
 }
 
@@ -26,13 +30,57 @@ function tryParseJson(val) {
  * Parse raw tool arguments (string or object) and coerce any JSON-stringified
  * array/object fields according to optional schema hints.
  */
+/**
+ * Best-effort repair of malformed JSON strings produced by models:
+ *  - trailing commas
+ *  - single-quoted strings
+ *  - unquoted object keys
+ *  - extracting the first JSON object/array from surrounding prose
+ * Returns the original string if no repair succeeds.
+ */
+function repairJson(str) {
+  if (typeof str !== "string") return str;
+  const trimmed = str.trim();
+  if (!trimmed) return str;
+  const attempts = [];
+  attempts.push(trimmed);
+  // strip markdown fences
+  const fenced = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (fenced !== trimmed) attempts.push(fenced);
+  // extract first balanced {...} or [...]
+  const objMatch = trimmed.match(/\{[\s\S]*\}/);
+  if (objMatch) attempts.push(objMatch[0]);
+  const arrMatch = trimmed.match(/\[[\s\S]*\]/);
+  if (arrMatch) attempts.push(arrMatch[0]);
+
+  for (const cand of attempts) {
+    // trailing commas
+    let t = cand.replace(/,(\s*[}\]])/g, "$1");
+    // single-quoted strings -> double-quoted strings
+    t = t.replace(/'([^']*)'/g, '"$1"');
+    // unquoted keys: key: -> "key":
+    t = t.replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/g, '$1"$2"$3');
+    try {
+      return JSON.parse(t);
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
 function parseToolArgs(rawArgs, schema) {
   let obj = rawArgs;
   if (typeof obj === "string") {
     try {
       obj = JSON.parse(obj);
     } catch {
-      return { ok: false, error: "Invalid JSON in tool arguments", args: {} };
+      const repaired = repairJson(obj);
+      if (repaired !== null) {
+        obj = repaired;
+      } else {
+        return { ok: false, error: "Invalid JSON in tool arguments", args: {} };
+      }
     }
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
@@ -66,4 +114,4 @@ function parseToolArgs(rawArgs, schema) {
   return { ok: true, args: out };
 }
 
-module.exports = { parseToolArgs, tryParseJson };
+module.exports = { parseToolArgs, tryParseJson, repairJson };
