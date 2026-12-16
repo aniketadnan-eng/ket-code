@@ -14,17 +14,31 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   let checkpointTaken = false;
   let lastCheckpointId = null;
 
+  function extractText(val) {
+    if (typeof val === "string") return val;
+    if (Array.isArray(val)) {
+      return val
+        .map((p) => (typeof p === "string" ? p : p?.text ?? p?.content ?? ""))
+        .filter(Boolean)
+        .join("\n");
+    }
+    if (val && typeof val === "object") return String(val.text ?? val.content ?? "");
+    return "";
+  }
+
   function normalizeMessages(messages, systemPrompt) {
     const out = [];
     if (systemPrompt) out.push({ role: "system", content: systemPrompt });
     for (const m of messages || []) {
       if (!m) continue;
       const role = m.role === "tool" ? "user" : m.role;
-      const rawContent = m.role === "tool" ? `[tool ${m.name || "result"}]: ${m.content || ""}` : String(m.content ?? m.text ?? "");
-      if (role === "assistant" && !rawContent.trim() && (!m.toolCalls || m.toolCalls.length === 0)) {
+      const raw = m.role === "tool"
+        ? `[tool ${m.name || "result"}]: ${extractText(m.content ?? m.text)}`
+        : extractText(m.content ?? m.text);
+      if (role === "assistant" && !raw.trim() && (!m.toolCalls || m.toolCalls.length === 0)) {
         continue; // Drop empty assistant bubbles that cause 400s on Turn 2+
       }
-      out.push({ role, content: rawContent });
+      out.push({ role, content: raw });
     }
     return out;
   }

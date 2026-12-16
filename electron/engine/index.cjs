@@ -16,8 +16,8 @@ const { runSubagents } = require("./subagent.cjs");
  * Tier 2 (frontier.cjs): Max 1 surgical rescue pass on cap/failure/critic-reject
  */
 async function runTurn(opts = {}) {
+  const userText = String(opts.userText ?? opts.prompt ?? opts.message ?? opts.userMessage ?? "");
   const {
-    userText = "",
     history = [],
     mode = "ask",
     entries = [],

@@ -184,4 +184,28 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("does not emit duplicate { token } when response was already streamed", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-nodup-"));
+    const events = [];
+    const callModel = vi.fn(async ({ onTextDelta }) => {
+      onTextDelta("chunk1 ");
+      onTextDelta("chunk2");
+      return { text: "chunk1 chunk2", toolCalls: [] };
+    });
+
+    try {
+      const res = await runTurn({
+        prompt: "explain this file",
+        settings: { projects: { current: tmp } },
+        callModel,
+        onEvent: (e) => events.push(e),
+      });
+      expect(res.ok).toBe(true);
+      const tokens = events.filter((e) => typeof e.token === "string").map((e) => e.token);
+      expect(tokens).toEqual(["chunk1 ", "chunk2"]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

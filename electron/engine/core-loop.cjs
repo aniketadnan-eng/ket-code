@@ -86,12 +86,18 @@ async function runCoreLoop({
     }
     steps += 1;
 
+    let streamedThisStep = false;
     const reply = await callModel({
       messages: compactOlderMessages(messages),
       systemPrompt,
       signal,
       depth,
-      onTextDelta: (delta) => emit({ token: delta, textDelta: delta }),
+      onTextDelta: (delta) => {
+        if (delta) {
+          streamedThisStep = true;
+          emit({ token: delta, textDelta: delta });
+        }
+      },
     });
 
     if (reply?.usage) totalUsage = reply.usage;
@@ -106,6 +112,9 @@ async function runCoreLoop({
         messages.push({ role: "user", content: nudge.prompt });
         emit({ stage: "Verify", note: `Auto-nudge: ${nudge.reason}` });
         continue;
+      }
+      if (!streamedThisStep && text.trim()) {
+        emit({ token: text, textDelta: text });
       }
       break;
     }
