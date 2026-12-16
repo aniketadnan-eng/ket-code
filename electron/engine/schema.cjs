@@ -37,6 +37,13 @@ const TOOL_SCHEMAS = {
       path: { type: "string" },
     },
   },
+  study_repo: {
+    required: [],
+    properties: {
+      path: { type: "string" },
+      max_files: { type: "integer" },
+    },
+  },
   grep: {
     required: ["pattern"],
     properties: {

@@ -252,6 +252,36 @@ function executeReadFile(resolvedPath, args = {}) {
   return result;
 }
 
+function executeStudyRepo(resolvedPath, args = {}) {
+  if (!fs.existsSync(resolvedPath)) return { ok: false, error: `Directory not found: ${resolvedPath}` };
+  const maxFiles = Math.max(1, Math.min(2000, Number(args.max_files ?? args.maxFiles ?? 500)));
+  const files = [];
+  const counts = {};
+  let totalBytes = 0;
+  const stack = [resolvedPath];
+  let guard = 0;
+  while (stack.length && files.length < maxFiles && guard < 100000) {
+    guard++;
+    const cur = stack.pop();
+    let entries;
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { continue; }
+    for (const d of entries) {
+      if (SKIP_DIRS.has(d.name)) continue;
+      const full = path.join(cur, d.name);
+      if (d.isDirectory()) { stack.push(full); continue; }
+      if (!d.isFile()) continue;
+      let size = 0;
+      try { size = fs.statSync(full).size; } catch { /* ignore */ }
+      const ext = path.extname(d.name).toLowerCase() || "(none)";
+      counts[ext] = (counts[ext] || 0) + 1;
+      totalBytes += size;
+      files.push({ path: path.relative(resolvedPath, full).split(path.sep).join("/"), size });
+      if (files.length >= maxFiles) break;
+    }
+  }
+  return { ok: true, root: resolvedPath, fileCount: files.length, totalBytes, byExtension: counts, files: files.slice(0, 200) };
+}
+
 function executeListDir(resolvedPath) {
   if (!fs.existsSync(resolvedPath)) {
     return { ok: false, error: `Directory not found: ${resolvedPath}` };
@@ -516,7 +546,7 @@ function createToolGateway({
 
     // 3. Path confinement
     let resolvedPath = null;
-    if (["read_file", "write_file", "edit_file", "list_dir", "grep"].includes(toolName)) {
+    if (["read_file", "write_file", "edit_file", "list_dir", "grep", "study_repo"].includes(toolName)) {
       const target = args.path ?? ".";
       const confined = resolveConfinedPath(projectDir, target, fullAccess);
       if (!confined.ok) {
@@ -574,6 +604,8 @@ function createToolGateway({
       }
     } else if (toolName === "read_file") {
       result = executeReadFile(resolvedPath, args);
+    } else if (toolName === "study_repo") {
+      result = executeStudyRepo(resolvedPath, args);
     } else if (toolName === "list_dir") {
       result = executeListDir(resolvedPath);
     } else if (toolName === "grep") {
@@ -619,6 +651,7 @@ module.exports = {
   resolveConfinedPath,
   executeEditFile,
   executeReadFile,
+  executeStudyRepo,
   persistOversizedText,
   saveOversizedToolResult: persistOversizedText,
   persistToolResult: persistOversizedText,

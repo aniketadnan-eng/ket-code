@@ -349,6 +349,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
       send({ done: true }); // the renderer ALWAYS clears its streaming state now
     }
     if (chatSession.updated) { try { stores.sessions.setChatUrl(sessionId, chatSession.updated); } catch { /* best effort */ } } // PATCH 22
+    try { stores.sessions.flush(); } catch { /* crash-safe: persist pending session writes */ }
     try { require("./summarize.cjs").maybeSummarize({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ }
   }
 }

@@ -54,6 +54,14 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "study_repo",
+    description: "Summarise a repository or app folder: file count, sizes, and extension breakdown. Use before comparing with KetCode's own code. Read individual files with read_file.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string", description: "Directory to study" }, max_files: { type: "integer", description: "Max files to list (default 500)" } },
+    },
+  },
+  {
     name: "grep",
     description: "Search file contents in the project for a text pattern. Skips node_modules, .git and dist. Returns file, line and text.",
     inputSchema: {

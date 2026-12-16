@@ -703,11 +703,14 @@ class WebConsult {
     this.lastCopyMethod = null; // PATCH 9: the COPY-READ method that worked last time is tried first next time
     this.win = null;
     this.busy = false;
+    this.cancelled = false;
     this.lastConsultAt = 0;
     this.minGapMs = 4000; // anti-ban: small gap between consults (bursty requests look botty)
   }
   list() { return this.data.services.map(({ id, name, url }) => ({ id, name, url })); }
   setBusy(v) { this.busy = v; }
+  cancel() { this.cancelled = true; try { if (this.win && typeof this.win.close === "function") this.win.close(); } catch { /* ignore */ } this.win = null; this.busy = false; }
+  isCancelled() { return !!this.cancelled; }
 
   /** V5.14.21 COPY-READ: the clipboard is injectable for tests; default = the main-process electron.clipboard. */
   getClipboard() {
@@ -1406,6 +1409,7 @@ class WebConsult {
   }
 
   async ask(question, { serviceId, timeoutMs = 120000, settings, visible = false, loginWaitMs = 240000, captchaWaitMs = 900000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 15000, overheadMs = 30000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 12000, attachUploadMs = 60000, autoFallback = false, resumeUrl = "" } = {}) {
+    this.cancelled = false;
     const c0 = this.cid; this.cid = "ask";
     this.ketLog("ASK serviceId=" + (serviceId ?? "none") + " autoFallback=" + autoFallback + " busy=" + this.busy + " promptLen=" + String(question).length + " from " + String(new Error().stack).split("\n").slice(2, 5).map((s) => s.trim().replace(/^at /, "").slice(-90)).join(" <- "));
     this.cid = c0;

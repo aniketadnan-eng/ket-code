@@ -49,6 +49,8 @@ function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, 
     "- Track multi-step work; reference code as path:line.",
     "",
     "Respect the user's repo: don't commit, push, or rewrite history unless asked, and never read, print, or commit secrets — leave .env and credential files alone unless explicitly asked.",
+    "",
+    "Roles: when the user asks a plain question that needs no tools, answer directly and concisely. When a task needs tools, do the work with tools and report results. Label which model did what when it matters.",
   ];
 
   const projectRules = projectDir ? readRuleFile(path.join(projectDir, "KETCODE.md")) : "";
