@@ -98,6 +98,10 @@ async function runCoreLoop({
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
 
+  // Track prose across tool steps so consecutive steps never glue together.
+  let turnEmittedText = false;
+  let lastTurnChar = "";
+
   if (signal?.aborted) {
     return { ok: false, aborted: true, text: "", toolResults: [] };
   }
@@ -142,10 +146,14 @@ async function runCoreLoop({
       depth,
       onEvent: emit,
       onTextDelta: (delta) => {
-        if (delta) {
-          streamedThisStep = true;
-          emit({ token: delta, textDelta: delta });
+        if (!delta) return;
+        if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
+          emit({ token: "\n\n", textDelta: "\n\n" });
         }
+        streamedThisStep = true;
+        turnEmittedText = true;
+        lastTurnChar = String(delta).slice(-1);
+        emit({ token: delta, textDelta: delta });
       },
     });
 
@@ -174,6 +182,11 @@ async function runCoreLoop({
         continue;
       }
       if (!streamedThisStep && text.trim()) {
+        if (turnEmittedText && lastTurnChar !== "\n") {
+          emit({ token: "\n\n", textDelta: "\n\n" });
+        }
+        turnEmittedText = true;
+        lastTurnChar = text.slice(-1);
         emit({ token: text, textDelta: text });
       }
       break;
