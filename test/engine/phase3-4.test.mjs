@@ -190,23 +190,31 @@ describe("Phase 4: router.cjs, critic.cjs, and 3-tier escalation", () => {
     }
   });
 
-  it("index.cjs escalates to Frontier Web AI when critic rejects Tier 1 edits", async () => {
+  it("index.cjs escalates to Frontier Web AI when critic rejects Tier 1 edits plus another stall signal", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-3tier-"));
+    fs.writeFileSync(path.join(tmp, "seed.js"), "// seed\n", "utf8");
     const events = [];
     let modelCalls = 0;
 
     const callModel = vi.fn(async () => {
       modelCalls += 1;
-      if (modelCalls === 1) {
+      // Repeated identical calls are a stall signal; a single critic rejection alone is not.
+      if (modelCalls <= 3) {
+        return {
+          text: "",
+          toolCalls: [{ id: `r${modelCalls}`, name: "read_file", args: { path: "seed.js" } }],
+        };
+      }
+      if (modelCalls === 4) {
         return {
           text: "",
           toolCalls: [{ id: "w1", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
         };
       }
-      if (modelCalls === 2 || modelCalls === 3) {
+      if (modelCalls === 5 || modelCalls === 6) {
         return { text: "wrote app.js", toolCalls: [] };
       }
-      if (modelCalls === 4) {
+      if (modelCalls === 7) {
         return {
           text: "",
           toolCalls: [{ id: "w2", name: "write_file", args: { path: "app.js", content: "const x = 1;" } }],

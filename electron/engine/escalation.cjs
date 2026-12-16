@@ -209,12 +209,17 @@ function detectStall(state = {}) {
     };
   }
 
+  // A single critic rejection is not enough by itself: require 2 consecutive
+  // rejections. (One rejection plus another stall signal is already caught above.)
   if (state.criticRejected) {
-    return {
-      stalled: true,
-      kind: "critic_rejected",
-      reason: `Critic rejected the edits: ${String(state.criticIssues || "verification failed").slice(0, 200)}`,
-    };
+    const count = Number(state.criticRejectionCount || 1);
+    if (count >= 2) {
+      return {
+        stalled: true,
+        kind: "critic_rejected",
+        reason: `Critic rejected the edits ${count} times in a row: ${String(state.criticIssues || "verification failed").slice(0, 200)}`,
+      };
+    }
   }
 
   return { stalled: false, kind: null, reason: "" };

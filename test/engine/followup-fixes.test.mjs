@@ -79,3 +79,91 @@ describe("Follow-up A: nearing maxSteps only counts tool-call steps as a stall",
     }
   });
 });
+
+describe("Follow-up B: critic rejection alone does not escalate", () => {
+  it("1 critic rejection then an accepted edit gives no escalation", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-critic1-"));
+    let calls = 0;
+    const callModel = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          text: "",
+          toolCalls: [{ id: "w1", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
+        };
+      }
+      return { text: "wrote app.js", toolCalls: [] };
+    });
+    const askWeb = vi.fn(async () => ({ ok: true, service: "gemini", answer: "Change to: const x = 1;" }));
+    try {
+      const res = await runTurn({
+        userText: "create app.js with const x = 1",
+        mode: "auto",
+        settings: { projects: { current: tmp } },
+        callModel,
+        askWeb,
+      });
+      expect(askWeb).not.toHaveBeenCalled();
+      expect(res.escalated).toBeFalsy();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("2 consecutive critic rejections do escalate", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-critic2-"));
+    for (let i = 0; i < 10; i += 1) {
+      fs.writeFileSync(path.join(tmp, `f${i}.js`), `const v${i} = ${i};\n`, "utf8");
+    }
+    // Tier 1: 9 reads + 1 broken write on step 10 -> maxSteps stall + 1st critic rejection.
+    // Rescue 1: broken write again -> 2nd consecutive critic rejection -> 2nd escalation.
+    // Rescue 2: fixed write.
+    let calls = 0;
+    const callModel = vi.fn(async () => {
+      calls += 1;
+      if (calls <= 9) {
+        return {
+          text: "",
+          toolCalls: [{ id: `t${calls}`, name: "read_file", args: { path: `f${calls - 1}.js` } }],
+        };
+      }
+      if (calls === 10) {
+        return {
+          text: "",
+          toolCalls: [{ id: "w1", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
+        };
+      }
+      if (calls === 11) {
+        return {
+          text: "",
+          toolCalls: [{ id: "w2", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
+        };
+      }
+      if (calls === 12 || calls === 13) {
+        return { text: "tried again", toolCalls: [] };
+      }
+      if (calls === 14) {
+        return {
+          text: "",
+          toolCalls: [{ id: "w3", name: "write_file", args: { path: "app.js", content: "const x = 1;" } }],
+        };
+      }
+      return { text: "fixed app.js", toolCalls: [] };
+    });
+    const askWeb = vi.fn(async () => ({ ok: true, service: "gemini", answer: "Change to: const x = 1;" }));
+    try {
+      const res = await runTurn({
+        userText: "create app.js with const x = 1",
+        mode: "auto",
+        settings: { projects: { current: tmp } },
+        callModel,
+        askWeb,
+      });
+      expect(askWeb).toHaveBeenCalledTimes(2);
+      expect(res.escalated).toBe(true);
+      expect(fs.readFileSync(path.join(tmp, "app.js"), "utf8")).toBe("const x = 1;");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

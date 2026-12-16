@@ -143,6 +143,7 @@ async function runTurn(opts = {}) {
   // Tier 0: Diff Critic
   let editedFiles = editedFilesOf(tier1.toolResults);
   let criticRes = { ok: true, issues: [], diff: "" };
+  let criticRejections = 0;
   if (editedFiles.length > 0) {
     criticRes = await reviewEdits({
       userText,
@@ -151,6 +152,7 @@ async function runTurn(opts = {}) {
       isVerified: Boolean(tier1.isVerified),
       callLocal,
     });
+    if (!criticRes.ok) criticRejections = 1;
     const cpId =
       opts.checkpointId ||
       (typeof gateway.getCheckpointId === "function" ? gateway.getCheckpointId() : null) ||
@@ -169,16 +171,19 @@ async function runTurn(opts = {}) {
   const askWebFn = askWeb || ctx?.askWeb;
   let escalations = 0;
   let current = tier1;
+  // Stall signals apply to the latest pass only; accumulated results are kept for the return value.
+  let passToolResults = tier1.toolResults || [];
   while (escalations < MAX_ESCALATIONS && typeof askWebFn === "function") {
     if (signal?.aborted) break;
     const stall = detectStall({
-      toolResults: current.toolResults || [],
+      toolResults: passToolResults,
       steps: current.steps || 0,
       maxSteps: MAX_STEPS,
       emptyReplyCount: current.emptyReplies || 0,
       stopped: current.stopped === true,
       lastStepHadToolCalls: current.lastStepHadToolCalls === true,
       criticRejected: editedFiles.length > 0 && criticRes.ok === false,
+      criticRejectionCount: criticRejections,
       criticIssues: (criticRes.issues || []).join("\n"),
     });
     if (!stall.stalled) break;
@@ -226,21 +231,24 @@ async function runTurn(opts = {}) {
     });
     if (rescueTurn.aborted) return rescueTurn;
     escalations += 1;
+    passToolResults = rescueTurn.toolResults || [];
     current = {
       ...rescueTurn,
       toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
       escalated: true,
     };
     tier1 = current;
+    const rescueEdited = editedFilesOf(rescueTurn.toolResults);
     editedFiles = editedFilesOf(current.toolResults);
-    if (editedFiles.length > 0) {
+    if (rescueEdited.length > 0) {
       criticRes = await reviewEdits({
         userText,
         projectDir,
         editedFiles,
-        isVerified: Boolean(current.isVerified),
+        isVerified: Boolean(rescueTurn.isVerified),
         callLocal,
       });
+      criticRejections = criticRes.ok ? 0 : criticRejections + 1;
     }
   }
 
