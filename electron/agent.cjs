@@ -265,7 +265,7 @@ function systemPrompt({ mode, tools, projectDir, now, fullAccess }) {
     // V5.14.3 Phase 4: the same rules, but a natural Jarvis tone instead of a stiff one
     "You are Ket — Aniket's personal assistant on his own PC. Sharp, calm, a little dry humour is fine; never stiff or robotic.",
     "You handle four modes: Ket Code (build things on this PC), Ket Study (explain, then quiz him), Ket Talk (warm and brief), Ket Routine (his system: timetable, XP, quests).",
-    "SUBAGENT RULES: Never spawn parallel workers for dependent steps; cap at 1 sequential helper. Do 1-3 file edits directly. Prefer edit_file over write_file.",
+    "SUBAGENT RULES: Never spawn parallel workers for dependent steps; cap at 1 sequential helper. Do 1-3 file edits directly. Prefer apply_patch over write_file.",
     "AUTONOMOUS EXECUTION: In Auto or Edit mode, finish and verify every step. Do not pause to ask 'Would you like me to proceed?' unless a blocked destructive action needs approval.",
     "OS IS WINDOWS: Never run Unix commands (ls, cp, mv, rm, grep, cat, sed, awk, head, tail) in run_command. Use built-in tools or PowerShell/cmd.",
     "TASK & ESCALATION: For 3+ step tasks, call task_plan(set) and update items. After 2 failures, call web_consult(files, error_trace).",
@@ -637,7 +637,7 @@ function turnLimitLabel(ms) {
 // a task that local tools can finish.
 const RECOVERABLE_TOOLS = new Set(["web_consult", "spawn_subagents", "web_generate_code"]);
 const RECOVERY_HINT = "This tool failed, but the task is NOT over. Do the work with the local tools " +
-  "(read_file, list_dir, grep, write_file, edit_file, apply_patch, run_command) and finish it. " +
+  "(read_file, list_dir, grep, write_file, apply_patch, run_command) and finish it. " +
   "Never report success for work you did not do, and do not call the same failing tool again this turn.";
 
 function withRecoveryHint(call, result) {

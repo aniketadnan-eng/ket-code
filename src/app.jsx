@@ -981,7 +981,12 @@ function MediaFileCard({ m }) {
 
 function toolSummary(tool) {
   const a = tool.args ?? {};
-  if (tool.name === "spawn_subagents") { const n = (a.agents ?? []).length; return n ? `${n} helpers` : "helpers"; }
+  if (tool.name === "spawn_subagents") {
+    let agents = a.agents;
+    if (typeof agents === "string") { try { agents = JSON.parse(agents); } catch { agents = []; } }
+    const n = Array.isArray(agents) ? agents.length : 0;
+    return n ? `${n} helpers` : "helpers";
+  }
   const v = a.path ?? a.file ?? a.command ?? a.url ?? a.question ?? a.query ?? a.prompt ?? Object.values(a).find((x) => typeof x === "string") ?? "";
   let s = String(v).replace(/\s+/g, " ").trim();
   if (s.length > 70) s = s.slice(0, 70) + "...";

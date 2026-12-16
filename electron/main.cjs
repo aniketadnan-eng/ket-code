@@ -311,7 +311,9 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   }
   const chatSession = { url: session?.chatUrl ?? "", updated: "" }; // PATCH 22: one ChatGPT chat per Ket session
   try {
-    const result = await require("./agent.cjs").runTurn({
+    const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
+    const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
+    const result = await engine.runTurn({
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
       entries, primaryId: entries[0].id, settings: stores.settings, ctx: agentContext(),
       signal: ctl.signal, images, files: uploadFiles, chatSession,
