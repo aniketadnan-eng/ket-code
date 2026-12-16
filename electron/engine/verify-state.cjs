@@ -1,0 +1,74 @@
+"use strict";
+
+/**
+ * Tracks file edits vs. verification runs and fires at most ONE
+ * automatic continuation nudge if the model stops with narration-only text
+ * or edited files without running a check (fixing B4).
+ */
+
+const VERIFY_CMD_RE = /\b(vitest|jest|mocha|pytest|npm\s+test|npm\s+run\s+build|node\s+--check|tsc|eslint)\b/i;
+
+function createVerifyState() {
+  const editedFiles = new Set();
+  let verified = false;
+  let nudgeFired = false;
+
+  function recordToolCall(toolName, args = {}, result = {}) {
+    if (!result || result.ok === false) return;
+    if (toolName === "edit_file" || toolName === "write_file") {
+      if (args.path) editedFiles.add(String(args.path));
+      verified = false; // New edit invalidates prior verification
+    } else if (toolName === "run_command") {
+      if (VERIFY_CMD_RE.test(String(args.command || ""))) {
+        verified = true;
+      }
+    }
+  }
+
+  /**
+   * Decide whether to fire a single continuation nudge when the model
+   * finishes a step without tool calls.
+   * @returns {{ shouldNudge: boolean, reason?: string, prompt?: string }}
+   */
+  function checkNudge({ hadToolCallsInTurn, text }) {
+    if (nudgeFired) return { shouldNudge: false };
+
+    if (editedFiles.size > 0 && !verified) {
+      nudgeFired = true;
+      return {
+        shouldNudge: true,
+        reason: "unverified_edits",
+        prompt:
+          "You edited files without running a verification check. Run a targeted test (`npx vitest run <file>`) or check now before finishing.",
+      };
+    }
+
+    // Narration-only stop: model produced text but never called any tool at all
+    if (!hadToolCallsInTurn && String(text || "").trim().length > 0 && /\b(let me|i will|i'll|next,? i)\b/i.test(text)) {
+      nudgeFired = true;
+      return {
+        shouldNudge: true,
+        reason: "narration_only",
+        prompt: "Do not just narrate your next step — execute the tool call now.",
+      };
+    }
+
+    return { shouldNudge: false };
+  }
+
+  return {
+    recordToolCall,
+    checkNudge,
+    get editedCount() {
+      return editedFiles.size;
+    },
+    get isVerified() {
+      return verified;
+    },
+    get nudgeFired() {
+      return nudgeFired;
+    },
+  };
+}
+
+module.exports = { createVerifyState, VERIFY_CMD_RE };

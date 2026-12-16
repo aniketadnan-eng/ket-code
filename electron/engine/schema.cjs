@@ -1,0 +1,114 @@
+"use strict";
+
+/**
+ * Strict schema definitions and validator for Engine v2 tools.
+ */
+
+const TOOL_SCHEMAS = {
+  read_file: {
+    required: ["path"],
+    properties: {
+      path: { type: "string" },
+      start_line: { type: "integer" },
+      end_line: { type: "integer" },
+    },
+  },
+  write_file: {
+    required: ["path", "content"],
+    properties: {
+      path: { type: "string" },
+      content: { type: "string" },
+    },
+  },
+  edit_file: {
+    required: ["path", "old_string", "new_string"],
+    properties: {
+      path: { type: "string" },
+      old_string: { type: "string" },
+      new_string: { type: "string" },
+      replace_all: { type: "boolean" },
+    },
+  },
+  list_dir: {
+    required: [],
+    properties: {
+      path: { type: "string" },
+    },
+  },
+  grep: {
+    required: ["pattern"],
+    properties: {
+      pattern: { type: "string" },
+      path: { type: "string" },
+    },
+  },
+  run_command: {
+    required: ["command"],
+    properties: {
+      command: { type: "string" },
+      cwd: { type: "string" },
+    },
+  },
+  task_plan: {
+    required: ["action"],
+    properties: {
+      action: { type: "string" },
+      tasks: { type: "array" },
+    },
+  },
+  web_consult: {
+    required: ["question"],
+    properties: {
+      question: { type: "string" },
+      files: { type: "array" },
+      error_trace: { type: "string" },
+    },
+  },
+  spawn_subagents: {
+    required: ["agents"],
+    properties: {
+      agents: { type: "array" },
+    },
+  },
+};
+
+function matchesType(val, type) {
+  if (type === "array") return Array.isArray(val);
+  if (type === "object") return val !== null && typeof val === "object" && !Array.isArray(val);
+  if (type === "integer") return typeof val === "number" && Number.isInteger(val);
+  if (type === "number") return typeof val === "number" && !Number.isNaN(val);
+  if (type === "boolean") return typeof val === "boolean";
+  if (type === "string") return typeof val === "string";
+  return true;
+}
+
+function validateToolArgs(toolName, args) {
+  const schema = TOOL_SCHEMAS[toolName];
+  if (!schema) {
+    return { ok: true }; // Unknown/custom tools pass through
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return { ok: false, error: `Arguments for ${toolName} must be an object` };
+  }
+
+  for (const req of schema.required || []) {
+    if (args[req] === undefined || args[req] === null || args[req] === "") {
+      return { ok: false, error: `Missing required argument '${req}' for ${toolName}` };
+    }
+  }
+
+  for (const [key, spec] of Object.entries(schema.properties || {})) {
+    if (args[key] !== undefined && args[key] !== null) {
+      if (!matchesType(args[key], spec.type)) {
+        return {
+          ok: false,
+          error: `Argument '${key}' for ${toolName} must be ${spec.type}, got ${Array.isArray(args[key]) ? "array" : typeof args[key]}`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+module.exports = { TOOL_SCHEMAS, validateToolArgs };
