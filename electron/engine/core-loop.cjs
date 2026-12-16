@@ -129,6 +129,7 @@ async function runCoreLoop({
   let steps = 0;
   let lastError = null;
   let finished = false;
+  let emptyReplies = 0;
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
@@ -166,6 +167,7 @@ async function runCoreLoop({
     if (calls.length === 0) {
       finalText = text;
       finished = true;
+      if (!text.trim()) emptyReplies += 1;
       const nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });
       if (nudge.shouldNudge && steps < maxSteps) {
         messages.push({ role: "assistant", content: text, text });
@@ -214,6 +216,7 @@ async function runCoreLoop({
     toolResults,
     steps,
     stopped,
+    emptyReplies,
     usage: totalUsage,
     editedCount: verify.editedCount,
     isVerified: verify.isVerified,

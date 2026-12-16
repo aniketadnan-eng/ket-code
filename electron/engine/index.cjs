@@ -1,11 +1,18 @@
 "use strict";
 
 const { createToolGateway } = require("./tool-gateway.cjs");
-const { runCoreLoop } = require("./core-loop.cjs");
+const { runCoreLoop, MAX_STEPS } = require("./core-loop.cjs");
 const { classifyIntent } = require("./router.cjs");
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
+const {
+  buildEscalationBrief,
+  validateAdvice,
+  detectStall,
+  ADVISOR_TAG,
+  MAX_ESCALATIONS,
+} = require("./escalation.cjs");
 
 /**
  * KetCode Engine v2 — 3-Tier Closed-Loop Orchestrator
@@ -13,7 +20,7 @@ const { runSubagents } = require("./subagent.cjs");
  * Tier 0 (router.cjs): Local Qwen intent gate (chat / clarify / task)
  * Tier 1 (core-loop.cjs): Free Cloud streaming tool loop (10-step cap)
  * Tier 0 (critic.cjs): Diff + syntax critic
- * Tier 2 (frontier.cjs): Max 1 surgical rescue pass on cap/failure/critic-reject
+ * Tier 2 (frontier.cjs): Max 2 surgical rescue passes on real stall signals
  */
 async function runTurn(opts = {}) {
   const userText = String(opts.userText ?? opts.prompt ?? opts.message ?? opts.userMessage ?? "");
@@ -125,16 +132,18 @@ async function runTurn(opts = {}) {
 
   if (tier1.aborted) return tier1;
 
-  // Tier 0: Diff Critic
-  const editedFiles = Array.from(
-    new Set(
-      (tier1.toolResults || [])
-        .filter((t) => (t.name === "edit_file" || t.name === "write_file") && t.result?.ok)
-        .map((t) => String(t.args?.path || ""))
-        .filter(Boolean)
-    )
-  );
+  const editedFilesOf = (toolResults) =>
+    Array.from(
+      new Set(
+        (toolResults || [])
+          .filter((t) => (t.name === "edit_file" || t.name === "write_file") && t.result?.ok)
+          .map((t) => String(t.args?.path || ""))
+          .filter(Boolean)
+      )
+    );
 
+  // Tier 0: Diff Critic
+  let editedFiles = editedFilesOf(tier1.toolResults);
   let criticRes = { ok: true, issues: [], diff: "" };
   if (editedFiles.length > 0) {
     criticRes = await reviewEdits({
@@ -158,48 +167,84 @@ async function runTurn(opts = {}) {
     });
   }
 
-  const verifyFails = (tier1.toolResults || []).filter(
-    (t) => t.name === "run_command" && t.result?.ok === false
-  ).length;
+  // Tier 2: Frontier Web AI Surgical Rescue (max 2 passes per turn, real stall signals only)
+  const askWebFn = askWeb || ctx?.askWeb;
+  let escalations = 0;
+  let current = tier1;
+  while (escalations < MAX_ESCALATIONS && typeof askWebFn === "function") {
+    if (signal?.aborted) break;
+    const stall = detectStall({
+      toolResults: current.toolResults || [],
+      steps: current.steps || 0,
+      maxSteps: MAX_STEPS,
+      emptyReplyCount: current.emptyReplies || 0,
+      stopped: current.stopped === true,
+      criticRejected: editedFiles.length > 0 && criticRes.ok === false,
+      criticIssues: (criticRes.issues || []).join("\n"),
+    });
+    if (!stall.stalled) break;
 
-  const needsRescue =
-    (tier1.stopped || verifyFails >= 2 || !criticRes.ok) && typeof (askWeb || ctx?.askWeb) === "function";
-
-  // Tier 2: Frontier Web AI Surgical Rescue (max 1 pass per turn)
-  if (needsRescue) {
-    const errorTrace = criticRes.issues.join("\n") || (tier1.stopped ? "Hit 10-step cap without finishing." : "Verification failed.");
+    const brief = buildEscalationBrief({
+      userText,
+      history,
+      toolResults: current.toolResults || [],
+      editedFiles,
+      stallReason: stall.reason,
+    });
     const frontierRes = await consultFrontier({
       args: {
-        question: `Surgical rescue needed for goal: ${userText}\nProvide exact minimal fix.`,
-        files: editedFiles,
-        error_trace: errorTrace,
+        question: brief.text,
+        files: editedFiles.length ? editedFiles : brief.filesInspected.slice(0, 6),
+        error_trace: stall.reason,
       },
       projectDir,
       fullAccess,
-      askWeb: askWeb || ctx?.askWeb,
+      askWeb: askWebFn,
       onEvent: emit,
     });
 
-    if (frontierRes.ok && frontierRes.answer) {
-      const rescueTurn = await runCoreLoop({
-        userText: `Apply this surgical fix from Frontier Web AI and re-verify:\n${frontierRes.answer}`,
-        history: [],
-        mode,
+    const check = frontierRes?.ok
+      ? validateAdvice(frontierRes.answer)
+      : { ok: false, reason: frontierRes?.error || "no answer" };
+    if (!check.ok) {
+      // Reject bad advice: log it, inject nothing, and continue on Tier 1.
+      emit({ stage: "Frontier", note: `Frontier advice rejected: ${check.reason}` });
+      current = { ...current, escalationRejected: check.reason, text: current.text || "" };
+      tier1 = current;
+      break;
+    }
+
+    const rescueTurn = await runCoreLoop({
+      userText: `${userText}\n\n${ADVISOR_TAG}\n${check.text}`,
+      history,
+      mode,
+      projectDir,
+      fullAccess,
+      modelLabel,
+      tierId: "cloud",
+      tierLabel: "Free Cloud",
+      gateway,
+      callModel,
+      onEvent: emit,
+      signal,
+    });
+    if (rescueTurn.aborted) return rescueTurn;
+    escalations += 1;
+    current = {
+      ...rescueTurn,
+      toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
+      escalated: true,
+    };
+    tier1 = current;
+    editedFiles = editedFilesOf(current.toolResults);
+    if (editedFiles.length > 0) {
+      criticRes = await reviewEdits({
+        userText,
         projectDir,
-        fullAccess,
-        modelLabel,
-        tierId: "cloud",
-        tierLabel: "Free Cloud",
-        gateway,
-        callModel,
-        onEvent: emit,
-        signal,
+        editedFiles,
+        isVerified: Boolean(current.isVerified),
+        callLocal,
       });
-      tier1 = {
-        ...rescueTurn,
-        toolResults: [...(tier1.toolResults || []), ...(rescueTurn.toolResults || [])],
-        escalated: true,
-      };
     }
   }
 
