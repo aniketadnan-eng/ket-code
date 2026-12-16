@@ -122,4 +122,66 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     expect(res.text.length).toBeGreaterThan(0);
     expect(events.some((e) => typeof e.token === "string" && e.token.length > 0)).toBe(true);
   });
+
+  it("completes 5 consecutive turns (chat -> tool -> short follow-up -> error -> recovery) with tokens and done", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-5turn-"));
+    const history = [];
+
+    const runOne = async (userText, callModel) => {
+      const events = [];
+      const res = await runTurn({
+        userText,
+        history: [...history],
+        mode: "auto",
+        settings: { projects: { current: tmp } },
+        callModel,
+        onEvent: (e) => events.push(e),
+      });
+      history.push({ role: "user", text: userText });
+      history.push({ role: "assistant", text: res.text });
+      expect(events.some((e) => typeof e.token === "string" && e.token.length > 0)).toBe(true);
+      expect(events.some((e) => e.done === true)).toBe(true);
+      return res;
+    };
+
+    try {
+      // Turn 1: chat
+      const t1 = await runOne("hi");
+      expect(t1.ok).toBe(true);
+
+      // Turn 2: task with tool call
+      let s2 = 0;
+      const t2 = await runOne("create note.txt", async ({ onTextDelta }) => {
+        s2 += 1;
+        if (s2 === 1) return { text: "", toolCalls: [{ id: "w1", name: "write_file", args: { path: "note.txt", content: "ok" } }] };
+        onTextDelta("Created note.txt.");
+        return { text: "Created note.txt.", toolCalls: [] };
+      });
+      expect(t2.ok).toBe(true);
+
+      // Turn 3: short follow-up ("ok") with history -> must NOT be swallowed by chat/clarify
+      const t3 = await runOne("ok", async ({ onTextDelta }) => {
+        onTextDelta("Continuing with next step.");
+        return { text: "Continuing with next step.", toolCalls: [] };
+      });
+      expect(t3.text).toBe("Continuing with next step.");
+
+      // Turn 4: provider error surfaced visibly
+      const t4 = await runOne("check status", async ({ onTextDelta }) => {
+        const msg = "Error: 429 rate limit";
+        onTextDelta(msg);
+        return { text: msg, toolCalls: [] };
+      });
+      expect(t4.text).toContain("429");
+
+      // Turn 5: recovery
+      const t5 = await runOne("try again", async ({ onTextDelta }) => {
+        onTextDelta("Recovered.");
+        return { text: "Recovered.", toolCalls: [] };
+      });
+      expect(t5.text).toBe("Recovered.");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

@@ -38,9 +38,10 @@ async function runTurn(opts = {}) {
   }
 
   // Tier 0: Intent Gate
-  const route = await classifyIntent({ userText, callLocal, onEvent: emit });
+  const route = await classifyIntent({ userText, hasHistory: history.length > 0, callLocal, onEvent: emit });
   if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
     emit({ token: route.reply });
+    emit({ done: true });
     return { ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent };
   }
 
@@ -188,6 +189,7 @@ async function runTurn(opts = {}) {
     }
   }
 
+  emit({ done: true });
   return tier1;
 }
 

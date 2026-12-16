@@ -9,9 +9,13 @@ const CLEAR_TASK_HINT_RE = /(\.[a-z0-9]{1,5}\b|[\\/]|error|exception|stack|bug|r
  * 0 ms fast-path: routes clear coding tasks straight to Tier 1 without calling Local Qwen.
  * Only invokes Local Qwen when the prompt is genuinely ambiguous (1-3 words without clear intent).
  */
-async function classifyIntent({ userText = "", callLocal = null, model = "qwen-local", onEvent = () => {} }) {
+async function classifyIntent({ userText = "", hasHistory = false, callLocal = null, model = "qwen-local", onEvent = () => {} }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const trimmed = String(userText || "").trim();
+
+  if (hasHistory && trimmed.length > 0) {
+    return { intent: "task", fastPath: true };
+  }
 
   if (!trimmed || VAGUE_ONE_WORD_RE.test(trimmed)) {
     emit({ tier: { id: "local", label: "Local Qwen", model } });

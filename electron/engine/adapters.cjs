@@ -14,26 +14,49 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   let checkpointTaken = false;
   let lastCheckpointId = null;
 
+  function normalizeMessages(messages, systemPrompt) {
+    const out = [];
+    if (systemPrompt) out.push({ role: "system", content: systemPrompt });
+    for (const m of messages || []) {
+      if (!m) continue;
+      const role = m.role === "tool" ? "user" : m.role;
+      const rawContent = m.role === "tool" ? `[tool ${m.name || "result"}]: ${m.content || ""}` : String(m.content ?? m.text ?? "");
+      if (role === "assistant" && !rawContent.trim() && (!m.toolCalls || m.toolCalls.length === 0)) {
+        continue; // Drop empty assistant bubbles that cause 400s on Turn 2+
+      }
+      out.push({ role, content: rawContent });
+    }
+    return out;
+  }
+
   async function callModel({ messages, systemPrompt, signal: turnSignal, onTextDelta }) {
     const providers = require("../providers.cjs");
-    const fullMessages = systemPrompt
-      ? [{ role: "system", content: systemPrompt }, ...messages]
-      : messages;
+    const fullMessages = normalizeMessages(messages, systemPrompt);
 
-    const res = await providers.completeWithFallback(
-      { entries, messages: fullMessages },
-      (ev) => {
-        const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
-        if (typeof onTextDelta === "function" && delta) onTextDelta(delta);
-      },
-      { signal: turnSignal || signal }
-    );
+    try {
+      const res = await providers.completeWithFallback(
+        { entries, messages: fullMessages },
+        (ev) => {
+          const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
+          if (typeof onTextDelta === "function" && delta) onTextDelta(delta);
+        },
+        { signal: turnSignal || signal }
+      );
 
-    return {
-      text: String(res?.text || res?.content || ""),
-      toolCalls: Array.isArray(res?.toolCalls) ? res.toolCalls : [],
-      usage: res?.usage || null,
-    };
+      const text = String(res?.text || res?.content || "");
+      const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : [];
+      if (!text.trim() && toolCalls.length === 0) {
+        const msg = "Error: Model returned an empty response.";
+        if (typeof onTextDelta === "function") onTextDelta(msg);
+        return { text: msg, toolCalls: [], usage: res?.usage || null };
+      }
+
+      return { text, toolCalls, usage: res?.usage || null };
+    } catch (err) {
+      const msg = `Error: ${err?.message || String(err)}`;
+      if (typeof onTextDelta === "function") onTextDelta(msg);
+      return { text: msg, toolCalls: [], error: true };
+    }
   }
 
   async function callLocal({ prompt, timeoutMs = 8000 } = {}) {
