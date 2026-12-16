@@ -127,6 +127,13 @@ async function runTurn(opts = {}) {
   let criticRes = { ok: true, issues: [], diff: "" };
   if (editedFiles.length > 0) {
     criticRes = await reviewEdits({ userText, projectDir, editedFiles, callLocal });
+    emit({
+      diff: {
+        files: editedFiles,
+        patch: criticRes.diff || "",
+        checkpointId: opts.checkpointId || null,
+      },
+    });
   }
 
   const verifyFails = (tier1.toolResults || []).filter(

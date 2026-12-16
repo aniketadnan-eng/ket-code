@@ -81,6 +81,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             ? "Hermes CLI (closed-loop): cloud coder edits and tests, local Qwen reviews the diff, frontier help steps in on failures."
             : "Built-in Agent Loop: Ket's own loop does the coding, reviews and fixes."}>
             <select value={settings.pipeline?.engine ?? "builtin"} onChange={(e) => patchKey("pipeline.engine", e.target.value)}>
+              <option value="v2">Engine v2 (3-Tier Fast)</option>
               <option value="hermes">Hermes CLI (Closed-Loop)</option>
               <option value="builtin">Built-in Agent Loop</option>
             </select>

@@ -12,6 +12,9 @@ import { SettingsPanel } from "./settings.jsx";
 import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
 import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
+import { TierPill } from "./components/TierPill.jsx";
+import { ToolTimeline } from "./components/ToolTimeline.jsx";
+import { DiffCard } from "./components/DiffCard.jsx";
 
 const MODES = [
   ["Ket Code", "⌨", "What should Ket Code build?", [

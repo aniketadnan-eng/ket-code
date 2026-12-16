@@ -183,10 +183,15 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
         const entries = entriesFor(stores);
         const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
         const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
+        const ctx = agentContext();
+        const adapters = useV2
+          ? require("./engine/adapters.cjs").createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId: runId, signal: sig || signal })
+          : {};
         const r = await engine.runTurn({
+          ...adapters,
           history: [], convSummary: "", userText: text, mode: "auto",
           entries, primaryId: entries[0] && entries[0].id,
-          settings: stores.settings, ctx: agentContext(), signal: sig || signal,
+          settings: stores.settings, ctx, signal: sig || signal,
           onEvent: (e) => send(runId, e),
         });
         return { files: toolFiles(r && r.toolResults) };

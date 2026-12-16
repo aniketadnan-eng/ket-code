@@ -313,9 +313,14 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   try {
     const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
     const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
+    const ctx = agentContext();
+    const adapters = useV2
+      ? require("./engine/adapters.cjs").createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal })
+      : {};
     const result = await engine.runTurn({
+      ...adapters,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
-      entries, primaryId: entries[0].id, settings: stores.settings, ctx: agentContext(),
+      entries, primaryId: entries[0].id, settings: stores.settings, ctx,
       signal: ctl.signal, images, files: uploadFiles, chatSession,
       routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),
       onEvent: (e) => { if (!ctl.signal.aborted && aborts.get(sessionId) === ctl) send(e); },
