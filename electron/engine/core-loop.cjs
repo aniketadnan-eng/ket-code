@@ -108,16 +108,38 @@ function logModelCall(eventLog, reply, { maxTokens, durationMs, callError }) {
   safeEventLog(eventLog, "model_call", fields);
 }
 
-async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts) {
+async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard) {
   const startedAt = Date.now();
   const sig = toolSignature(tc.name, tc.args);
-  const seen = breaker.get(sig) || 0;
-  breaker.set(sig, seen + 1);
-  if (seen >= 2) {
+
+  // A-B-A-B cycle steer: the current batch repeats an earlier batch for the 3rd time.
+  if (loopGuard && loopGuard.cycleSteer) {
+    const period = loopGuard.cyclePeriod || 1;
     const res = {
       ok: false,
-      error: `Repeat-call breaker: '${tc.name}' was already called twice with the same arguments. Use a different approach or answer now.`,
+      error: `Tool loop steer: identical_cycle; count=${period * 3}; You have now repeated the same cycle of ${period} tool calls (ending with ${tc.name}) 3 times with identical arguments and identical results. Do not repeat the batch — change arguments, use a different tool, or proceed with what you have.`,
     };
+    verify.recordToolCall(tc.name, tc.args, res);
+    const entry = { name: tc.name, args: tc.args, result: res };
+    toolResults.push(entry);
+    emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res, durationMs: Date.now() - startedAt } });
+    return { role: "tool", name: tc.name, toolCallId: tc.id, content: JSON.stringify(res) };
+  }
+
+  const countsSource = loopGuard ? loopGuard.exactCounts : breaker;
+  const seen = countsSource.get(sig) || 0;
+  countsSource.set(sig, seen + 1);
+  if (seen >= 2) {
+    const tags = [];
+    if (loopGuard && loopGuard.failureStreakCount >= 2) tags.push("repeated_failures");
+    if (loopGuard && loopGuard.identicalCount >= 2) tags.push("identical_result");
+    const tagText = tags.length ? ` [Tool loop steer: ${tags.join(", ")};]` : "";
+    const res = {
+      ok: false,
+      error: `Repeat-call breaker: '${tc.name}' was already called twice with the same arguments. Use a different approach or answer now.${tagText}`,
+      content: tagText ? `[Tool loop steer: ${tags.join(", ")};]` : undefined,
+    };
+    if (res.content === undefined) delete res.content;
     verify.recordToolCall(tc.name, tc.args, res);
     const entry = { name: tc.name, args: tc.args, result: res };
     toolResults.push(entry);
@@ -147,6 +169,40 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
       }
     } else if ((tc.name === "edit_file" || tc.name === "write_file") && res.ok) {
       readCounts.delete(key);
+    }
+  }
+
+  // Repeated-failure steer: 3 failures in a row for the same tool.
+  if (loopGuard) {
+    if (res.ok === false) {
+      if (loopGuard.failureStreakTool === tc.name) loopGuard.failureStreakCount += 1;
+      else {
+        loopGuard.failureStreakTool = tc.name;
+        loopGuard.failureStreakCount = 1;
+      }
+      if (loopGuard.failureStreakCount >= 3) {
+        const note = `Tool loop steer: repeated_failures; count=${loopGuard.failureStreakCount}; ${tc.name} has failed ${loopGuard.failureStreakCount} times this turn. Stop retrying the same failing tool path and choose a different approach.`;
+        if (typeof res.content === "string") res.content = `${res.content}\n\n[${note}]`;
+        else res.content = `[${note}]`;
+      }
+    } else {
+      loopGuard.failureStreakTool = null;
+      loopGuard.failureStreakCount = 0;
+    }
+
+    // Identical-result steer: 3 identical (tool, args, result) calls in a row.
+    const resultHash = JSON.stringify(res);
+    if (sig === loopGuard.identicalSig && resultHash === loopGuard.identicalResultHash) {
+      loopGuard.identicalCount += 1;
+    } else {
+      loopGuard.identicalSig = sig;
+      loopGuard.identicalResultHash = resultHash;
+      loopGuard.identicalCount = 1;
+    }
+    if (loopGuard.identicalCount >= 3) {
+      const note = `Tool loop steer: identical_result; count=${loopGuard.identicalCount}; this is the ${loopGuard.identicalCount}th consecutive identical call to ${tc.name} with identical arguments returning the same result. Do not repeat it — change arguments, use a different tool, or proceed with what you have.`;
+      if (typeof res.content === "string") res.content = `${res.content}\n\n[${note}]`;
+      else res.content = `[${note}]`;
     }
   }
 
@@ -204,6 +260,18 @@ async function runCoreLoop({
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
+  const loopGuard = {
+    callHistory: [],
+    exactCounts: new Map(),
+    identicalSig: null,
+    identicalResultHash: null,
+    identicalCount: 0,
+    batchHistory: [],
+    cycleSteer: false,
+    cyclePeriod: 1,
+    failureStreakTool: null,
+    failureStreakCount: 0,
+  };
   const tools = toolDefsForDepth(depth);
   const messages = [
     ...(history || [])
@@ -337,10 +405,32 @@ async function runCoreLoop({
     messages.push({ role: "assistant", content: text, text, toolCalls: calls });
     turnToolMessages.push({ role: "assistant", text, toolCalls: calls });
 
+    const currentSigs = calls.map((tc) => toolSignature(tc.name, tc.args));
+    const hypothetical = loopGuard.callHistory.concat(currentSigs);
+    let isCycle = false;
+    let cyclePeriod = currentSigs.length;
+    for (let period = 2; period <= 4; period += 1) {
+      if (hypothetical.length < period * 3) continue;
+      let laps = 1;
+      while (true) {
+        const base = hypothetical.length - period * (laps + 1);
+        if (base < 0) break;
+        let equal = true;
+        for (let i = 0; i < period; i += 1) {
+          if (hypothetical[base + i] !== hypothetical[hypothetical.length - period + i]) { equal = false; break; }
+        }
+        if (!equal) break;
+        laps += 1;
+      }
+      if (laps >= 3) { isCycle = true; cyclePeriod = period; break; }
+    }
+    loopGuard.cycleSteer = isCycle;
+    loopGuard.cyclePeriod = cyclePeriod;
+
     const allReadOnly = calls.length > 1 && calls.every((tc) => PARALLEL_READ_TOOLS.has(tc.name));
     if (allReadOnly) {
       const toolMsgs = await Promise.all(
-        calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts))
+        calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard))
       );
       messages.push(...toolMsgs);
       for (const msg of toolMsgs) {
@@ -351,11 +441,15 @@ async function runCoreLoop({
         if (signal?.aborted) {
           return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
         }
-        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts);
+        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard);
         messages.push(toolMsg);
         turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }
     }
+
+    loopGuard.callHistory.push(...currentSigs);
+    if (loopGuard.callHistory.length > 64) loopGuard.callHistory.splice(0, loopGuard.callHistory.length - 64);
+    loopGuard.cycleSteer = false;
 
     // Append a one-shot wrap-up notice to the newest tool result when few steps remain.
     if (!stepWarned && steps >= maxSteps - STEP_WARNING_MARGIN && steps < maxSteps) {

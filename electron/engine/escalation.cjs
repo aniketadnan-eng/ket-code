@@ -180,6 +180,30 @@ function detectStall(state = {}) {
     };
   }
 
+  // A-B-A-B cycle detection (before identical repeats, which would also match).
+  const sigs = toolResults.map(toolCallSig);
+  for (let period = 2; period <= 4; period += 1) {
+    if (sigs.length < period * 3) continue;
+    let laps = 1;
+    while (true) {
+      const base = sigs.length - period * (laps + 1);
+      if (base < 0) break;
+      let equal = true;
+      for (let i = 0; i < period; i += 1) {
+        if (sigs[base + i] !== sigs[sigs.length - period + i]) { equal = false; break; }
+      }
+      if (!equal) break;
+      laps += 1;
+    }
+    if (laps >= 3) {
+      return {
+        stalled: true,
+        kind: "identical_cycle",
+        reason: `The same cycle of ${period} tool calls repeated ${laps} times.`,
+      };
+    }
+  }
+
   const counts = new Map();
   for (const entry of toolResults) {
     const sig = toolCallSig(entry);
