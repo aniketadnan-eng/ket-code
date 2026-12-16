@@ -9,6 +9,35 @@ const ALLOWED_SERVICES = ["gemini", "chatgpt", "zai", "deepseek", "copilot"];
 const MAX_FILE_SLICE_CHARS = 3000;
 const MAX_DIFF_CHARS = 3000;
 
+function abortedError() {
+  const err = new Error("aborted");
+  err.aborted = true;
+  return err;
+}
+
+/** Reject at once when the turn is aborted, instead of waiting for a slow web AI. */
+function raceAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortedError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(abortedError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 function readGitDiff(projectDir) {
   try {
     const diff = execSync("git diff --no-color", {
@@ -55,6 +84,7 @@ async function consultFrontier({
   projectDir = process.cwd(),
   fullAccess = false,
   askWeb,
+  signal,
   onEvent = () => {},
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
@@ -78,20 +108,25 @@ async function consultFrontier({
 
   // First attempt: structured consult
   try {
-    const res = await askWeb({
-      service: serviceName,
-      question,
-      files: bundledFiles,
-      diff,
-      errorTrace,
-      mode: "structured",
-    });
+    const res = await raceAbort(
+      askWeb({
+        service: serviceName,
+        question,
+        files: bundledFiles,
+        diff,
+        errorTrace,
+        mode: "structured",
+      }),
+      signal
+    );
     if (res && res.ok !== false) {
       return { ok: true, service: res.service || serviceName, answer: res.answer || res.text || "" };
     }
-  } catch {
+  } catch (err) {
+    if (err?.aborted || signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
     // fall through to plain-text fallback
   }
+  if (signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
 
   // Guaranteed fallback: plain-text consult with inline context
   const parts = [question];
@@ -102,11 +137,14 @@ async function consultFrontier({
   }
 
   try {
-    const fallbackRes = await askWeb({
-      service: serviceName,
-      question: parts.join("\n"),
-      mode: "plain",
-    });
+    const fallbackRes = await raceAbort(
+      askWeb({
+        service: serviceName,
+        question: parts.join("\n"),
+        mode: "plain",
+      }),
+      signal
+    );
     if (fallbackRes && fallbackRes.ok !== false) {
       return {
         ok: true,
@@ -121,6 +159,7 @@ async function consultFrontier({
       error: fallbackRes?.error || fallbackRes?.reason || "Frontier web consult failed",
     };
   } catch (err) {
+    if (err?.aborted || signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
     return { ok: false, service: serviceName, error: String(err?.message || err) };
   }
 }

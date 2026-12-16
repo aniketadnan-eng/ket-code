@@ -300,6 +300,7 @@ export function App() {
   function removeFile(i) { setAttachFiles((prev) => prev.filter((_, j) => j !== i)); }
 
   const offRef = useRef(null); // the previous turn's event listener ? detached before a new send
+  const activeTurnRef = useRef(""); // id of the newest send; stale sends must not clear its stream
   // V5.14.8: run the whole loop from the composer. The strip shows the plan and the stage.
   async function runLoop() {
     const goal = box.trim();
@@ -356,18 +357,22 @@ export function App() {
     } else {
       baseMsgs = thread.msgs ?? [];
     }
+    const turnId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    activeTurnRef.current = turnId;
+    const isActiveTurn = () => activeTurnRef.current === turnId;
     const userMsg = { r: "u", text, files: files.map((f) => ({ name: f.name, mime: f.mime, size: f.size })) };
     const botMsg = { r: "b", text: "", tools: [], userText: text, media: [] };
     const seeded = [...baseMsgs, userMsg, botMsg];
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
     window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode, msgs: seeded }).then(() => refreshSessions(mode)).catch(() => {});
     patchMsg(thread.id, (msgs) => [...(msgs ?? []), userMsg, botMsg]);
-    setStream({ sessionId: thread.id, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
+    setStream({ sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
     setCompacts({ n: 0, saved: 0, pct: 0 });
     const off = window.ketcode.chat.onEvent(thread.id, (ev) => {
-      if (ev.done) { setStream(null); setTasks((s2) => TL.settleWorkers(s2)); }
-      setStream((s) => (s && s.sessionId === thread.id ? { ...s, lastEvAt: Date.now() } : s));
-      if (ev.stage) setStream((s) => (s && s.sessionId === thread.id ? { ...s, stage: ev.stage, note: ev.note ?? s.note } : s));
+      if (!isActiveTurn()) return;
+      if (ev.done) { setStream((s) => (s && s.turnId === turnId ? null : s)); setTasks((s2) => TL.settleWorkers(s2)); }
+      setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, lastEvAt: Date.now() } : s));
+      if (ev.stage) setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, stage: ev.stage, note: ev.note ?? s.note } : s));
       // V5.14.10: "Compacted Nx" badge — only a real reduction counts, skips do not
       if (ev.stage === "Compacting") {
         const c = TL.parseCompaction(ev.note);
@@ -424,6 +429,7 @@ export function App() {
         files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
+      if (!isActiveTurn()) return;
       const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "edit_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
       setCanUndo(mutated && turnResult?.ok !== false);
       setStatus("Ready");
@@ -445,12 +451,14 @@ export function App() {
         return live;
       });
     } catch (e) {
-      patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: e.message } : m)));
-      setStatus("Error");
+      if (isActiveTurn()) {
+        patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: e.message } : m)));
+        setStatus("Error");
+      }
     } finally {
       off();
-      setStream(null);
-      setApprovals({});
+      setStream((s) => (s && s.turnId === turnId ? null : s));
+      if (isActiveTurn()) setApprovals({});
       if (opts.refocus !== false) boxRef.current?.focus();
     }
   }
@@ -468,6 +476,7 @@ export function App() {
       patchMsg(stream.sessionId, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
     }
     voice.stopSpeaking();
+    activeTurnRef.current = "";
     setStream(null); // clear immediately — the turn may take a moment to settle
     setStatus("Stopped");
     // persist whatever is on screen right now

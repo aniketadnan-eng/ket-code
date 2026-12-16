@@ -264,7 +264,7 @@ async function runTurn(opts = {}) {
       return buildSkillLoadResult(skill);
     },
     web_consult: (args) =>
-      consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, onEvent: emit }),
+      consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, signal, onEvent: emit }),
     spawn_subagent: (args) =>
       runSubagents({
         args,
@@ -409,8 +409,20 @@ async function runTurn(opts = {}) {
       projectDir,
       fullAccess,
       askWeb: askWebFn,
+      signal,
       onEvent: emit,
     });
+    if (signal?.aborted || frontierRes?.aborted) {
+      return finishTurn({
+        ok: false,
+        aborted: true,
+        text: current.text || "",
+        toolResults: current.toolResults || [],
+        toolHistory: current.toolHistory || [],
+        steps: current.steps || 0,
+        stopped: current.stopped === true,
+      });
+    }
 
     const check = frontierRes?.ok
       ? validateAdvice(frontierRes.answer)
