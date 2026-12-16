@@ -15,6 +15,7 @@ import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { TierPill } from "./components/TierPill.jsx";
 import { ToolTimeline } from "./components/ToolTimeline.jsx";
 import { DiffCard } from "./components/DiffCard.jsx";
+import { enqueueMessage, dequeueMessage } from "./message-queue.mjs";
 
 const MODES = [
   ["Ket Code", "⌨", "What should Ket Code build?", [
@@ -65,6 +66,14 @@ export function App() {
   const [routeMode, setRouteMode] = useState("auto");   // auto | web | self (the route buttons)
   const [voiceBusy, setVoiceBusy] = useState(null);      // "downloading" | pct when fetching the STT model
   const [stream, setStream] = useState(null);        // {sessionId, stage, note, t0}
+  const [queuedMsgs, setQueuedMsgs] = useState([]);
+  useEffect(() => {
+    if (!stream && queuedMsgs.length > 0) {
+      const { next, rest } = dequeueMessage(queuedMsgs);
+      setQueuedMsgs(rest);
+      if (next) send(next);
+    }
+  }, [stream, queuedMsgs]);
   const [toasts, setToasts] = useState([]);
   const [approvals, setApprovals] = useState({});    // id -> {name,args,tool,state}
   const [alertsCount, setAlertsCount] = useState(0);
@@ -342,7 +351,18 @@ export function App() {
       setStream(null);
       setStatus("Ready");
     }
-    if ((!text && !attachFiles.length) || (stream && !streamStuck)) return;
+    if (stream && !streamStuck) {
+      if (text) {
+        setQueuedMsgs((q) => {
+          const nextQ = enqueueMessage(q, text);
+          setStatus(`Queued (${nextQ.length})`);
+          return nextQ;
+        });
+        setBox("");
+      }
+      return;
+    }
+    if (!text && !attachFiles.length) return;
     const files = attachFiles;
     if (!text && !files.length) return;
     if (offRef.current) { try { offRef.current(); } catch { /* already off */ } offRef.current = null; }
