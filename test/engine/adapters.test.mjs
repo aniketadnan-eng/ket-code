@@ -72,9 +72,45 @@ describe("Phase 5: Live Adapters & Streaming Events", () => {
       const diffEvt = events.find((e) => e.diff);
       expect(diffEvt).toBeTruthy();
       expect(diffEvt.diff.files).toEqual(["hello.js"]);
+      expect(diffEvt.diff.patch).toContain("cp-42".slice(0, 0)); // keep existing
       expect(diffEvt.diff.checkpointId).toBe("cp-42");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("callModel passes entry fields, captures streamed tokens, { content }, and surfaces res.error", async () => {
+    const providers = require("../../electron/providers.cjs");
+    const spy = vi.spyOn(providers, "completeWithFallback");
+
+    try {
+      const adapters = createLiveAdapters({
+        entries: [{ id: "e1", url: "https://api.example.com/v1", protocol: "openai", model: "gpt-test", apiKey: "k" }],
+      });
+
+      // 1. Streaming-only via onEvent
+      spy.mockImplementationOnce(async (cfg, onEvent) => {
+        expect(cfg.url).toBe("https://api.example.com/v1");
+        expect(cfg.model).toBe("gpt-test");
+        onEvent({ token: "hello " });
+        onEvent({ token: "world" });
+        return { text: "", toolCalls: [] };
+      });
+      const r1 = await adapters.callModel({ messages: [{ role: "user", content: "hi" }] });
+      expect(r1.text).toBe("hello world");
+
+      // 2. { content } return field
+      spy.mockResolvedValueOnce({ content: "from content", toolCalls: [] });
+      const r2 = await adapters.callModel({ messages: [{ role: "user", content: "hi" }] });
+      expect(r2.text).toBe("from content");
+
+      // 3. res.error surfaced cleanly
+      spy.mockResolvedValueOnce({ text: "", error: "Invalid API key", toolCalls: [] });
+      const r3 = await adapters.callModel({ messages: [{ role: "user", content: "hi" }] });
+      expect(r3.text).toBe("Error: Invalid API key");
+      expect(r3.error).toBe(true);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

@@ -31,24 +31,35 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
 
   async function callModel({ messages, systemPrompt, signal: turnSignal, onTextDelta }) {
     const providers = require("../providers.cjs");
+    const entry = (Array.isArray(entries) && entries[0]) || {};
     const fullMessages = normalizeMessages(messages, systemPrompt);
+    let streamedText = "";
+    let streamError = "";
 
     try {
       const res = await providers.completeWithFallback(
-        { entries, messages: fullMessages },
+        { ...entry, messages: fullMessages, system: systemPrompt },
         (ev) => {
+          if (ev?.error) streamError = String(ev.error);
           const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
-          if (typeof onTextDelta === "function" && delta) onTextDelta(delta);
+          if (delta) {
+            streamedText += delta;
+            if (typeof onTextDelta === "function") onTextDelta(delta);
+          }
         },
         { signal: turnSignal || signal }
       );
 
-      const text = String(res?.text || res?.content || "");
+      const text = String(
+        res?.text || res?.content || res?.reply || res?.message?.content || streamedText || ""
+      );
       const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : [];
+      const errDetail = res?.error || streamError;
+
       if (!text.trim() && toolCalls.length === 0) {
-        const msg = "Error: Model returned an empty response.";
+        const msg = errDetail ? `Error: ${errDetail}` : "Error: Model returned an empty response.";
         if (typeof onTextDelta === "function") onTextDelta(msg);
-        return { text: msg, toolCalls: [], usage: res?.usage || null };
+        return { text: msg, toolCalls: [], error: true, usage: res?.usage || null };
       }
 
       return { text, toolCalls, usage: res?.usage || null };
