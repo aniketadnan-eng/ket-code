@@ -1,0 +1,129 @@
+"use strict";
+
+/**
+ * Lean tool definitions for Engine v2 (Tier 1 core loop).
+ * Shape matches what `providers.cjs` expects: { name, description, inputSchema }.
+ * Kept compact (~8 core tools) so free cloud models stay inside their context window.
+ */
+const ENGINE_TOOL_DEFS = [
+  {
+    name: "read_file",
+    description: "Read a text file (UTF-8). Path is relative to the project folder. Optional start_line/end_line (1-based, inclusive).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        start_line: { type: "integer", description: "First line to return (1-based)" },
+        end_line: { type: "integer", description: "Last line to return (1-based, inclusive)" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Surgical edit: replace an exact unique old_string with new_string in an existing file. Fails if old_string is missing or ambiguous; add more context or set replace_all.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        old_string: { type: "string", description: "Exact text to find in the file" },
+        new_string: { type: "string", description: "Replacement text" },
+        replace_all: { type: "boolean", description: "Replace every match instead of requiring a unique match" },
+      },
+      required: ["path", "old_string", "new_string"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Create or overwrite a text file with full content. Parent folders are created.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        content: { type: "string", description: "Full file content" },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "list_dir",
+    description: "List files and folders in a directory of the project.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string", description: "Directory relative to project root (default .)" } },
+    },
+  },
+  {
+    name: "grep",
+    description: "Search file contents in the project for a text pattern. Skips node_modules, .git and dist. Returns file, line and text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Text or regex to find (case-insensitive)" },
+        path: { type: "string", description: "Subdirectory to search (default project root)" },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "run_command",
+    description: "Run a shell command in the project folder on Windows (cmd.exe) and return stdout/stderr. Use for checks like `node --check file.js` or `npx vitest run <file>`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Command to run" },
+        cwd: { type: "string", description: "Working directory relative to project root (optional)" },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "task_plan",
+    description: "Record or update the task plan shown in the UI. action: set | update | complete.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "set | update | complete" },
+        tasks: { type: "array", description: "List of { title, status } steps" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "web_consult",
+    description: "Tier 2: ask a Frontier Web AI for a surgical fix or second opinion. Include the question and optional file paths + error trace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "Question for the web AI" },
+        service: { type: "string", description: "gemini | chatgpt | zai | deepseek | copilot" },
+        files: { type: "array", description: "File paths to include (optional)" },
+        error_trace: { type: "string", description: "Error output (optional)" },
+      },
+      required: ["question"],
+    },
+  },
+  {
+    name: "spawn_subagents",
+    description: "Run up to 4 child agents on independent sub-tasks in this project. Each agent has { title, prompt }.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agents: {
+          type: "array",
+          description: "List of { title, prompt }",
+        },
+      },
+      required: ["agents"],
+    },
+  },
+];
+
+const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent"]);
+
+function toolDefsForDepth(depth = 0) {
+  if (depth >= 1) return ENGINE_TOOL_DEFS.filter((t) => !CHILD_EXCLUDED_TOOLS.has(t.name));
+  return ENGINE_TOOL_DEFS;
+}
+
+module.exports = { ENGINE_TOOL_DEFS, toolDefsForDepth, CHILD_EXCLUDED_TOOLS };

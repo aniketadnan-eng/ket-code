@@ -7,62 +7,180 @@ const { parseToolArgs } = require("./parse.cjs");
 const { TOOL_SCHEMAS, validateToolArgs } = require("./schema.cjs");
 const { evaluatePolicy } = require("./policy.cjs");
 
+const TEXT_EXT = new Set([".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".css", ".html", ".py", ".yml", ".yaml", ".sh", ".ps1", ".mjs"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".ket", ".ket-safestate"]);
+
+function isInside(root, target, isWin) {
+  const normRoot = isWin ? root.toLowerCase() : root;
+  const normTarget = isWin ? target.toLowerCase() : target;
+  return normTarget === normRoot || normTarget.startsWith(normRoot + path.sep);
+}
+
 /**
  * Windows-safe path confinement relative to `projectDir`.
  * Normalizes drive-letter casing via `path.resolve()` and never hardcodes a root.
+ * Also resolves symlinks so a link inside the workspace cannot escape the root.
  */
 function resolveConfinedPath(projectDir, targetPath, fullAccess = false) {
   if (!projectDir) {
     return { ok: false, error: "projectDir is required for path resolution" };
   }
   const root = path.resolve(projectDir);
-  const resolved = path.resolve(root, String(targetPath || "."));
+  const rawTarget = String(targetPath ?? ".");
+  if (rawTarget.includes("\0")) return { ok: false, error: "Invalid path" };
+  const resolved = path.resolve(root, rawTarget);
 
   if (fullAccess === true) {
     return { ok: true, resolved };
   }
 
   const isWin = process.platform === "win32";
-  const normRoot = isWin ? root.toLowerCase() : root;
-  const normTarget = isWin ? resolved.toLowerCase() : resolved;
-
-  if (normTarget === normRoot || normTarget.startsWith(normRoot + path.sep)) {
-    return { ok: true, resolved };
+  if (!isInside(root, resolved, isWin)) {
+    return {
+      ok: false,
+      error: `Path '${rawTarget}' escapes projectDir '${root}'`,
+    };
   }
 
-  return {
-    ok: false,
-    error: `Path '${targetPath}' escapes projectDir '${root}'`,
-  };
+  // Symlink / 8.3-name escape check: verify the real path of the nearest existing ancestor.
+  try {
+    const realRoot = fs.realpathSync.native ? fs.realpathSync.native(root) : fs.realpathSync(root);
+    let probe = resolved;
+    let guard = 0;
+    while (!fs.existsSync(probe) && guard < 64) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+      guard += 1;
+    }
+    if (fs.existsSync(probe)) {
+      const realProbe = fs.realpathSync.native ? fs.realpathSync.native(probe) : fs.realpathSync(probe);
+      if (!isInside(realRoot, realProbe, isWin)) {
+        return {
+          ok: false,
+          error: `Path '${rawTarget}' escapes projectDir '${root}' via symlink`,
+        };
+      }
+    }
+  } catch {
+    // best effort: lexical check already passed
+  }
+
+  return { ok: true, resolved };
+}
+
+/** Returns a small action-oriented context block around the line where an edit failed. */
+function editContext(content, needle, lineHint) {
+  const lines = content.split(/\r?\n/);
+  const preview = lines.slice(0, 60).join("\n");
+  const target = String(needle || "").split(/\r?\n/)[0].trim();
+  let near = -1;
+  if (target) {
+    const words = target.split(/\s+/).filter((w) => w.length >= 4).slice(0, 3);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (words.length ? words.some((w) => lines[i].includes(w)) : lines[i].trim() === target) {
+        near = i;
+        break;
+      }
+    }
+  }
+  if (near >= 0) {
+    return `Nearest line ${near + 1}: ${JSON.stringify(lines.slice(Math.max(0, near - 1), near + 2).join("\n")).slice(0, 300)}`;
+  }
+  return `File starts with:\n${preview.slice(0, 300)}`;
+}
+
+function applyReplacement(content, oldStr, newStr, replaceAll) {
+  const count = content.split(oldStr).length - 1;
+  if (count === 0) return null;
+  if (count > 1 && !replaceAll) return { ambiguous: count };
+  const updated = replaceAll ? content.split(oldStr).join(newStr) : content.replace(oldStr, () => newStr);
+  return { updated, replacements: replaceAll ? count : 1 };
 }
 
 /**
- * Exact unique `old_string` -> `new_string` replacement.
- * Fails cleanly on 0 or ambiguous (>1) matches unless `replace_all: true`.
+ * Surgical `old_string` -> `new_string` replacement.
+ * - Exact match first.
+ * - CRLF/LF normalization fallback.
+ * - Trailing-whitespace-insensitive per-line fallback.
+ * - Fails loudly with actionable context when not found.
  */
 function executeEditFile(resolvedPath, { old_string, new_string, replace_all = false }) {
   if (!fs.existsSync(resolvedPath)) {
     return { ok: false, error: `File not found: ${resolvedPath}` };
   }
   const content = fs.readFileSync(resolvedPath, "utf8");
-  const count = content.split(old_string).length - 1;
+  const oldStr = String(old_string ?? "");
+  const newStr = String(new_string ?? "");
+  if (!oldStr.length) return { ok: false, error: "old_string must not be empty" };
 
-  if (count === 0) {
-    return { ok: false, error: "old_string not found in file" };
-  }
-  if (count > 1 && !replace_all) {
+  // 1. Exact match
+  let res = applyReplacement(content, oldStr, newStr, replace_all);
+  if (res && res.ambiguous) {
     return {
       ok: false,
-      error: `old_string matched ${count} times (ambiguous). Provide more context or set replace_all: true`,
+      error: `old_string matched ${res.ambiguous} times (ambiguous). Provide more context or set replace_all: true.`,
+    };
+  }
+  if (res) {
+    fs.writeFileSync(resolvedPath, res.updated, "utf8");
+    return { ok: true, path: resolvedPath, replacements: res.replacements, mode: "exact" };
+  }
+
+  // 2. Line-ending safe match (CRLF <-> LF)
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const oldLf = oldStr.replace(/\r\n/g, "\n");
+  const newLf = newStr.replace(/\r\n/g, "\n");
+  const contentLf = content.replace(/\r\n/g, "\n");
+  res = applyReplacement(contentLf, oldLf, newLf, replace_all);
+  if (res && res.ambiguous) {
+    return {
+      ok: false,
+      error: `old_string matched ${res.ambiguous} times after newline normalization (ambiguous). Provide more context or set replace_all: true.`,
+    };
+  }
+  if (res) {
+    const out = eol === "\r\n" ? res.updated.replace(/\n/g, "\r\n") : res.updated;
+    fs.writeFileSync(resolvedPath, out, "utf8");
+    return { ok: true, path: resolvedPath, replacements: res.replacements, mode: "newline-normalized" };
+  }
+
+  // 3. Trailing-whitespace-insensitive per-line match
+  const fileLines = contentLf.split("\n");
+  const oldLines = oldLf.replace(/\n$/, "").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
+  const matches = [];
+  for (let i = 0; i + oldLines.length <= fileLines.length; i += 1) {
+    let hit = true;
+    for (let k = 0; k < oldLines.length; k += 1) {
+      if (fileLines[i + k].replace(/[ \t]+$/, "") !== oldLines[k]) {
+        hit = false;
+        break;
+      }
+    }
+    if (hit) matches.push(i);
+  }
+  if (matches.length === 1 || (matches.length > 1 && replace_all)) {
+    const newLines = newLf.replace(/\n$/, "").split("\n");
+    // Apply from bottom to top so indices stay valid.
+    for (let m = matches.length - 1; m >= 0; m -= 1) {
+      fileLines.splice(matches[m], oldLines.length, ...newLines);
+    }
+    const outLf = fileLines.join("\n");
+    const out = eol === "\r\n" ? outLf.replace(/\n/g, "\r\n") : outLf;
+    fs.writeFileSync(resolvedPath, out, "utf8");
+    return { ok: true, path: resolvedPath, replacements: matches.length, mode: "whitespace-tolerant" };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      error: `old_string matched ${matches.length} times (whitespace-tolerant, ambiguous). Provide more context or set replace_all: true.`,
     };
   }
 
-  const updated = replace_all
-    ? content.split(old_string).join(new_string)
-    : content.replace(old_string, () => new_string);
-
-  fs.writeFileSync(resolvedPath, updated, "utf8");
-  return { ok: true, path: resolvedPath, replacements: replace_all ? count : 1 };
+  return {
+    ok: false,
+    error: `old_string not found in ${path.basename(resolvedPath)}. Re-read the file and copy the exact text. ${editContext(content, oldStr)}`,
+  };
 }
 
 function executeWriteFile(resolvedPath, { content }) {
@@ -96,6 +214,61 @@ function executeListDir(resolvedPath) {
   return { ok: true, entries };
 }
 
+function walkProject(dir, acc = [], maxFiles = 2000) {
+  if (acc.length >= maxFiles) return acc;
+  let list;
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const d of list) {
+    if (acc.length >= maxFiles) break;
+    if (SKIP_DIRS.has(d.name)) continue;
+    const full = path.join(dir, d.name);
+    if (d.isDirectory()) walkProject(full, acc, maxFiles);
+    else if (d.isFile()) acc.push(full);
+  }
+  return acc;
+}
+
+function executeGrep(projectDir, rootDir, { pattern, path: subPath, query }) {
+  const needle = String(pattern ?? query ?? "");
+  if (!needle) return { ok: false, error: "pattern is required" };
+  let matcher = null;
+  try {
+    matcher = new RegExp(needle, "i");
+  } catch {
+    matcher = null;
+  }
+  const q = needle.toLowerCase();
+  const root = rootDir || path.resolve(projectDir);
+  const hits = [];
+  for (const file of walkProject(root)) {
+    if (!TEXT_EXT.has(path.extname(file).toLowerCase())) continue;
+    let text;
+    try {
+      if (fs.statSync(file).size > 1_000_000) continue;
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length && hits.length < 60; i += 1) {
+      const hit = matcher ? matcher.test(lines[i]) : lines[i].toLowerCase().includes(q);
+      if (hit) {
+        hits.push({
+          file: path.relative(projectDir, file).replace(/\\/g, "/"),
+          line: i + 1,
+          text: lines[i].trim().slice(0, 160),
+        });
+      }
+    }
+    if (hits.length >= 60) break;
+  }
+  return { ok: true, hits, truncated: hits.length >= 60 };
+}
+
 function executeRunCommand(command, cwd) {
   return new Promise((resolve) => {
     exec(command, { cwd, windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
@@ -123,10 +296,39 @@ function createToolGateway({
   alwaysAllowed = [],
   fullAccess = false,
   onAsk = null,
+  onBeforeEdit = null,
   onRepoMapRefresh = null,
   customHandlers = {},
 }) {
+  let checkpointId = null;
+  let checkpointCalled = false;
+
+  async function ensureCheckpoint() {
+    if (checkpointCalled) return checkpointId;
+    checkpointCalled = true;
+    if (typeof onBeforeEdit === "function") {
+      try {
+        checkpointId = (await onBeforeEdit()) ?? null;
+      } catch {
+        checkpointId = null;
+      }
+    }
+    return checkpointId;
+  }
+
   async function execute(toolName, rawArgs) {
+    // Normalize aliases used by weaker models
+    if (toolName === "search_files" || toolName === "list_files") {
+      const aliasArgs = rawArgs && typeof rawArgs === "object" ? { ...rawArgs } : {};
+      if (toolName === "list_files") {
+        return execute("list_dir", aliasArgs);
+      }
+      if (aliasArgs.query !== undefined && aliasArgs.pattern === undefined) aliasArgs.pattern = aliasArgs.query;
+      toolName = "grep";
+      rawArgs = aliasArgs;
+    }
+    if (toolName === "spawn_subagent") toolName = "spawn_subagents";
+
     // 1. Parse & coerce
     const parsed = parseToolArgs(rawArgs, TOOL_SCHEMAS[toolName]);
     if (!parsed.ok) {
@@ -142,7 +344,7 @@ function createToolGateway({
 
     // 3. Path confinement
     let resolvedPath = null;
-    if (["read_file", "write_file", "edit_file", "list_dir"].includes(toolName)) {
+    if (["read_file", "write_file", "edit_file", "list_dir", "grep"].includes(toolName)) {
       const target = args.path ?? ".";
       const confined = resolveConfinedPath(projectDir, target, fullAccess);
       if (!confined.ok) {
@@ -173,6 +375,11 @@ function createToolGateway({
       }
     }
 
+    // 4b. Checkpoint before any mutating action
+    if (["edit_file", "write_file", "run_command"].includes(toolName)) {
+      await ensureCheckpoint();
+    }
+
     // 5. Execution
     if (typeof customHandlers[toolName] === "function") {
       const res = await customHandlers[toolName](args, { projectDir, resolvedPath });
@@ -197,16 +404,27 @@ function createToolGateway({
       result = executeReadFile(resolvedPath, args);
     } else if (toolName === "list_dir") {
       result = executeListDir(resolvedPath);
+    } else if (toolName === "grep") {
+      result = executeGrep(projectDir, resolvedPath || path.resolve(projectDir), args);
+    } else if (toolName === "task_plan") {
+      result = {
+        ok: true,
+        action: args.action,
+        tasks: Array.isArray(args.tasks) ? args.tasks : [],
+      };
     } else if (toolName === "run_command") {
       result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir));
     } else {
       result = { ok: false, error: `Unknown tool: ${toolName}` };
     }
 
+    if (result && typeof result === "object" && checkpointId && result.ok) {
+      result.checkpointId = checkpointId;
+    }
     return result;
   }
 
-  return { execute };
+  return { execute, getCheckpointId: () => checkpointId };
 }
 
 module.exports = {

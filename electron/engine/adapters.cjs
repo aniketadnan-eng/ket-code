@@ -7,7 +7,14 @@ const https = require("node:https");
  * Live Production Adapters for KetCode Engine v2.
  * Binds Engine v2 (`callModel`, `callLocal`, `askWeb`, `onBeforeEdit`)
  * to KetCode's existing providers, Local Qwen (:8080), webconsult, and checkpoints.
+ *
+ * WIRE CONTRACT (must match electron/providers.cjs):
+ *   messages: { role: 'system'|'user'|'assistant'|'tool', text, toolCalls?:[{id,name,args}], toolCallId?, toolName? }
+ *   tools:    [{ name, description, inputSchema }]
+ *   result:   { text, toolCalls: [{ id, name, args }], usage?, error? }
  */
+const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
+
 function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal } = {}) {
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
@@ -19,72 +26,166 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     if (Array.isArray(val)) {
       return val
         .map((p) => (typeof p === "string" ? p : p?.text ?? p?.content ?? ""))
-        .filter(Boolean)
+        .filter((x) => typeof x === "string" && x.length > 0)
         .join("\n");
     }
     if (val && typeof val === "object") return String(val.text ?? val.content ?? "");
     return "";
   }
 
+  function normalizeToolCall(tc, i) {
+    if (!tc || typeof tc !== "object") return null;
+    const fn = tc.function && typeof tc.function === "object" ? tc.function : null;
+    const name = tc.name ?? fn?.name;
+    if (!name) return null;
+    let args = tc.args ?? tc.arguments ?? fn?.arguments ?? {};
+    if (typeof args === "string") {
+      try {
+        args = JSON.parse(args || "{}");
+      } catch {
+        args = { _raw: args };
+      }
+    }
+    return { id: String(tc.id ?? `call-${i}`), name: String(name), args: args && typeof args === "object" ? args : {} };
+  }
+
+  /**
+   * Maps engine messages to the protocol-agnostic shape `providers.cjs` serializes.
+   * Uses `text` (NOT `content`) — providers body builders read `m.text`.
+   */
   function normalizeMessages(messages, systemPrompt) {
     const out = [];
-    if (systemPrompt) out.push({ role: "system", content: systemPrompt });
+    if (systemPrompt) out.push({ role: "system", text: String(systemPrompt) });
     for (const m of messages || []) {
-      if (!m) continue;
-      const role = m.role === "tool" ? "user" : m.role;
-      const raw = m.role === "tool"
-        ? `[tool ${m.name || "result"}]: ${extractText(m.content ?? m.text)}`
-        : extractText(m.content ?? m.text);
-      if (role === "assistant" && !raw.trim() && (!m.toolCalls || m.toolCalls.length === 0)) {
+      if (!m || typeof m !== "object") continue;
+      const role = m.role === "tool" ? "tool" : m.role === "assistant" ? "assistant" : m.role === "system" ? "system" : "user";
+
+      if (role === "tool") {
+        const toolCallId = String(m.toolCallId ?? m.tool_call_id ?? m.toolName ?? m.name ?? "tool");
+        const toolName = String(m.toolName ?? m.name ?? "tool");
+        out.push({
+          role: "tool",
+          toolCallId,
+          toolName,
+          text: extractText(m.content ?? m.text),
+        });
+        continue;
+      }
+
+      const text = extractText(m.text ?? m.content);
+      const toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls.map(normalizeToolCall).filter(Boolean) : [];
+
+      if (role === "system") {
+        if (text.trim()) out.push({ role: "system", text });
+        continue;
+      }
+      if (role === "assistant" && !text.trim() && toolCalls.length === 0) {
         continue; // Drop empty assistant bubbles that cause 400s on Turn 2+
       }
-      out.push({ role, content: raw });
+      const msg = { role, text };
+      if (toolCalls.length) msg.toolCalls = toolCalls;
+      out.push(msg);
     }
     return out;
   }
 
-  async function callModel({ messages, systemPrompt, signal: turnSignal, onTextDelta }) {
+  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs } = {}) {
     const providers = require("../providers.cjs");
-    const entry = (Array.isArray(entries) && entries[0]) || {};
+    const sig = turnSignal || signal;
     const fullMessages = normalizeMessages(messages, systemPrompt);
-    let streamedText = "";
-    let streamError = "";
 
-    try {
-      const res = await providers.completeWithFallback(
-        { ...entry, messages: fullMessages, system: systemPrompt },
-        (ev) => {
-          if (ev?.error) streamError = String(ev.error);
-          const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
-          if (delta) {
-            streamedText += delta;
-            if (typeof onTextDelta === "function") onTextDelta(delta);
-          }
-        },
-        { signal: turnSignal || signal }
+    // HARD WIRE GUARD: never send an empty/absent user message to the network.
+    const hasUserText = fullMessages.some((m) => m.role === "user" && String(m.text ?? "").trim().length > 0);
+    if (!hasUserText) {
+      const preview = JSON.stringify((messages || []).slice(-3)).slice(0, 300);
+      throw new Error(
+        `Engine v2 wire guard: refusing to call the provider with no non-empty user message. ` +
+          `Received ${(messages || []).length} message(s); last: ${preview}`
       );
-
-      const text = String(
-        res?.text || res?.content || res?.reply || res?.message?.content || streamedText || ""
-      );
-      const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : [];
-      const errDetail = res?.error || streamError;
-
-      if (!text.trim() && toolCalls.length === 0) {
-        const msg = errDetail ? `Error: ${errDetail}` : "Error: Model returned an empty response.";
-        if (typeof onTextDelta === "function") onTextDelta(msg);
-        return { text: msg, toolCalls: [], error: true, usage: res?.usage || null };
-      }
-
-      return { text, toolCalls, usage: res?.usage || null };
-    } catch (err) {
-      const msg = `Error: ${err?.message || String(err)}`;
-      if (typeof onTextDelta === "function") onTextDelta(msg);
-      return { text: msg, toolCalls: [], error: true };
     }
+
+    const pool = (Array.isArray(entries) ? entries : []).filter((e) => e && e.url && e.model);
+    if (pool.length === 0) {
+      return { text: "Error: No model is configured — add one under the model picker.", toolCalls: [], error: true };
+    }
+
+    const toolDefs = Array.isArray(tools) && tools.length ? tools : undefined;
+    const maxAttempts = Math.min(pool.length, 8);
+    let lastErr = "";
+
+    for (let i = 0; i < maxAttempts; i += 1) {
+      if (sig?.aborted) {
+        const err = new Error("aborted");
+        err.aborted = true;
+        throw err;
+      }
+      const entry = pool[i];
+      const entryLabel = entry.name || entry.model || `entry-${i + 1}`;
+      let attemptStreamed = "";
+      let streamError = "";
+
+      try {
+        const res = await providers.completeWithFallback(
+          {
+            url: entry.url,
+            protocol: entry.protocol || "openai",
+            model: entry.model,
+            apiKey: entry.apiKey || "",
+            messages: fullMessages,
+            system: systemPrompt,
+            tools: toolDefs,
+          },
+          (ev) => {
+            if (ev?.error) streamError = String(ev.error);
+            const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
+            if (delta) {
+              attemptStreamed += delta;
+              if (typeof onTextDelta === "function") onTextDelta(delta);
+            }
+          },
+          { signal: sig, timeoutMs: timeoutMs ?? 90000, maxRetries: 0 }
+        );
+
+        const text = String(res?.text || res?.content || res?.reply || res?.message?.content || attemptStreamed || "");
+        const toolCalls = (Array.isArray(res?.toolCalls) ? res.toolCalls : [])
+          .map(normalizeToolCall)
+          .filter(Boolean);
+        const errDetail = res?.error || streamError;
+
+        if (!text.trim() && toolCalls.length === 0) {
+          lastErr = errDetail || "Model returned an empty response.";
+          continue; // rotate to the next provider entry
+        }
+        if (res?.error && !text.trim()) {
+          lastErr = res.error;
+          continue;
+        }
+        return { text, toolCalls, usage: res?.usage || null };
+      } catch (err) {
+        if (err?.aborted || err?.name === "AbortError" || sig?.aborted) throw err;
+        lastErr = err?.message || String(err);
+        void entryLabel;
+        // Try the next provider entry for transient / rate-limit / dead-endpoint errors.
+        const status = err?.status;
+        if (status && status < 500 && status !== 429 && status !== 408) {
+          // Auth / bad request on this entry: still try other entries in case the pool is mixed.
+          continue;
+        }
+        if (TRANSIENT_STATUS.has(status)) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        continue;
+      }
+    }
+
+    return {
+      text: `Error: ${lastErr || "All provider entries failed"}`,
+      toolCalls: [],
+      error: true,
+    };
   }
 
-  async function callLocal({ prompt, timeoutMs = 8000 } = {}) {
+  async function callLocal({ prompt, timeoutMs = 2500 } = {}) {
     const localUrl = s?.local?.url || "http://127.0.0.1:8080/v1/chat/completions";
     const body = JSON.stringify({
       model: s?.local?.model || "qwen",
@@ -132,13 +233,38 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   }
 
   async function askWeb({ service, question, files, diff, errorTrace, mode } = {}) {
-    if (typeof ctx?.askWeb === "function") {
-      return ctx.askWeb({ service, question, files, diff, errorTrace, mode });
+    const promptParts = [String(question || "")];
+    if (errorTrace) promptParts.push(`\nError trace:\n${errorTrace}`);
+    if (diff) promptParts.push(`\nGit diff:\n${diff}`);
+    for (const f of files || []) {
+      if (f && f.path && f.content) promptParts.push(`\n--- ${f.path} ---\n${f.content}`);
     }
-    if (ctx?.webConsult && typeof ctx.webConsult.ask === "function") {
-      return ctx.webConsult.ask({ service, question, files, diff, errorTrace, mode });
+    const prompt = promptParts.join("\n");
+    const serviceId = service || "gemini";
+
+    try {
+      if (typeof ctx?.askWeb === "function") {
+        const r = await ctx.askWeb({ service: serviceId, question: prompt, files, diff, errorTrace, mode });
+        if (r) return { ok: r.ok !== false, service: r.service || serviceId, answer: r.answer || r.text || "", error: r.error || r.reason };
+      }
+      if (ctx?.webPool && typeof ctx.webPool.askText === "function") {
+        const r = await ctx.webPool.askText(prompt, { timeoutMs: 120000, serviceId });
+        if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
+          return { ok: true, service: r.service || serviceId, answer: r.answer || r.text || "" };
+        }
+        if (r) return { ok: false, service: r.service || serviceId, error: r.reason || r.error || "web pool returned no answer" };
+      }
+      if (ctx?.webConsult && typeof ctx.webConsult.ask === "function") {
+        const r = await ctx.webConsult.ask(prompt, { serviceId, timeoutMs: 120000 });
+        if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
+          return { ok: true, service: r.service || serviceId, answer: r.answer || r.text || "" };
+        }
+        if (r) return { ok: false, service: r.service || serviceId, error: r.reason || r.error || "web consult returned no answer" };
+      }
+    } catch (e) {
+      return { ok: false, service: serviceId, error: String(e?.message || e) };
     }
-    return { ok: false, service, error: "WebConsult service unavailable" };
+    return { ok: false, service: serviceId, error: "WebConsult service unavailable" };
   }
 
   async function onBeforeEdit() {
@@ -147,10 +273,10 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     try {
       if (stores?.checkpoints && typeof stores.checkpoints.make === "function") {
         const cp = await stores.checkpoints.make(projectDir, sessionId);
-        lastCheckpointId = cp?.id || cp || null;
+        lastCheckpointId = cp?.baseSha || cp?.id || (typeof cp === "string" ? cp : null);
       }
     } catch {
-      // best-effort checkpoint
+      // best-effort checkpoint — never blocks an edit
     }
     return lastCheckpointId;
   }

@@ -70,6 +70,27 @@ const TOOL_SCHEMAS = {
       agents: { type: "array" },
     },
   },
+  spawn_subagent: {
+    required: [],
+    properties: {
+      title: { type: "string" },
+      prompt: { type: "string" },
+      task: { type: "string" },
+    },
+  },
+  search_files: {
+    required: ["query"],
+    properties: {
+      query: { type: "string" },
+      path: { type: "string" },
+    },
+  },
+  list_files: {
+    required: [],
+    properties: {
+      path: { type: "string" },
+    },
+  },
 };
 
 function matchesType(val, type) {

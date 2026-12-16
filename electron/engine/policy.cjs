@@ -8,7 +8,7 @@
  * unless `fullAccess` is explicitly `true`.
  */
 
-const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "task_plan", "web_consult"]);
+const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files", "task_plan", "web_consult", "spawn_subagents", "spawn_subagent"]);
 const WRITE_TOOLS = new Set(["write_file", "edit_file"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [

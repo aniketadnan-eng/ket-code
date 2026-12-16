@@ -416,6 +416,11 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
           tools.set(key, tc);
           emit({ toolDelta: d });
         }
+        for (const tc of parsed.toolCalls ?? []) {
+          const key = tc.id ?? uid(tc.name);
+          tools.set(key, { id: key, name: tc.name, args: JSON.stringify(tc.args ?? {}) });
+          emit({ toolCallStart: { id: key, name: tc.name } });
+        }
         if (parsed.toolCallStart) { tools.set(parsed.toolCallStart.id, { id: parsed.toolCallStart.id, name: parsed.toolCallStart.name, args: "" }); emit({ toolCallStart: parsed.toolCallStart }); }
         if (parsed.toolArgsDelta) {
           // Anthropic streams args by tool_use block id

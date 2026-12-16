@@ -402,6 +402,8 @@ export function App() {
         const next = j >= 0 ? tools.map((t, k) => (k === j ? { ...t, ...ev.tool } : t)) : [...tools, ev.tool];
         return { ...mm, tools: next };
       }));
+      if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: ev.tier } : m)));
+      if (ev.diff) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, diff: ev.diff } : m)));
       if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)));
       if (ev.subagent) patchMsg(thread.id, (msgs) => msgs.map((m, i) => {
         if (i !== msgs.length - 1) return m;
@@ -422,7 +424,7 @@ export function App() {
         files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
-      const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
+      const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "edit_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
       setCanUndo(mutated && turnResult?.ok !== false);
       setStatus("Ready");
       setCur((live) => {
@@ -663,7 +665,11 @@ export function App() {
                 </div>
                 <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
                   <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>
-                    {(cur?.msgs ?? []).map((x, i) => <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove} />)}
+                    {(cur?.msgs ?? []).map((x, i) => <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove}
+                      onRollback={async () => {
+                        const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
+                        pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
+                      }} />)}
                     {stream && (
                       <div className="bot a" id="live">
                         <LiveThink stream={stream} />
@@ -896,7 +902,7 @@ export function LiveThink({ stream }) {
  *  Empty bot rows (interrupted turns) render nothing instead of a ghost bubble.
  *  V5.14.5: user rows show their attachment chips; bot rows show the media a web AI
  *  sent back (images inline, files as openable cards). */
-function Message({ msg, i, onRetry, approvals, onApprove }) {
+function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
   if (msg.r === "u") {
     if (!msg.text && !(msg.files ?? []).length) return null;
     return (
@@ -916,12 +922,14 @@ function Message({ msg, i, onRetry, approvals, onApprove }) {
       </div>
     );
   }
-  const hasContent = msg.text || msg.error || msg.stopped || msg.think || (msg.tools ?? []).length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
+  const hasContent = msg.text || msg.error || msg.stopped || msg.think || msg.tier || msg.diff || (msg.tools ?? []).length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
   if (!hasContent) return null;
   const tools = msg.tools ?? [];
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
+  const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
   return (
     <div className="bot a">
+      {msg.tier ? <div className="msg-tier" style={{ marginBottom: 4 }}><TierPill tier={msg.tier} /></div> : null}
       {(msg.media ?? []).length ? (
         <div className="media-row">
           {(msg.media ?? []).map((m, j) => (/^image\//.test(String(m.mime))
@@ -930,11 +938,15 @@ function Message({ msg, i, onRetry, approvals, onApprove }) {
         </div>
       ) : null}
       {(msg.agents ?? []).length ? <SubagentCard agents={msg.agents} /> : null}
-      {tools.map((t, j) => (
-        <ToolCard key={t.id ?? j} tool={t}
-          approval={t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null}
-          onApprove={onApprove} />
-      ))}
+      {tools.length ? (
+        <ToolTimeline
+          tools={tools}
+          forceOpen={tools.some((t) => t.state === "asked")}
+          renderTool={(t, j) => (
+            <ToolCard key={t.id ?? j} tool={t} approval={approvalFor(t)} onApprove={onApprove} />
+          )}
+        />
+      ) : null}
       {msg.think ? (
         <details className="thinkblock">
           <summary>thought process</summary>
@@ -942,6 +954,7 @@ function Message({ msg, i, onRetry, approvals, onApprove }) {
         </details>
       ) : null}
       {msg.text ? <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} /> : null}
+      {msg.diff ? <DiffCard diff={msg.diff} onRollback={onRollback} /> : null}
       {msg.stopped && <div className="stopped">Stopped.</div>}
       {msg.error ? (
         <div className="err">

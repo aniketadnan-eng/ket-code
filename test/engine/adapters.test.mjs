@@ -110,10 +110,10 @@ describe("Phase 5: Live Adapters & Streaming Events", () => {
       expect(r3.text).toBe("Error: Invalid API key");
       expect(r3.error).toBe(true);
 
-      // 4. Normalizes { text } and content-part arrays, preserving final user message
+      // 4. Normalizes { text } and content-part arrays into the providers.cjs wire shape (`text`, not `content`)
       spy.mockImplementationOnce(async (cfg) => {
-        expect(cfg.messages.some((m) => m.role === "user" && m.content === "part1\npart2")).toBe(true);
-        expect(cfg.messages[cfg.messages.length - 1]).toEqual({ role: "user", content: "hi" });
+        expect(cfg.messages.some((m) => m.role === "user" && m.text === "part1\npart2")).toBe(true);
+        expect(cfg.messages[cfg.messages.length - 1]).toMatchObject({ role: "user", text: "hi" });
         return { text: "ok", toolCalls: [] };
       });
       const r4 = await adapters.callModel({

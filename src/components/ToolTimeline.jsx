@@ -20,8 +20,9 @@ function summarizeTools(tools) {
   return parts.join(" · ");
 }
 
-export function ToolTimeline({ tools = [], renderTool }) {
-  const [open, setOpen] = useState(false);
+export function ToolTimeline({ tools = [], renderTool, forceOpen = false }) {
+  const [openState, setOpen] = useState(false);
+  const open = openState || forceOpen;
   if (!tools.length) return null;
 
   const hasFail = tools.some((t) => t.state === "done" && t.result?.ok === false);
@@ -32,7 +33,7 @@ export function ToolTimeline({ tools = [], renderTool }) {
     <div style={{ margin: "6px 0", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, background: "rgba(255,255,255,0.02)" }}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpenState((v) => !v)}
         style={{
           width: "100%",
           display: "flex",

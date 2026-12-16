@@ -88,12 +88,21 @@ async function runTurn(opts = {}) {
       }),
   };
 
+  // Approval bridge: use ctx.onAsk when provided, else main.cjs's requestApproval card.
+  const onAsk =
+    typeof ctx?.onAsk === "function"
+      ? ctx.onAsk
+      : typeof ctx?.requestApproval === "function"
+        ? (req) => ctx.requestApproval({ name: req.toolName, args: req.args, tool: req.toolName, signal })
+        : null;
+
   const gateway = createToolGateway({
     projectDir,
     mode,
     alwaysAllowed,
     fullAccess,
-    onAsk: ctx?.onAsk || null,
+    onAsk,
+    onBeforeEdit: typeof opts.onBeforeEdit === "function" ? opts.onBeforeEdit : null,
     onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
     customHandlers,
   });
@@ -135,11 +144,16 @@ async function runTurn(opts = {}) {
       isVerified: Boolean(tier1.isVerified),
       callLocal,
     });
+    const cpId =
+      opts.checkpointId ||
+      (typeof gateway.getCheckpointId === "function" ? gateway.getCheckpointId() : null) ||
+      (typeof opts.getCheckpointId === "function" ? opts.getCheckpointId() : null) ||
+      null;
     emit({
       diff: {
         files: editedFiles,
         patch: criticRes.diff || "",
-        checkpointId: opts.checkpointId || null,
+        checkpointId: cpId,
       },
     });
   }

@@ -306,8 +306,12 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   aborts.set(sessionId, ctl);
   const send = (payload) => { try { event.sender.send(`chat:event:${sessionId}`, payload); } catch { /* window gone */ } };
   const perm = permMode ?? stores.settings.get().permissionMode ?? "ask";
+  let checkpointId = null;
   if (perm !== "plan") {
-    try { await stores.checkpoints.make(stores.settings.get().projects.current || app.getAppPath(), sessionId); } catch { /* best effort */ }
+    try {
+      const cp = await stores.checkpoints.make(stores.settings.get().projects.current || app.getAppPath(), sessionId);
+      checkpointId = cp?.baseSha || cp?.id || null;
+    } catch { /* best effort */ }
   }
   const chatSession = { url: session?.chatUrl ?? "", updated: "" }; // PATCH 22: one ChatGPT chat per Ket session
   try {
@@ -321,6 +325,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
       ...adapters,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
       entries, primaryId: entries[0].id, settings: stores.settings, ctx,
+      checkpointId,
       signal: ctl.signal, images, files: uploadFiles, chatSession,
       routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),
       onEvent: (e) => { if (!ctl.signal.aborted && aborts.get(sessionId) === ctl) send(e); },
