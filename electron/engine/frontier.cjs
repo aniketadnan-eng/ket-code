@@ -116,9 +116,11 @@ async function consultFrontier({
         diff,
         errorTrace,
         mode: "structured",
+        signal,
       }),
       signal
     );
+    if (signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
     if (res && res.ok !== false) {
       return { ok: true, service: res.service || serviceName, answer: res.answer || res.text || "" };
     }
@@ -142,9 +144,11 @@ async function consultFrontier({
         service: serviceName,
         question: parts.join("\n"),
         mode: "plain",
+        signal,
       }),
       signal
     );
+    if (signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
     if (fallbackRes && fallbackRes.ok !== false) {
       return {
         ok: true,
