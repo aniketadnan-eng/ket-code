@@ -30,9 +30,9 @@
 
 ## Test counts & Gate
 - `npx vitest run`: 111/112 files passed in parallel run (`test/engine/escalation-fixes.test.mjs` timed out in 5000ms under heavy parallel load, passed 6/6 when run directly).
-- New tests added this session: `webconsult-cancel-wiring.test.mjs` (1), `role-routing.test.mjs` (6), `ui-message-queue.test.mjs` (2) — all passing.
-- `npm run build:renderer`: passing (`dist/app.js` 365.3kb, `dist/overlay.js` 147.1kb).
-- `npm run smoke`: `SMOKE REPLY: pong`, `SMOKE OK`.
+- New tests added this session: `webconsult-cancel-wiring.test.mjs` (1), `role-routing.test.mjs` (6), `ui-message-queue.test.mjs` (2), `tier-routing-integration.test.mjs` (5), `ui-stream-batcher.test.mjs` (3), `crash-safe-history-and-safemode.test.mjs` (2), `self-edit-gate.test.mjs` (2) — all passing.
+- `npm run build:renderer`: passing (`dist/app.js` 366.4kb, `dist/overlay.js` 147.1kb).
+- `npm run smoke`: `SMOKE OK` (13s wall-clock).
 
 ## Downloads
 - None (no new dependencies).
