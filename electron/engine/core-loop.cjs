@@ -3,30 +3,17 @@
 const { buildSystemPrompt } = require("./prompt.cjs");
 const { createVerifyState } = require("./verify-state.cjs");
 const { toolDefsForDepth } = require("./tools.cjs");
+const {
+  compactOlderMessages,
+  normalizePathKey,
+  LOOP_READ_LIMIT,
+  KEEP_RECENT_TOOLS,
+  KEEP_MIN_CHARS,
+} = require("./context.cjs");
 
 const MAX_STEPS = 10;
 const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
-const COMPACTABLE_TOOLS = new Set(["read_file", "grep", "search_files"]);
-
-/**
- * Keep the latest 8 messages verbatim; compact older bulky read/search tool results
- * in-memory to concise stubs so free cloud models stay sharp inside their context window.
- * User goal messages are never touched.
- */
-function compactOlderMessages(messages, keepRecent = 8) {
-  if (messages.length <= keepRecent) return messages;
-  const cutoff = messages.length - keepRecent;
-  return messages.map((m, idx) => {
-    if (idx >= cutoff || m.role !== "tool" || !COMPACTABLE_TOOLS.has(m.name)) return m;
-    const content = String(m.content ?? m.text ?? "");
-    if (content.length <= 300) return m;
-    return {
-      ...m,
-      content: `[compacted ${m.name} result: ${content.length} chars]`,
-      text: `[compacted ${m.name} result: ${content.length} chars]`,
-    };
-  });
-}
+const PAUSE_MESSAGE = "\n\n[Paused: reached step limit — reply 'continue' to keep going]";
 
 function toolSignature(name, args) {
   let s = "";
@@ -38,7 +25,7 @@ function toolSignature(name, args) {
   return `${name}:${s}`;
 }
 
-async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker) {
+async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts) {
   const sig = toolSignature(tc.name, tc.args);
   const seen = breaker.get(sig) || 0;
   breaker.set(sig, seen + 1);
@@ -62,6 +49,23 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker) {
     res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
   }
   if (!res || typeof res !== "object") res = { ok: false, error: `Tool '${tc.name}' returned no result` };
+
+  // Loop guard: reading the same path 3+ times without an edit adds a short nudge.
+  if (readCounts) {
+    const key = normalizePathKey(tc.args?.path ?? tc.args?.file_path ?? "");
+    if (tc.name === "read_file" && res.ok) {
+      const count = (readCounts.get(key) || 0) + 1;
+      readCounts.set(key, count);
+      if (count >= LOOP_READ_LIMIT) {
+        const nudge = `You have read ${tc.args?.path || "(path)"} ${count} times this turn without editing it. Proceed with the change or answer now.`;
+        res.nudge = nudge;
+        if (typeof res.content === "string") res.content = `${res.content}\n\n[nudge: ${nudge}]`;
+      }
+    } else if ((tc.name === "edit_file" || tc.name === "write_file") && res.ok) {
+      readCounts.delete(key);
+    }
+  }
+
   verify.recordToolCall(tc.name, tc.args, res);
   const entry = { name: tc.name, args: tc.args, result: res };
   toolResults.push(entry);
@@ -105,6 +109,7 @@ async function runCoreLoop({
   const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess });
   const verify = createVerifyState();
   const breaker = new Map();
+  const readCounts = new Map();
   const tools = toolDefsForDepth(depth);
   const messages = [
     ...(history || [])
@@ -123,6 +128,7 @@ async function runCoreLoop({
   let totalUsage = null;
   let steps = 0;
   let lastError = null;
+  let finished = false;
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
@@ -153,16 +159,19 @@ async function runCoreLoop({
       lastError = text;
       finalText = text;
       if (!streamedThisStep) emit({ error: text });
+      finished = true;
       break;
     }
 
     if (calls.length === 0) {
       finalText = text;
+      finished = true;
       const nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });
       if (nudge.shouldNudge && steps < maxSteps) {
         messages.push({ role: "assistant", content: text, text });
         messages.push({ role: "user", content: nudge.prompt, text: nudge.prompt });
         emit({ stage: "Verify", note: `Auto-nudge: ${nudge.reason}` });
+        finished = false;
         continue;
       }
       if (!streamedThisStep && text.trim()) {
@@ -176,7 +185,7 @@ async function runCoreLoop({
     const allReadOnly = calls.length > 1 && calls.every((tc) => PARALLEL_READ_TOOLS.has(tc.name));
     if (allReadOnly) {
       const toolMsgs = await Promise.all(
-        calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker))
+        calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts))
       );
       messages.push(...toolMsgs);
     } else {
@@ -184,10 +193,18 @@ async function runCoreLoop({
         if (signal?.aborted) {
           return { ok: false, aborted: true, text: finalText, toolResults };
         }
-        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker);
+        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts);
         messages.push(toolMsg);
       }
     }
+  }
+
+  const stopped = !finished && steps >= maxSteps;
+  if (stopped) {
+    finalText = `${finalText}${PAUSE_MESSAGE}`;
+    emit({ stage: "Paused", note: "Reached step limit — paused" });
+    emit({ token: PAUSE_MESSAGE, textDelta: PAUSE_MESSAGE });
+    emit({ done: true });
   }
 
   return {
@@ -196,11 +213,20 @@ async function runCoreLoop({
     error: lastError || undefined,
     toolResults,
     steps,
-    stopped: steps >= maxSteps,
+    stopped,
     usage: totalUsage,
     editedCount: verify.editedCount,
     isVerified: verify.isVerified,
   };
 }
 
-module.exports = { runCoreLoop, MAX_STEPS, compactOlderMessages, PARALLEL_READ_TOOLS, toolSignature };
+module.exports = {
+  runCoreLoop,
+  MAX_STEPS,
+  compactOlderMessages,
+  PARALLEL_READ_TOOLS,
+  toolSignature,
+  PAUSE_MESSAGE,
+  KEEP_RECENT_TOOLS,
+  KEEP_MIN_CHARS,
+};

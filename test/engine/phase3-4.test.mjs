@@ -145,15 +145,16 @@ describe("Phase 3: speed & IQ upgrades", () => {
     }
   });
 
-  it("compacts older bulky read_file tool results while keeping recent turns verbatim", () => {
-    const big = "x".repeat(500);
+  it("compacts older bulky read_file tool results while keeping recent tool outputs verbatim", () => {
+    const big = "x".repeat(4000);
     const msgs = [
-      { role: "tool", name: "read_file", content: big },
+      ...Array.from({ length: 12 }, (_, i) => ({ role: "tool", name: "read_file", content: `${i}:${big}` })),
       ...Array.from({ length: 8 }, (_, i) => ({ role: "user", content: `m${i}` })),
     ];
     const compacted = compactOlderMessages(msgs, 8);
-    expect(compacted[0].content).toContain("[compacted read_file result: 500 chars]");
-    expect(compacted[8].content).toBe("m7");
+    expect(compacted[0].content).toContain("compacted; re-read only if needed");
+    expect(compacted[11].content).toBe(`11:${big}`);
+    expect(compacted[19].content).toBe("m7");
   });
 
   it("loads KETCODE.md into system prompt when present", () => {
