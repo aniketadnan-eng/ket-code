@@ -63,4 +63,65 @@ async function classifyIntent({ userText = "", hasHistory = false, callLocal = n
   return { intent: "task" };
 }
 
-module.exports = { classifyIntent };
+/**
+ * Route a turn to the right role:
+ * - Big tasks -> web_consult (with local fallback)
+ * - No-tool messages -> cloud (with local fallback + background local review)
+ * - Tool work -> local qwen
+ */
+function routeRole({
+  userText = "",
+  hasTools = false,
+  isBigTask = false,
+  cloudAvailable = true,
+  localAvailable = true,
+  webConsultAvailable = false,
+} = {}) {
+  if (isBigTask && webConsultAvailable) {
+    return { role: "web_consult", fallback: localAvailable ? "local" : null, backgroundReview: false };
+  }
+  if (!hasTools && cloudAvailable) {
+    return {
+      role: "cloud",
+      fallback: localAvailable ? "local" : null,
+      backgroundReview: Boolean(localAvailable),
+    };
+  }
+  return {
+    role: "local",
+    fallback: cloudAvailable ? "cloud" : null,
+    backgroundReview: false,
+  };
+}
+
+/**
+ * Background local Qwen review of a cloud answer.
+ * Only reports a correction when there is a real factual/code error.
+ */
+async function reviewCloudAnswer({ userText = "", cloudAnswer = "", callLocal = null } = {}) {
+  if (typeof callLocal !== "function" || !cloudAnswer) {
+    return { hasError: false, correction: "" };
+  }
+  try {
+    const res = await callLocal({
+      prompt:
+        "Review this cloud answer for real factual or code errors only. " +
+        "Ignore style or minor wording. If accurate, reply with exactly: OK\n" +
+        "If there is a real error, reply starting with ERROR: followed by the brief correction.\n\n" +
+        `Question: ${String(userText).slice(0, 1000)}\n\n` +
+        `Answer: ${String(cloudAnswer).slice(0, 3000)}`,
+    });
+    const text = String(res?.text || res || "").trim();
+    if (!text || /^OK\b/i.test(text)) {
+      return { hasError: false, correction: "" };
+    }
+    if (/^ERROR:/i.test(text)) {
+      return { hasError: true, correction: text.replace(/^ERROR:\s*/i, "").trim() };
+    }
+    return { hasError: false, correction: "" };
+  } catch {
+    return { hasError: false, correction: "" };
+  }
+}
+
+module.exports = { classifyIntent, routeRole, reviewCloudAnswer };
