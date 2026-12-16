@@ -193,18 +193,63 @@ function executeWriteFile(resolvedPath, { content }) {
   return { ok: true, path: resolvedPath, bytes: Buffer.byteLength(content, "utf8") };
 }
 
-function executeReadFile(resolvedPath, { start_line, end_line }) {
+const DEFAULT_READ_CHAR_BUDGET = 100000;
+const PERSIST_RESULT_THRESHOLD = 100000;
+const PERSIST_RESULT_PREVIEW = 1500;
+
+function _truncateToCharBudget(content, maxChars) {
+  if (content.length <= maxChars) {
+    return { content, linesKept: content === "" ? 0 : content.split("\n").length, truncated: false };
+  }
+  const lines = content.split("\n");
+  const kept = [];
+  let running = 0;
+  for (const line of lines) {
+    const addition = line.length + (kept.length ? 1 : 0);
+    if (running + addition > maxChars) break;
+    kept.push(line);
+    running += addition;
+  }
+  if (kept.length === 0) kept.push(lines[0].slice(0, maxChars));
+  return { content: kept.join("\n"), linesKept: kept.length, truncated: true };
+}
+
+function executeReadFile(resolvedPath, args = {}) {
   if (!fs.existsSync(resolvedPath)) {
     return { ok: false, error: `File not found: ${resolvedPath}` };
   }
   const raw = fs.readFileSync(resolvedPath, "utf8");
-  if (start_line || end_line) {
-    const lines = raw.split(/\r?\n/);
-    const s = Math.max(1, Number(start_line) || 1);
-    const e = Math.min(lines.length, Number(end_line) || lines.length);
-    return { ok: true, content: lines.slice(s - 1, e).join("\n"), start_line: s, end_line: e };
+  const lines = raw.split(/\r?\n/);
+  const totalLines = lines.length;
+  let start = Number(args.start_line ?? args.offset ?? 1);
+  if (!Number.isFinite(start) || start < 1) start = 1;
+  let end = args.end_line;
+  if (args.limit !== undefined && args.limit !== null) {
+    const lim = Math.max(1, Number(args.limit) || 1);
+    end = start + lim - 1;
   }
-  return { ok: true, content: raw };
+  if (end === undefined || end === null) end = totalLines;
+  end = Math.min(totalLines, Math.max(start, Number(end) || totalLines));
+  const sliced = lines.slice(start - 1, end).join("\n");
+  const budget = _truncateToCharBudget(sliced, DEFAULT_READ_CHAR_BUDGET);
+  const result = {
+    ok: true,
+    content: budget.content,
+    start_line: start,
+    end_line: end,
+    total_lines: totalLines,
+  };
+  if (budget.truncated) {
+    const nextOffset = start + budget.linesKept;
+    result.truncated = true;
+    result.truncated_by = "bytes";
+    result.next_offset = nextOffset;
+    result.hint = `Output truncated at the ${DEFAULT_READ_CHAR_BUDGET.toLocaleString()}-char read budget after ${budget.linesKept} line(s) (showing lines ${start}-${start + budget.linesKept - 1} of ${totalLines}). Use offset=${nextOffset} to continue.`;
+    if (budget.linesKept === 1 && sliced.split("\n")[0].length >= DEFAULT_READ_CHAR_BUDGET) {
+      result.hint += " Note: the first line alone exceeded the budget and was clamped mid-line; its remainder is not retrievable via offset.";
+    }
+  }
+  return result;
 }
 
 function executeListDir(resolvedPath) {
@@ -324,6 +369,73 @@ function executeRunCommand(command, cwd) {
       }
     });
   });
+}
+
+function _sizeStr(n) {
+  const kb = n / 1024;
+  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`;
+}
+
+function persistOversizedText(a, b, c) {
+  let projectDir, content, toolName;
+  if (typeof a === "string" && a && fs.existsSync(a)) {
+    try {
+      if (fs.statSync(a).isDirectory()) {
+        projectDir = a;
+        content = b;
+        toolName = c || "tool";
+      } else {
+        projectDir = process.cwd();
+        content = a;
+        toolName = b || "tool";
+      }
+    } catch {
+      projectDir = process.cwd();
+      content = a;
+      toolName = b || "tool";
+    }
+  } else {
+    projectDir = process.cwd();
+    content = a;
+    toolName = b || "tool";
+  }
+  const text = String(content ?? "");
+  if (text.length <= PERSIST_RESULT_THRESHOLD) return text;
+  const dir = path.join(projectDir, ".ketcode", "cache", "tool_responses");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    // ignore
+  }
+  const filename = `${String(toolName || "tool")}_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`;
+  const filePath = path.join(dir, filename);
+  try {
+    fs.writeFileSync(filePath, text, "utf8");
+  } catch {
+    const preview = text.slice(0, PERSIST_RESULT_PREVIEW);
+    const hasMore = text.length > PERSIST_RESULT_PREVIEW;
+    return [
+      "<persisted-output>",
+      `This tool result was too large (${text.length.toLocaleString()} characters, ${_sizeStr(text.length)}).`,
+      "Full output could not be saved to disk.",
+      "",
+      `Preview (first ${preview.length} chars):`,
+      preview + (hasMore ? "\n..." : ""),
+      "</persisted-output>",
+    ].join("\n");
+  }
+  const preview = text.slice(0, PERSIST_RESULT_PREVIEW);
+  const hasMore = text.length > PERSIST_RESULT_PREVIEW;
+  return [
+    "<persisted-output>",
+    `This tool result was too large (${text.length.toLocaleString()} characters, ${_sizeStr(text.length)}).`,
+    `Full output saved to: ${filePath}`,
+    "Use the read_file tool with offset and limit to access specific sections of this output.",
+    "",
+    `Preview (first ${preview.length} chars):`,
+    preview + (hasMore ? "\n..." : ""),
+    "</persisted-output>",
+  ].join("\n");
 }
 
 /**
@@ -478,6 +590,21 @@ function createToolGateway({
       result = { ok: false, error: `Unknown tool: ${toolName}` };
     }
 
+    // Persist oversized tool results to disk with a preview instead of sending
+    // the full payload to the model (Hermes layer-2 tool result storage).
+    if (result && typeof result === "object") {
+      let persisted = false;
+      for (const field of ["content", "stdout", "stderr", "text", "output"]) {
+        if (typeof result[field] === "string" && result[field].length > PERSIST_RESULT_THRESHOLD) {
+          result[field] = persistOversizedText(projectDir, result[field], toolName);
+          persisted = true;
+        }
+      }
+      if (persisted) result.persisted = true;
+    } else if (typeof result === "string" && result.length > PERSIST_RESULT_THRESHOLD) {
+      result = persistOversizedText(projectDir, result, toolName);
+    }
+
     if (result && typeof result === "object" && checkpointId && result.ok) {
       result.checkpointId = checkpointId;
     }
@@ -491,4 +618,13 @@ module.exports = {
   createToolGateway,
   resolveConfinedPath,
   executeEditFile,
+  executeReadFile,
+  persistOversizedText,
+  saveOversizedToolResult: persistOversizedText,
+  persistToolResult: persistOversizedText,
+  maybePersistToolResult: persistOversizedText,
+  saveLargeToolResult: persistOversizedText,
+  spillToolResult: persistOversizedText,
+  PERSIST_RESULT_THRESHOLD,
+  DEFAULT_READ_CHAR_BUDGET,
 };

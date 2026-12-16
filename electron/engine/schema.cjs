@@ -11,6 +11,8 @@ const TOOL_SCHEMAS = {
       path: { type: "string" },
       start_line: { type: "integer" },
       end_line: { type: "integer" },
+      offset: { type: "integer" },
+      limit: { type: "integer" },
     },
   },
   write_file: {
