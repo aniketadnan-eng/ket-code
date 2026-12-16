@@ -11,6 +11,7 @@ const {
   KEEP_RECENT_TOOLS,
   KEEP_MIN_CHARS,
 } = require("./context.cjs");
+const { normalizeToolHistory } = require("./history.cjs");
 
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
@@ -188,7 +189,7 @@ async function runCoreLoop({
   let lastTurnChar = "";
 
   if (signal?.aborted) {
-    return { ok: false, aborted: true, text: "", toolResults: [] };
+    return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
   }
 
   const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog });
@@ -202,7 +203,9 @@ async function runCoreLoop({
       .map((m) => ({
         role: m.role,
         content: m.text ?? m.content ?? "",
-        ...(m.role === "tool" ? { name: m.name, toolCallId: m.toolCallId } : {}),
+        ...(m.role === "tool"
+          ? { name: m.name ?? m.toolName, toolName: m.toolName ?? m.name, toolCallId: m.toolCallId ?? m.tool_call_id }
+          : {}),
         ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
         ...(Array.isArray(m.toolCalls) && m.toolCalls.length ? { toolCalls: m.toolCalls } : {}),
       })),
@@ -222,6 +225,8 @@ async function runCoreLoop({
   }
 
   const toolResults = [];
+  const turnToolMessages = [];
+  const toolHistorySoFar = () => normalizeToolHistory(turnToolMessages);
   let finalText = "";
   let totalUsage = null;
   let steps = 0;
@@ -233,7 +238,7 @@ async function runCoreLoop({
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
-      return { ok: false, aborted: true, text: finalText, toolResults };
+      return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
     }
     steps += 1;
 
@@ -262,6 +267,9 @@ async function runCoreLoop({
       });
     } catch (err) {
       logModelCall(eventLog, null, { maxTokens, durationMs: Date.now() - callStartedAt, callError: err });
+      if (err?.aborted || err?.name === "AbortError" || signal?.aborted) {
+        return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
+      }
       throw err;
     }
     logModelCall(eventLog, reply, { maxTokens, durationMs: Date.now() - callStartedAt });
@@ -318,6 +326,7 @@ async function runCoreLoop({
     }
 
     messages.push({ role: "assistant", content: text, text, toolCalls: calls });
+    turnToolMessages.push({ role: "assistant", text, toolCalls: calls });
 
     const allReadOnly = calls.length > 1 && calls.every((tc) => PARALLEL_READ_TOOLS.has(tc.name));
     if (allReadOnly) {
@@ -325,13 +334,17 @@ async function runCoreLoop({
         calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts))
       );
       messages.push(...toolMsgs);
+      for (const msg of toolMsgs) {
+        turnToolMessages.push({ role: "tool", name: msg.name, toolCallId: msg.toolCallId, content: msg.content });
+      }
     } else {
       for (const tc of calls) {
         if (signal?.aborted) {
-          return { ok: false, aborted: true, text: finalText, toolResults };
+          return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
         }
         const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts);
         messages.push(toolMsg);
+        turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }
     }
   }
@@ -350,6 +363,7 @@ async function runCoreLoop({
     text: finalText,
     error: lastError || undefined,
     toolResults,
+    toolHistory: toolHistorySoFar(),
     steps,
     stopped,
     truncated,

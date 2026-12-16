@@ -175,7 +175,7 @@ async function runTurn(opts = {}) {
   };
 
   if (signal?.aborted) {
-    return finishTurn({ ok: false, aborted: true, text: "", toolResults: [] });
+    return finishTurn({ ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] });
   }
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
@@ -471,12 +471,19 @@ async function runTurn(opts = {}) {
       skillBodies,
       eventLog,
     });
-    if (rescueTurn.aborted) return finishTurn(rescueTurn);
+    if (rescueTurn.aborted) {
+      return finishTurn({
+        ...rescueTurn,
+        toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
+        toolHistory: [...(current.toolHistory || []), ...(rescueTurn.toolHistory || [])],
+      });
+    }
     escalations += 1;
     passToolResults = rescueTurn.toolResults || [];
     current = {
       ...rescueTurn,
       toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
+      toolHistory: [...(current.toolHistory || []), ...(rescueTurn.toolHistory || [])],
       escalated: true,
     };
     tier1 = current;

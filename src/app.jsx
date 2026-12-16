@@ -433,8 +433,9 @@ export function App() {
           // still knows which tools really ran (the bubble itself stays clean).
           const receipt = typeof turnResult?.toolReceipt === "string" ? turnResult.toolReceipt : "";
           const receipts = Array.isArray(turnResult?.toolReceipts) && turnResult.toolReceipts.length ? turnResult.toolReceipts : undefined;
-          const msgs = receipt || receipts
-            ? (live.msgs ?? []).map((m, i) => (i === (live.msgs ?? []).length - 1 && m.r === "b" ? { ...m, toolReceipt: receipt || undefined, toolReceipts: receipts } : m))
+          const toolHistory = Array.isArray(turnResult?.toolHistory) && turnResult.toolHistory.length ? turnResult.toolHistory : undefined;
+          const msgs = receipt || receipts || toolHistory
+            ? (live.msgs ?? []).map((m, i) => (i === (live.msgs ?? []).length - 1 && m.r === "b" ? { ...m, toolReceipt: receipt || undefined, toolReceipts: receipts, toolHistory } : m))
             : live.msgs;
           window.ketcode.sessions.save({ id: live.id, title: live.title, mode, msgs }).then(() => refreshSessions(mode));
           const last = msgs?.[msgs.length - 1];

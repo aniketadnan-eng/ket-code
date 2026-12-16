@@ -299,10 +299,13 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // so ONE poisoned empty reply silently kills EVERY later message in the session
   // ("after a problem, no messages come from my models"). Drop empty bot messages here;
   // providers.cjs drops them defensively too.
-  const history = (session?.msgs ?? []).slice(-30)
-    .filter((m) => m.r !== "tool")
-    .filter((m) => m.r !== "b" || String(m.text ?? "").trim().length > 0)
-    .map((m) => ({ role: m.r === "u" ? "user" : "assistant", text: m.text ?? "", toolReceipt: m.toolReceipt, toolReceipts: m.toolReceipts }));
+  const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
+  const history = useV2
+    ? require("./engine/history.cjs").buildHistoryFromSession(session?.msgs ?? [], { includeToolMessages: true })
+    : (session?.msgs ?? []).slice(-30)
+        .filter((m) => m.r !== "tool")
+        .filter((m) => m.r !== "b" || String(m.text ?? "").trim().length > 0)
+        .map((m) => ({ role: m.r === "u" ? "user" : "assistant", text: m.text ?? "", toolReceipt: m.toolReceipt, toolReceipts: m.toolReceipts }));
   const ctl = new AbortController();
   aborts.set(sessionId, ctl);
   const send = (payload) => { try { event.sender.send(`chat:event:${sessionId}`, payload); } catch { /* window gone */ } };
@@ -316,7 +319,6 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   }
   const chatSession = { url: session?.chatUrl ?? "", updated: "" }; // PATCH 22: one ChatGPT chat per Ket session
   try {
-    const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
     const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
     const ctx = agentContext();
     const adapters = useV2
@@ -332,13 +334,13 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
       onEvent: (e) => { if (!ctl.signal.aborted && aborts.get(sessionId) === ctl) send(e); },
     });
     if (ctl.signal.aborted || aborts.get(sessionId) !== ctl) {
-      return { ok: false, aborted: true, text: "", toolResults: [] };
+      return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: Array.isArray(result?.toolHistory) ? result.toolHistory : [] };
     }
     try { require("./ketlog.cjs").logEvent(stores.dir, { kind: "turn:result", text: String(result?.text ?? "").slice(0, 400), meta: { ok: result?.ok !== false, stopped: result?.stopped === true, tools: (result?.toolResults ?? []).length } }); } catch { /* logging */ }
     return { ok: true, ...result };
   } catch (err) {
     if (ctl.signal.aborted || aborts.get(sessionId) !== ctl) {
-      return { ok: false, aborted: true, text: "", toolResults: [] };
+      return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
     }
     throw err;
   } finally {
