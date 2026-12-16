@@ -126,7 +126,13 @@ async function runTurn(opts = {}) {
 
   let criticRes = { ok: true, issues: [], diff: "" };
   if (editedFiles.length > 0) {
-    criticRes = await reviewEdits({ userText, projectDir, editedFiles, callLocal });
+    criticRes = await reviewEdits({
+      userText,
+      projectDir,
+      editedFiles,
+      isVerified: Boolean(tier1.isVerified),
+      callLocal,
+    });
     emit({
       diff: {
         files: editedFiles,
