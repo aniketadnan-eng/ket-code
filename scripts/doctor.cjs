@@ -13,6 +13,31 @@
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Same data-dir resolution as electron/main.cjs: KETCODE_DATA_DIR override, else
+// app.getPath("userData") under the KetCode app name (%APPDATA%\\KetCode on Windows).
+function resolveUserDataPath(env = process.env) {
+  if (env.KETCODE_DATA_DIR) return env.KETCODE_DATA_DIR;
+  const path = require("node:path");
+  const os = require("node:os");
+  const appData = env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  return path.join(appData, "KetCode");
+}
+
+// Must run before app.whenReady() so safeStorage uses KetCode's userData identity.
+function applyElectronIdentity(electron, env = process.env) {
+  const userDataPath = resolveUserDataPath(env);
+  const app = electron && electron.app;
+  if (app) {
+    if (typeof app.setName === "function") app.setName("KetCode");
+    if (typeof app.setPath === "function") app.setPath("userData", userDataPath);
+  }
+  return userDataPath;
+}
+
+function keyDecryptReason(entry, userDataPath) {
+  return `API key for ${entry?.name || "(unnamed)"} could not be decrypted (safeStorage) - re-save it in KetCode settings (userData: ${userDataPath})`;
+}
+
 const PROMPT = "Reply with the single word: pong";
 const TOOL_PROMPT = 'Call the echo tool with the text "ping". After you get the tool result, reply with the echoed text.';
 const ECHO_TOOL = {
@@ -113,7 +138,9 @@ async function callAdapter(adapters, params, { isLocal, entry, opts, secrets, ex
       return { ok: false, reason: "empty reply" };
     }
 
-    lastReason = redactSecrets(errorText, secrets);
+    lastReason = /\b401\b|unauthorized/i.test(errorText)
+      ? "provider rejected the key (401)"
+      : redactSecrets(errorText, secrets);
     if (isLocal && UNREACHABLE_RE.test(errorText) && Date.now() - started < retryWindow) {
       await sleep(retryDelay);
       continue;
@@ -140,6 +167,13 @@ async function runModelProvider(provider, entry, opts, secretsAll) {
   }
   if (provider === "cloud" && !/https?:/i.test(String(entry.url || "").trim()) && !/^http/i.test(String(entry.url || ""))) {
     return { ...base, reason: `no cloud provider configured (expected "My model" via FreeLLMAPI)` };
+  }
+
+  const userDataPath = opts.userDataPath || resolveUserDataPath();
+  const rawKey = String(entry.apiKey || "").trim();
+  // Never send a request with a missing/undecrypted key: provider would just answer 401.
+  if (entry.keyError || (provider === "cloud" && !rawKey)) {
+    return { ...base, reason: keyDecryptReason(entry, userDataPath) };
   }
 
   const secrets = [entry.apiKey, ...secretsAll].filter(Boolean);
@@ -350,16 +384,17 @@ function makeConsultWindow(electron) {
 
 async function main() {
   const electron = detectElectron();
+  const dataDir = resolveUserDataPath(process.env);
   if (electron) {
+    applyElectronIdentity(electron, process.env);
     if (typeof electron.app.on === "function") electron.app.on("window-all-closed", () => {});
+  }
+  console.log(`userData=${dataDir}`);
+  if (electron) {
     await electron.app.whenReady();
   }
   const fs = require("node:fs");
-  const os = require("node:os");
   const path = require("node:path");
-  const dataDir =
-    process.env.KETCODE_DATA_DIR ||
-    path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "KetCode");
 
   let settings = {};
   try {
@@ -382,12 +417,16 @@ async function main() {
   }
   const entries = ((keystore && keystore.store && keystore.store.entries) || []).map((e) => {
     let apiKey = "";
-    try {
-      apiKey = keystore.decrypt(e.apiKeyEnc) || "";
-    } catch {
-      apiKey = "";
+    let keyError = false;
+    if (e.apiKeyEnc) {
+      try {
+        apiKey = (keystore && keystore.decrypt(e.apiKeyEnc)) || "";
+      } catch {
+        apiKey = "";
+      }
+      if (!String(apiKey).trim()) keyError = true;
     }
-    return { id: e.id, name: e.name, url: e.url, protocol: e.protocol, model: e.model, apiKey };
+    return { id: e.id, name: e.name, url: e.url, protocol: e.protocol, model: e.model, apiKey, keyError };
   });
 
   let webConsult = null;
@@ -415,6 +454,7 @@ async function main() {
     result = await runDoctor({
       entries,
       settings,
+      userDataPath: dataDir,
       ctx,
       createAdapters: ({ entry }) =>
         createLiveAdapters({
@@ -453,4 +493,13 @@ if (require.main === module || detectElectron()) {
   });
 }
 
-module.exports = { runDoctor, selectProviders, redactSecrets, formatLine, PROMPT, ECHO_TOOL };
+module.exports = {
+  runDoctor,
+  selectProviders,
+  redactSecrets,
+  formatLine,
+  resolveUserDataPath,
+  applyElectronIdentity,
+  PROMPT,
+  ECHO_TOOL,
+};

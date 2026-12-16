@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRequire } from "node:module";
+import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const { runDoctor, selectProviders } = require("../../scripts/doctor.cjs");
+const { runDoctor, selectProviders, applyElectronIdentity, resolveUserDataPath } = require("../../scripts/doctor.cjs");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -130,6 +131,83 @@ describe("Task 2: doctor script", () => {
     expect(all).not.toContain("super-secret-key-123");
     expect(all).not.toContain("sk-live-secret999");
     expect(all).toContain("[redacted]");
+    expect(res.exitCode).toBe(1);
+  });
+});
+
+describe("Task 2b: doctor identity and key errors", () => {
+  const USER_DATA = "C:\\Users\\test\\AppData\\Roaming\\KetCode";
+
+  it("sets app name and userData in order before use, matching main.cjs resolution", () => {
+    const calls = [];
+    const fakeElectron = {
+      app: {
+        setName: vi.fn((name) => calls.push(`setName:${name}`)),
+        setPath: vi.fn((key, value) => calls.push(`setPath:${key}:${value}`)),
+      },
+    };
+    const env = { APPDATA: "C:\\Users\\test\\AppData\\Roaming" };
+    const expected = path.join(env.APPDATA, "KetCode");
+    expect(resolveUserDataPath(env)).toBe(expected);
+    const used = applyElectronIdentity(fakeElectron, env);
+    expect(used).toBe(expected);
+    expect(fakeElectron.app.setName).toHaveBeenCalledWith("KetCode");
+    expect(fakeElectron.app.setPath).toHaveBeenCalledWith("userData", expected);
+    expect(calls).toEqual(["setName:KetCode", `setPath:userData:${expected}`]);
+
+    // KETCODE_DATA_DIR override is the same value main.cjs uses.
+    const calls2 = [];
+    const fake2 = {
+      app: {
+        setName: vi.fn((n) => calls2.push(n)),
+        setPath: vi.fn((k, v) => calls2.push(`${k}:${v}`)),
+      },
+    };
+    const env2 = { APPDATA: env.APPDATA, KETCODE_DATA_DIR: "D:\\ket-data" };
+    expect(resolveUserDataPath(env2)).toBe("D:\\ket-data");
+    applyElectronIdentity(fake2, env2);
+    expect(calls2).toEqual(["KetCode", "userData:D:\\ket-data"]);
+  });
+
+  it("reports an empty/undecryptable key as FAIL without any network call", async () => {
+    const lines = [];
+    const callModel = vi.fn(goodCallModel());
+    const res = await runDoctor({
+      entries: [LOCAL_ENTRY, { ...CLOUD_ENTRY, apiKey: "", keyError: true }],
+      settings: {},
+      userDataPath: USER_DATA,
+      adapters: { callModel, askWeb: vi.fn(async () => ({ ok: true, service: "gemini", answer: "pong" })) },
+      print: (l) => lines.push(l),
+    });
+    // Only the local provider was called (3 calls); cloud must not hit callModel.
+    expect(callModel).toHaveBeenCalledTimes(3);
+    const cloud = res.results.find((r) => r.provider === "cloud");
+    expect(cloud.status).toBe("FAIL");
+    expect(cloud.reason).toContain("API key for My model could not be decrypted (safeStorage) - re-save it in KetCode settings");
+    expect(cloud.reason).toContain(USER_DATA);
+    expect(res.exitCode).toBe(1);
+    expect(lines.some((l) => /^FAIL cloud /.test(l) && /could not be decrypted \(safeStorage\)/.test(l))).toBe(true);
+  });
+
+  it("reports a real 401 with a non-empty key as provider rejected the key (401)", async () => {
+    const lines = [];
+    const res = await runDoctor({
+      entries: [LOCAL_ENTRY, CLOUD_ENTRY],
+      settings: {},
+      userDataPath: USER_DATA,
+      createAdapters: ({ provider }) => {
+        if (provider === "cloud") {
+          return { callModel: vi.fn(async () => { throw new Error("401 Unauthorized"); }) };
+        }
+        if (provider === "local") return { callModel: goodCallModel() };
+        return { askWeb: vi.fn(async () => ({ ok: true, service: "gemini", answer: "pong" })) };
+      },
+      print: (l) => lines.push(l),
+    });
+    const cloud = res.results.find((r) => r.provider === "cloud");
+    expect(cloud.status).toBe("FAIL");
+    expect(cloud.reason).toBe("provider rejected the key (401)");
+    expect(lines.some((l) => /^FAIL cloud /.test(l) && /provider rejected the key \(401\)/.test(l))).toBe(true);
     expect(res.exitCode).toBe(1);
   });
 });
