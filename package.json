@@ -8,6 +8,7 @@
     "test": "vitest run --reporter=dot",
     "selftest": "electron . --selftest",
     "smoke": "electron . --smoke",
+    "doctor": "electron scripts/doctor.cjs",
     "start": "electron ."
   },
   "keywords": [],
