@@ -241,14 +241,28 @@ function parseResponse(protocol, data) {
     const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
     const toolCalls = (data.content ?? []).filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, args: b.input ?? {} }));
     const stop = data.stop_reason === "max_tokens" ? "length" : undefined;
-    return { text, toolCalls, stop };
+    return {
+      text,
+      toolCalls,
+      stop,
+      finishReason: data.stop_reason || undefined,
+      model: data.model || undefined,
+      usage: data.usage || undefined,
+    };
   }
   if (protocol === "gemini") {
     const parts = data.candidates?.[0]?.content?.parts ?? [];
     const text = parts.filter((p) => p.text).map((p) => p.text).join("");
     const toolCalls = parts.filter((p) => p.functionCall).map((p, i) => ({ id: `call-${i}`, name: p.functionCall.name, args: p.functionCall.args ?? {} }));
     const stop = data.candidates?.[0]?.finishReason === "MAX_TOKENS" ? "length" : undefined;
-    return { text, toolCalls, ...(stop ? { stop } : {}), model: data.modelVersion || data.model || undefined };
+    return {
+      text,
+      toolCalls,
+      ...(stop ? { stop } : {}),
+      finishReason: data.candidates?.[0]?.finishReason || undefined,
+      model: data.modelVersion || data.model || undefined,
+      usage: data.usageMetadata || undefined,
+    };
   }
   const msg = data.choices?.[0]?.message ?? {};
   let args = msg.tool_calls ?? [];
@@ -264,7 +278,15 @@ function parseResponse(protocol, data) {
   // — surface it instead of showing "returned an empty reply"
   const content = msg.content ?? "";
   const text = content || (reasoning && String(reasoning).trim() ? reasoning : "");
-  return { text, toolCalls, stop: data.choices?.[0]?.finish_reason === "length" ? "length" : undefined, reasoning, model: data.model || undefined };
+  return {
+    text,
+    toolCalls,
+    stop: data.choices?.[0]?.finish_reason === "length" ? "length" : undefined,
+    finishReason: data.choices?.[0]?.finish_reason || undefined,
+    reasoning,
+    model: data.model || undefined,
+    usage: data.usage || undefined,
+  };
 }
 
 /** Parses one SSE data payload; returns { text?, toolCalls? } or null for keep-alives. */
@@ -344,10 +366,15 @@ async function complete(cfg, { signal, timeoutMs } = {}) {
   const res = await postJson({ url: ep, headers }, payload, { signal, timeoutMs });
   const data = await res.json();
   const parsed = parseResponse(cfg.protocol, data);
+  const meta = {
+    ...(res.status != null ? { status: res.status } : {}),
+    ...(parsed.usage === undefined && data.usage !== undefined ? { usage: data.usage } : {}),
+    ...(parsed.usage === undefined && data.usageMetadata !== undefined ? { usage: data.usageMetadata } : {}),
+  };
   // ket-unified FIX 2 (Ask mode): tools are disabled, so any tool markup in the reply is
   // stray noise - strip it so the user sees clean prose.
-  if (!cfg.tools?.length && parsed.text) return { ...parsed, text: stripRawToolCallTags(parsed.text), raw: data };
-  return { ...parsed, raw: data };
+  if (!cfg.tools?.length && parsed.text) return { ...parsed, ...meta, text: stripRawToolCallTags(parsed.text), raw: data };
+  return { ...parsed, ...meta, raw: data };
 }
 
 /** Streaming completion: onEvent({text?, reasoning?, tool*}) per chunk; resolves to the full
@@ -384,7 +411,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   catch (e) { mapAbort(e, timeoutMs); }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let buf = "", full = "", reasoning = "", stop, sawData = false, streamModel = "";
+  let buf = "", full = "", reasoning = "", stop, sawData = false, streamModel = "", usage, finishReason;
   // accumulate tool calls by index/id
   const tools = new Map();
   const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
@@ -404,6 +431,14 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
         let evt;
         try { evt = JSON.parse(payloadStr); } catch { continue; }
         if (!streamModel) streamModel = String(evt.model || evt.modelVersion || evt.message?.model || "");
+        if (evt.usage) usage = evt.usage;
+        else if (evt.message?.usage) usage = evt.message.usage;
+        else if (evt.message_start?.message?.usage) usage = evt.message_start.message.usage;
+        else if (evt.message_delta?.usage) usage = evt.message_delta.usage;
+        else if (evt.usageMetadata) usage = evt.usageMetadata;
+        if (evt.choices?.[0]?.finish_reason) finishReason = evt.choices[0].finish_reason;
+        else if (evt.delta?.stop_reason) finishReason = evt.delta.stop_reason;
+        else if (evt.candidates?.[0]?.finishReason) finishReason = evt.candidates[0].finishReason;
         const parsed = parseStreamEvent(cfg.protocol, evt) ?? {};
         if (parsed.text) { full += parsed.text; emit({ text: parsed.text }); }
         // Also parse <tool>...</tool> blocks from the accumulated content
@@ -444,7 +479,17 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   // ket-unified FIX 2 (Ask mode): tools disabled - strip stray tool markup from the resolved
   // text (already-streamed chunks went out raw; what the UI finally shows is clean).
   const text = !cfg.tools?.length && full ? stripRawToolCallTags(full) : full;
-  return { text, toolCalls, stop, reasoning: reasoning || undefined, empty, model: streamModel || undefined };
+  return {
+    text,
+    toolCalls,
+    stop,
+    finishReason,
+    usage,
+    reasoning: reasoning || undefined,
+    empty,
+    ...(res.status != null ? { status: res.status } : {}),
+    model: streamModel || undefined,
+  };
 }
 
 // Streaming may be flaky on some proxies: a non-streaming retry salvages the answer —

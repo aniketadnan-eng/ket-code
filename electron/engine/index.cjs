@@ -10,6 +10,7 @@ const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
 const { tierForEntry } = require("./adapters.cjs");
 const { appendEvent } = require("../eventlog.cjs");
+const { createEventLog } = require("./event-log.cjs");
 const {
   loadSkills,
   buildSkillCatalog,
@@ -73,8 +74,32 @@ async function runTurn(opts = {}) {
 
   const rawEmit = typeof onEvent === "function" ? onEvent : () => {};
   const dataDir = opts.dataDir || ctx?.dataDir || null;
+  const newLogPath = opts.eventLogPath || ctx?.eventLogPath || null;
+  let baseEventLog = opts.eventLog || null;
+  if (!baseEventLog && newLogPath) {
+    baseEventLog = createEventLog({
+      path: newLogPath,
+      secrets: (Array.isArray(entries) ? entries : []).map((e) => e && e.apiKey).filter(Boolean),
+    });
+  }
+  const useNewEventLog = Boolean(baseEventLog);
+  const sessionId = opts.sessionId ?? ctx?.sessionId ?? "default";
+  const turnId = opts.turnId || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const eventLog = baseEventLog
+    ? typeof baseEventLog.child === "function"
+      ? baseEventLog.child({ sessionId, turnId })
+      : baseEventLog
+    : null;
+  const newLog = (event, fields) => {
+    if (!eventLog || typeof eventLog.log !== "function") return;
+    try {
+      eventLog.log(event, fields);
+    } catch {
+      /* logging must never break a turn */
+    }
+  };
   const logEvent = (event) => {
-    if (!dataDir) return;
+    if (!dataDir || useNewEventLog) return;
     try {
       appendEvent(dataDir, event);
     } catch {
@@ -101,6 +126,11 @@ async function runTurn(opts = {}) {
           };
           if (r.ok === false) event.error = String(r.error || r.stderr || "failed").slice(0, 300);
           logEvent(event);
+          newLog("tool_call", {
+            tool: String(e.tool.name || "tool"),
+            ok: r.ok !== false,
+            duration_ms: Number(e.tool.durationMs ?? 0),
+          });
         }
         if (e.stage === "Paused") {
           logEvent({
@@ -113,6 +143,7 @@ async function runTurn(opts = {}) {
         if (e.error) {
           const msg = typeof e.error === "string" ? e.error : e.error?.message || String(e.error);
           logEvent({ kind: "error", message: String(msg).slice(0, 500) });
+          newLog("error", { message: String(msg) });
         }
       } catch {
         /* logging must never break a turn */
@@ -121,9 +152,30 @@ async function runTurn(opts = {}) {
     rawEmit(e);
   };
   const modelLabel = entries?.[0]?.model || "default";
+  const turnStartedAt = Date.now();
+  newLog("turn_start", { mode, model: modelLabel });
+  const finishTurn = (result) => {
+    try {
+      const fields = {
+        ok: result?.ok !== false,
+        aborted: Boolean(result?.aborted),
+        stopped: Boolean(result?.stopped),
+        steps: result?.steps ?? 0,
+        tool_count: Array.isArray(result?.toolResults) ? result.toolResults.length : 0,
+        duration_ms: Date.now() - turnStartedAt,
+      };
+      if (result?.intent) fields.intent = result.intent;
+      if (result?.truncated) fields.truncated = true;
+      if (result?.error) fields.error = String(result.error);
+      newLog("turn_end", fields);
+    } catch {
+      /* logging must never break a turn */
+    }
+    return result;
+  };
 
   if (signal?.aborted) {
-    return { ok: false, aborted: true, text: "", toolResults: [] };
+    return finishTurn({ ok: false, aborted: true, text: "", toolResults: [] });
   }
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
@@ -157,6 +209,7 @@ async function runTurn(opts = {}) {
   }
   for (const sel of selectedSkills) {
     logEvent({ kind: "skill", skill: sel.skill.name, reason: sel.reason });
+    newLog("skill_load", { skill: sel.skill.name, reason: sel.reason });
     emit({
       stage: `using skill: ${sel.skill.name}`,
       note: `using skill: ${sel.skill.name}`,
@@ -182,7 +235,7 @@ async function runTurn(opts = {}) {
   if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
     emit({ token: route.reply });
     emit({ done: true });
-    return { ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent };
+    return finishTurn({ ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent });
   }
 
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
@@ -190,7 +243,7 @@ async function runTurn(opts = {}) {
 
   if (typeof callModel !== "function") {
     emit({ tier: tierForEntry(entries?.[0]), model: modelLabel });
-    return { ok: true, text: "", toolResults: [], stopped: false };
+    return finishTurn({ ok: true, text: "", toolResults: [], stopped: false });
   }
 
   const customHandlers = {
@@ -207,6 +260,7 @@ async function runTurn(opts = {}) {
         };
       }
       logEvent({ kind: "skill", skill: skill.name, reason: "tool" });
+      newLog("skill_load", { skill: skill.name, reason: "tool" });
       return buildSkillLoadResult(skill);
     },
     web_consult: (args) =>
@@ -276,9 +330,10 @@ async function runTurn(opts = {}) {
     contextTokens: effectiveContextTokens,
     skillsCatalog,
     skillBodies,
+    eventLog,
   });
 
-  if (tier1.aborted) return tier1;
+  if (tier1.aborted) return finishTurn(tier1);
 
   const editedFilesOf = (toolResults) =>
     Array.from(
@@ -370,6 +425,13 @@ async function runTurn(opts = {}) {
         stallReason: stall.reason,
         service: frontierRes?.service || null,
       });
+      newLog("escalation", {
+        decision: "reject",
+        trigger: stall.kind,
+        reason: check.reason,
+        stall_reason: stall.reason,
+        service: frontierRes?.service || null,
+      });
       emit({ stage: "Frontier", note: `Frontier advice rejected: ${check.reason}` });
       current = { ...current, escalationRejected: check.reason, text: current.text || "" };
       tier1 = current;
@@ -383,6 +445,13 @@ async function runTurn(opts = {}) {
       reason: stall.reason,
       service: frontierRes?.service || null,
       adviceChars: check.text.length,
+    });
+    newLog("escalation", {
+      decision: "accept",
+      trigger: stall.kind,
+      reason: stall.reason,
+      service: frontierRes?.service || null,
+      advice_chars: check.text.length,
     });
 
     const rescueTurn = await runCoreLoop({
@@ -400,8 +469,9 @@ async function runTurn(opts = {}) {
       contextTokens: effectiveContextTokens,
       skillsCatalog,
       skillBodies,
+      eventLog,
     });
-    if (rescueTurn.aborted) return rescueTurn;
+    if (rescueTurn.aborted) return finishTurn(rescueTurn);
     escalations += 1;
     passToolResults = rescueTurn.toolResults || [];
     current = {
@@ -425,7 +495,7 @@ async function runTurn(opts = {}) {
   }
 
   emit({ done: true });
-  return tier1;
+  return finishTurn(tier1);
 }
 
 module.exports = { runTurn };

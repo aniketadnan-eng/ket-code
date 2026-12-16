@@ -208,6 +208,7 @@ function agentContext() {
   return {
     projectDir: stores.settings.get().projects.current || app.getAppPath(),
     dataDir: stores.dir,
+    eventLogPath: require("node:path").join(stores.dir, "events.log"),
     settings: stores.settings,
     alerts: stores.alerts,
     routine: stores.routine,
@@ -324,7 +325,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     const result = await engine.runTurn({
       ...adapters,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
-      entries, primaryId: entries[0].id, settings: stores.settings, ctx,
+      entries, primaryId: entries[0].id, sessionId, settings: stores.settings, ctx,
       checkpointId,
       signal: ctl.signal, images, files: uploadFiles, chatSession,
       routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),

@@ -27,7 +27,80 @@ function toolSignature(name, args) {
   return `${name}:${s}`;
 }
 
+function safeEventLog(eventLog, event, fields) {
+  if (!eventLog || typeof eventLog.log !== "function") return;
+  try {
+    eventLog.log(event, fields);
+  } catch {
+    /* logging must never break the loop */
+  }
+}
+
+function logModelCall(eventLog, reply, { maxTokens, durationMs, callError }) {
+  if (!eventLog) return;
+  if (callError) {
+    safeEventLog(eventLog, "model_call", {
+      provider: "model",
+      requested_model: null,
+      returned_model: null,
+      max_tokens: maxTokens,
+      finish_reason: null,
+      duration_ms: durationMs,
+      http_status: callError.status ?? callError.httpStatus ?? null,
+      usage: null,
+      ok: false,
+      error: String(callError.message || callError),
+    });
+    return;
+  }
+
+  const attempts = Array.isArray(reply?.attempts) ? reply.attempts : null;
+  if (attempts && attempts.length) {
+    for (const a of attempts) {
+      const fields = {
+        provider: a.provider ?? "model",
+        tier: a.tier ?? null,
+        requested_model: a.requested_model ?? null,
+        returned_model: a.returned_model ?? null,
+        max_tokens: a.max_tokens ?? maxTokens,
+        finish_reason: a.finish_reason ?? null,
+        duration_ms: Number.isFinite(a.duration_ms) ? a.duration_ms : durationMs,
+        http_status: a.http_status ?? null,
+        usage: a.usage ?? null,
+        ok: a.ok !== false,
+      };
+      if (a.error) fields.error = String(a.error);
+      safeEventLog(eventLog, "model_call", fields);
+    }
+    for (const f of Array.isArray(reply.fallbacks) ? reply.fallbacks : []) {
+      safeEventLog(eventLog, "fallback", {
+        from_provider: f.from_provider ?? null,
+        from_model: f.from_model ?? null,
+        to_provider: f.to_provider ?? null,
+        to_model: f.to_model ?? null,
+        reason: f.reason ? String(f.reason) : null,
+      });
+    }
+    return;
+  }
+
+  const fields = {
+    provider: reply?.provider ?? reply?.tier ?? "model",
+    requested_model: reply?.requestedModel ?? reply?.requested_model ?? null,
+    returned_model: reply?.model ?? reply?.responseModel ?? reply?.response_model ?? null,
+    max_tokens: maxTokens,
+    finish_reason: reply?.finishReason ?? reply?.finish_reason ?? reply?.stop ?? null,
+    duration_ms: durationMs,
+    http_status: reply?.httpStatus ?? reply?.http_status ?? reply?.status ?? null,
+    usage: reply?.usage ?? null,
+    ok: !reply?.error,
+  };
+  if (reply?.error) fields.error = typeof reply.error === "string" ? reply.error : "model returned an error";
+  safeEventLog(eventLog, "model_call", fields);
+}
+
 async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts) {
+  const startedAt = Date.now();
   const sig = toolSignature(tc.name, tc.args);
   const seen = breaker.get(sig) || 0;
   breaker.set(sig, seen + 1);
@@ -39,7 +112,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
     verify.recordToolCall(tc.name, tc.args, res);
     const entry = { name: tc.name, args: tc.args, result: res };
     toolResults.push(entry);
-    emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res } });
+    emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res, durationMs: Date.now() - startedAt } });
     return { role: "tool", name: tc.name, toolCallId: tc.id, content: JSON.stringify(res) };
   }
 
@@ -71,7 +144,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
   verify.recordToolCall(tc.name, tc.args, res);
   const entry = { name: tc.name, args: tc.args, result: res };
   toolResults.push(entry);
-  emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res } });
+  emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res, durationMs: Date.now() - startedAt } });
   return {
     role: "tool",
     name: tc.name,
@@ -102,6 +175,7 @@ async function runCoreLoop({
   images = [],
   skillsCatalog = "",
   skillBodies = [],
+  eventLog = null,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -164,25 +238,33 @@ async function runCoreLoop({
     steps += 1;
 
     let streamedThisStep = false;
-    const reply = await callModel({
-      messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
-      systemPrompt,
-      tools,
-      signal,
-      depth,
-      maxTokens,
-      onEvent: emit,
-      onTextDelta: (delta) => {
-        if (!delta) return;
-        if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
-          emit({ token: "\n\n", textDelta: "\n\n" });
-        }
-        streamedThisStep = true;
-        turnEmittedText = true;
-        lastTurnChar = String(delta).slice(-1);
-        emit({ token: delta, textDelta: delta });
-      },
-    });
+    const callStartedAt = Date.now();
+    let reply;
+    try {
+      reply = await callModel({
+        messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
+        systemPrompt,
+        tools,
+        signal,
+        depth,
+        maxTokens,
+        onEvent: emit,
+        onTextDelta: (delta) => {
+          if (!delta) return;
+          if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
+            emit({ token: "\n\n", textDelta: "\n\n" });
+          }
+          streamedThisStep = true;
+          turnEmittedText = true;
+          lastTurnChar = String(delta).slice(-1);
+          emit({ token: delta, textDelta: delta });
+        },
+      });
+    } catch (err) {
+      logModelCall(eventLog, null, { maxTokens, durationMs: Date.now() - callStartedAt, callError: err });
+      throw err;
+    }
+    logModelCall(eventLog, reply, { maxTokens, durationMs: Date.now() - callStartedAt });
 
     if (reply?.usage) totalUsage = reply.usage;
     const text = String(reply?.text || "");

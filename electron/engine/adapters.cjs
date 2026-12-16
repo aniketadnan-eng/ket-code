@@ -153,6 +153,9 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     const toolDefs = Array.isArray(tools) && tools.length ? tools : undefined;
     const maxAttempts = Math.min(pool.length, 8);
     let lastErr = "";
+    const attempts = [];
+    const fallbacks = [];
+    const providerName = (e, idx) => String(e?.name || e?.id || e?.model || `entry-${idx + 1}`);
 
     for (let i = 0; i < maxAttempts; i += 1) {
       if (sig?.aborted) {
@@ -161,9 +164,35 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         throw err;
       }
       const entry = pool[i];
-      const entryLabel = entry.name || entry.model || `entry-${i + 1}`;
+      const provider = providerName(entry, i);
+      const tier = tierForEntry(entry);
+      const nextEntry = pool[i + 1] || null;
+      const attemptStarted = Date.now();
       let attemptStreamed = "";
       let streamError = "";
+      const makeAttempt = (overrides = {}) => ({
+        provider,
+        tier,
+        requested_model: entry.model,
+        returned_model: null,
+        max_tokens: maxTokens,
+        finish_reason: null,
+        http_status: null,
+        usage: null,
+        duration_ms: Date.now() - attemptStarted,
+        ok: false,
+        ...overrides,
+      });
+      const pushFallback = (reason) => {
+        if (!nextEntry) return;
+        fallbacks.push({
+          from_provider: provider,
+          from_model: entry.model,
+          to_provider: providerName(nextEntry, i + 1),
+          to_model: nextEntry.model,
+          reason: String(reason || "provider failed").slice(0, 300),
+        });
+      };
 
       try {
         const res = await providers.completeWithFallback(
@@ -193,9 +222,25 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
           .map(normalizeToolCall)
           .filter(Boolean);
         const errDetail = res?.error || streamError;
+        const responseModel = String(res?.model || res?.raw?.model || "").trim() || null;
+        const httpStatus = res?.status ?? res?.httpStatus ?? null;
+        const usage = res?.usage ?? null;
+        const finishReason = res?.finishReason ?? res?.stop ?? null;
 
         if (!text.trim() && toolCalls.length === 0) {
           lastErr = errDetail || "Model returned an empty response.";
+          attempts.push(
+            makeAttempt({
+              ok: false,
+              returned_model: responseModel,
+              finish_reason: finishReason,
+              http_status: httpStatus,
+              usage,
+              duration_ms: Date.now() - attemptStarted,
+              error: lastErr,
+            })
+          );
+          pushFallback(lastErr);
           continue; // rotate to the next provider entry
         }
         if (res?.error && !text.trim()) {
@@ -204,27 +249,51 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         }
         const emitEvent =
           typeof callEvent === "function" ? callEvent : typeof onEvent === "function" ? onEvent : null;
-        const responseModel = String(res?.model || res?.raw?.model || "").trim() || null;
         if (emitEvent) {
           emitEvent({
-            tier: tierForEntry(entry),
+            tier,
             model: entry.model,
             ...(responseModel ? { responseModel } : {}),
           });
         }
+        attempts.push(
+          makeAttempt({
+            ok: true,
+            returned_model: responseModel,
+            finish_reason: finishReason,
+            http_status: httpStatus,
+            usage,
+            duration_ms: Date.now() - attemptStarted,
+          })
+        );
         return {
           text,
           toolCalls,
           usage: res?.usage || null,
           stop: res?.stop || null,
           ...(responseModel ? { model: responseModel } : {}),
+          provider,
+          tier,
+          requestedModel: entry.model,
+          httpStatus,
+          finishReason,
+          attempts,
+          ...(fallbacks.length ? { fallbacks } : {}),
         };
       } catch (err) {
         if (err?.aborted || err?.name === "AbortError" || sig?.aborted) throw err;
         lastErr = err?.message || String(err);
-        void entryLabel;
+        const status = err?.status ?? null;
+        attempts.push(
+          makeAttempt({
+            ok: false,
+            http_status: status,
+            duration_ms: Date.now() - attemptStarted,
+            error: lastErr,
+          })
+        );
+        pushFallback(lastErr);
         // Try the next provider entry for transient / rate-limit / dead-endpoint errors.
-        const status = err?.status;
         if (status && status < 500 && status !== 429 && status !== 408) {
           // Auth / bad request on this entry: still try other entries in case the pool is mixed.
           continue;
@@ -240,6 +309,8 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       text: `Error: ${lastErr || "All provider entries failed"}`,
       toolCalls: [],
       error: true,
+      attempts,
+      ...(fallbacks.length ? { fallbacks } : {}),
     };
   }
 

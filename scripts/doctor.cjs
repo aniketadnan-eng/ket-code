@@ -425,9 +425,36 @@ async function runDoctor(opts = {}) {
   for (const line of lines) print(line);
   const ok = local.status === "PASS" && cloud.status === "PASS" && image.status !== "FAIL";
   const exitCode = ok ? 0 : 1;
-  const logTarget =
-    opts.eventsLogPath || (opts.dataDir ? require("node:path").join(String(opts.dataDir), "events.log") : null);
-  if (logTarget) {
+  const newLogPath = opts.eventLogPath || opts.eventsLogPath || null;
+  if (newLogPath) {
+    try {
+      const { createEventLog } = require("../electron/engine/event-log.cjs");
+      const logger = createEventLog({
+        path: newLogPath,
+        sessionId: "doctor",
+        turnId: opts.doctorRunId || `doctor-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        secrets: secretsAll,
+      });
+      for (const r of results) {
+        const reason = r.reason ? String(r.reason).replace(/\s*\(reply:[^)]*\)/gi, "").trim() : "";
+        logger.log("doctor_result", {
+          provider: r.provider,
+          status: r.status,
+          entry: r.entryName || null,
+          model: r.model || null,
+          ...(r.service ? { service: r.service } : {}),
+          latency_ms: r.latencyMs,
+          ...(r.details ? { details: r.details } : {}),
+          ...(reason ? { reason } : {}),
+          ...(r.url ? { url: r.url } : {}),
+        });
+      }
+      await logger.flush();
+    } catch {
+      /* logging must never change the doctor result */
+    }
+  } else if (opts.dataDir) {
+    const logTarget = require("node:path").join(String(opts.dataDir), "events.log");
     try {
       const { appendEvent } = require("../electron/eventlog.cjs");
       appendEvent(logTarget, {
