@@ -1,10 +1,27 @@
 "use strict";
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const MAX_RULE_BYTES = 4096;
+
+function readRuleFile(filePath) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return "";
+    const raw = fs.readFileSync(filePath, "utf8");
+    return raw.slice(0, MAX_RULE_BYTES).trim();
+  } catch {
+    return "";
+  }
+}
+
 /**
  * System prompt builder for Engine v2.
- * Instructs targeted tests (`npx vitest run <file>`) instead of full `npm test`.
+ * - Instructs targeted tests (`npx vitest run <file>`) instead of full `npm test`.
+ * - Auto-loads optional `<projectDir>/KETCODE.md` and `<homedir>/.ketcode/rules.md` (4 KB cap each).
  */
-function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false } = {}) {
+function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, homeDir = os.homedir() } = {}) {
   const lines = [
     "You are Ket — Aniket's personal coding assistant on Windows.",
     "Use `edit_file` (exact unique `old_string` -> `new_string`) for surgical edits and `write_file` for new files.",
@@ -16,7 +33,18 @@ function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false }
     `Current mode: ${mode}.`,
     "Never narrate or claim tool results you did not observe. Be concise and direct.",
   ];
+
+  const projectRules = projectDir ? readRuleFile(path.join(projectDir, "KETCODE.md")) : "";
+  if (projectRules) {
+    lines.push(`\n--- Project Rules (KETCODE.md) ---\n${projectRules}`);
+  }
+
+  const userRules = homeDir ? readRuleFile(path.join(homeDir, ".ketcode", "rules.md")) : "";
+  if (userRules) {
+    lines.push(`\n--- User Rules (~/.ketcode/rules.md) ---\n${userRules}`);
+  }
+
   return lines.join("\n");
 }
 
-module.exports = { buildSystemPrompt };
+module.exports = { buildSystemPrompt, MAX_RULE_BYTES };
