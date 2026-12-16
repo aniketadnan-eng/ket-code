@@ -1,0 +1,514 @@
+// KetCode V5 — provider calls. Clean-room client for the three documented public HTTP
+// interfaces (OpenAI / Anthropic / Google Gemini). A URL may arrive with or without
+// /chat/completions or /v1 — normalised. Errors are surfaced VERBATIM to the UI: real
+// status codes, real "connection refused", never a generic message.
+const { truncate, uid } = require("./util.cjs");
+
+/** Strips /chat/completions (and stray trailing slash) to get the base URL. */
+function baseUrl(raw) {
+  let u = String(raw ?? "").trim().replace(/\/+$/, "");
+  u = u.replace(/\/chat\/completions$/, "");
+  return u;
+}
+
+/** True when the provider URL points at this machine or a LAN host — a locally served model
+ *  (e.g. PolyStrata + Qwen4 on http://127.0.0.1:8080/v1), not a paid cloud API. Local engines
+ *  are tuned differently, so we apply local sampling defaults instead of cloud ones. */
+function isLocalEndpoint(url) {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  let host = "";
+  try { host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch { return false; }
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0") return true;
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+// Nucleus sampling tuned for a locally served GGUF engine (PolyStrata + Qwen4-35B-A3B). The
+// engine is launched with these values baked in; sending them explicitly guarantees a proxy or
+// a differently-configured engine still gets them.
+const LOCAL_SAMPLING_DEFAULTS = Object.freeze({ top_p: 0.8, top_k: 20 });
+// ket-unified PHASE 2: clean Qwen 4 NON-THINKING chat defaults for the LOCAL PolyStrata
+// orchestrator endpoint (127.0.0.1:8080): instant Q&A replies with zero thinking delay
+// (enable_thinking false + effort "off" + Qwen 4 non-thinking sampling). The local diff
+// reviewer overrides these per-request with its own low-reasoning spec (see agent.cjs).
+const POLYSTRATA_SAMPLING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5, reasoning_effort: "off", chat_template_kwargs: { enable_thinking: false } });
+const POLYSTRATA_URL_RE = /127\.0\.0\.1:8080|\[::1\]:8080/;
+function isPolyStrata(url) { return POLYSTRATA_URL_RE.test(String(url ?? "")); }
+
+// ket-unified FIX 1: "PolyStrata target" = a LOCAL endpoint that is the inference port 8080,
+// OR any model explicitly named qwen4 / polystrata ON A LOCAL endpoint (the model-name fallback
+// covers localhost/127.0.0.1 hosts bound to a different port). Cloud URLs are NEVER PolyStrata
+// targets: OmniRoute (127.0.0.1:20128) is a LOCAL host but a cloud PROXY that 400s on 'top_k',
+// and every external cloud URL rejects the llama.cpp-style keys too - both lose the four keys.
+const POLYSTRATA_MODEL_RE = /qwen4|polystrata/i;
+function isPolyStrataTarget({ url, model } = {}) {
+  return isLocalEndpoint(String(url ?? "")) && (isPolyStrata(url) || POLYSTRATA_MODEL_RE.test(String(model ?? "")));
+}
+
+// ket-unified FIX 2: Qwen 4 anti-loop sampling. The four dials (temperature, top_p, top_k,
+// presence_penalty) are ENFORCED per thinking mode - the caller cannot override them - and the
+// caller's chat_template_kwargs.enable_thinking picks the mode. Non-thinking: presence_penalty
+// 1.5 kills repetition loops; thinking: a light 0.3 keeps Qwen 4 from repeating while leaving
+// reasoning free. Other caller fields (reasoning_effort, reasoning_budget_tokens) ride through.
+const QWEN4_NON_THINKING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5 });
+const QWEN4_THINKING = Object.freeze({ temperature: 1.0, top_p: 0.95, top_k: 20, presence_penalty: 0.3 });
+function polyStrataSampling(sampling) {
+  const caller = sampling && typeof sampling === "object" ? sampling : {};
+  const ctk = caller.chat_template_kwargs && typeof caller.chat_template_kwargs === "object" ? caller.chat_template_kwargs : {};
+  const thinking = !!ctk.enable_thinking;
+  const s = { ...POLYSTRATA_SAMPLING, ...caller, ...(thinking ? QWEN4_THINKING : QWEN4_NON_THINKING) };
+  s.chat_template_kwargs = { ...ctk, enable_thinking: thinking };
+  if (thinking && s.reasoning_effort === "off") delete s.reasoning_effort;
+  return s;
+}
+
+// ket-unified FIX 2: with tools disabled (Ask mode) the model has nothing to call, so any
+// tool-call markup in the reply is stray noise. Strip well-formed tool blocks and bare tool /
+// tool_call tags, leaving surrounding prose intact. Built from char codes so the literal
+// markup never appears in source (avoids write-time token corruption).
+function stripRawToolCallTags(text) {
+  const L = String.fromCharCode(60), R = String.fromCharCode(62), S = String.fromCharCode(47);
+  const pairRe = new RegExp(L + "tool" + R + "[\\s\\S]*?" + L + S + "tool" + R, "g");
+  const bareRe = new RegExp(L + "\\s*" + S + "?" + "\\s*(?:tool_call|tool)\\s*" + R, "gi");
+  return String(text ?? "").replace(pairRe, "").replace(bareRe, "").trim();
+}
+// Hermes upgrade: cap every single tool result at 12,000 chars so a huge file dump can never
+// stall the local context window.
+const TOOL_RESULT_MAX_CHARS = 12000;
+
+function hdr(protocol, apiKey) {
+  if (protocol === "anthropic") return { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" };
+  if (protocol === "gemini") return { "x-goog-api-key": apiKey, "content-type": "application/json" };
+  return { authorization: `Bearer ${apiKey}`, "content-type": "application/json" };
+}
+
+function endpoint({ url, protocol = "openai", apiKey = "", model = "" }, action) {
+  const base = baseUrl(url);
+  if (action === "models") return { url: protocol === "anthropic" ? `${base}/v1/models` : `${base}/models`, headers: hdr(protocol, apiKey) };
+  if (protocol === "anthropic") return { url: `${base}/v1/messages`, headers: hdr(protocol, apiKey) };
+  // V5.14.8: the non-streaming call must use :generateContent. It used the streaming URL, so
+  // complete() ran res.json() on an SSE body and every Gemini call that was not streamed failed.
+  if (protocol === "gemini") {
+    const verb = action === "stream" ? "streamGenerateContent?alt=sse" : "generateContent";
+    return { url: `${base}/models/${encodeURIComponent(model)}:${verb}`, headers: hdr(protocol, apiKey) };
+  }
+  return { url: `${base}/chat/completions`, headers: hdr(protocol, apiKey) };
+}
+
+// ---- request body assembly ----------------------------------------------------
+// Messages arrive protocol-agnostic:
+//   { role: 'system'|'user'|'assistant'|'tool', text?, toolCalls?:[{id,name,args}], toolCallId?, toolName?, images?:[{mime,data}] }
+function openaiBody({ model, messages, tools, toolChoice, maxTokens, temperature, stream, sampling }) {
+  const msgs = [];
+  for (const m of messages) {
+    if (m.role === "system") { msgs.push({ role: "system", content: m.text ?? "" }); continue; }
+    if (m.role === "tool") {
+      msgs.push({ role: "tool", tool_call_id: m.toolCallId ?? m.toolName ?? "tool", content: truncate(m.text ?? "", TOOL_RESULT_MAX_CHARS) || "(no output)" });
+      continue;
+    }
+    // an empty assistant message ("{\"role\":\"assistant\",\"content\":\"\"}") is REJECTED with a
+    // 400 by many providers — free API proxies especially — and one such message in the
+    // history then kills every later request in the session. Drop them.
+    if (m.role === "assistant" && !(m.text ?? "").trim() && !(m.images ?? []).length && !m.toolCalls?.length) continue;
+    const content = [];
+    if (m.text) content.push({ type: "text", text: m.text });
+    for (const img of m.images ?? []) content.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.data}` } });
+    if (m.toolCalls?.length) {
+      msgs.push({ role: "assistant", content: content.length ? content : null, tool_calls: m.toolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: JSON.stringify(tc.args ?? {}) } })) });
+    } else if (content.length) msgs.push({ role: m.role, content });
+    else msgs.push({ role: m.role, content: m.text ?? "" });
+  }
+  const body = { model, messages: msgs, stream };
+  if (maxTokens) body.max_tokens = maxTokens;
+  if (temperature != null) body.temperature = temperature;
+  // local-tuned nucleus sampling (top_k is a llama.cpp/Ollama/vLLM extension, only sent local)
+  if (sampling) {
+    if (sampling.temperature != null) body.temperature = sampling.temperature; // Hermes: PolyStrata forces temp 1.0 over the caller value
+    if (sampling.top_p != null) body.top_p = sampling.top_p;
+    if (sampling.top_k != null) body.top_k = sampling.top_k;
+    if (sampling.presence_penalty != null) body.presence_penalty = sampling.presence_penalty;
+    if (sampling.reasoning_effort != null) body.reasoning_effort = sampling.reasoning_effort;
+    if (sampling.reasoning_budget_tokens != null) body.reasoning_budget_tokens = sampling.reasoning_budget_tokens;
+    if (sampling.chat_template_kwargs != null) body.chat_template_kwargs = sampling.chat_template_kwargs; // ket-unified PHASE 2: per-request thinking toggle (local engines honor it; the cloud strip removes it on non-local endpoints)
+  }
+  if (tools?.length) {
+    body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema ?? { type: "object", properties: {} } } }));
+    body.tool_choice = toolChoice ?? "auto";
+  }
+  return body;
+}
+
+function anthropicBody({ model, messages, tools, maxTokens, temperature, stream, system, sampling }) {
+  const sys = messages.filter((m) => m.role === "system").map((m) => m.text ?? "").join("\n\n") || system || "";
+  const msgs = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    if (m.role === "tool") {
+      msgs.push({ role: "user", content: [{ type: "tool_result", tool_use_id: m.toolCallId ?? m.toolName, content: truncate(m.text ?? "", TOOL_RESULT_MAX_CHARS) || "(no output)" }] });
+      continue;
+    }
+    // empty assistant content is invalid for Anthropic too — skip instead of failing
+    if (m.role === "assistant" && !(m.text ?? "").trim() && !(m.images ?? []).length && !m.toolCalls?.length) continue;
+    const content = [];
+    if (m.toolCalls?.length) {
+      if (m.text) content.push({ type: "text", text: m.text });
+      for (const tc of m.toolCalls) content.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.args ?? {} });
+      msgs.push({ role: "assistant", content });
+      continue;
+    }
+    if (m.text) content.push({ type: "text", text: m.text });
+    for (const img of m.images ?? []) content.push({ type: "image", source: { type: "base64", media_type: img.mime, data: img.data } });
+    msgs.push({ role: m.role, content: content.length ? content : [{ type: "text", text: "" }] });
+  }
+  const body = { model, max_tokens: maxTokens || 4096, messages: msgs, stream };
+  if (sys) body.system = sys;
+  if (temperature != null) body.temperature = temperature;
+  if (sampling) { // Anthropic supports top_p/top_k (no presence_penalty param)
+    if (sampling.top_p != null) body.top_p = sampling.top_p;
+    if (sampling.top_k != null) body.top_k = sampling.top_k;
+  }
+  if (tools?.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema ?? { type: "object", properties: {} } }));
+  return body;
+}
+
+function geminiBody({ model, messages, tools, maxTokens, temperature, stream, system, sampling }) {
+  const sys = messages.filter((m) => m.role === "system").map((m) => m.text ?? "").join("\n\n") || system || "";
+  const contents = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    if (m.role === "tool") {
+      contents.push({ role: "user", parts: [{ functionResponse: { name: m.toolName ?? "tool", response: { result: truncate(m.text ?? "", TOOL_RESULT_MAX_CHARS) || "(no output)" } } }] });
+      continue;
+    }
+    // empty model parts are rejected by Gemini — skip instead of failing
+    if (m.role === "assistant" && !(m.text ?? "").trim() && !(m.images ?? []).length && !m.toolCalls?.length) continue;
+    const parts = [];
+    if (m.text) parts.push({ text: m.text });
+    for (const img of m.images ?? []) parts.push({ inline_data: { mime_type: img.mime, data: img.data } });
+    if (m.toolCalls?.length) for (const tc of m.toolCalls) parts.push({ functionCall: { name: tc.name, args: tc.args ?? {} } });
+    contents.push({ role: m.role === "assistant" ? "model" : "user", parts: parts.length ? parts : [{ text: "" }] });
+  }
+  const body = { contents, generationConfig: { maxOutputTokens: maxTokens || 4096 } };
+  if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+  if (temperature != null) body.generationConfig.temperature = temperature;
+  if (sampling) { // Gemini generationConfig uses camelCase topP/topK
+    if (sampling.top_p != null) body.generationConfig.topP = sampling.top_p;
+    if (sampling.top_k != null) body.generationConfig.topK = sampling.top_k;
+  }
+  if (tools?.length) body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema ?? { type: "object", properties: {} } })) }];
+  return body;
+}
+
+const LOCAL_ONLY_KEYS = ["top_k", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs"];
+function requestBody(cfg) {
+  // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
+  // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
+  // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
+  let sampling = cfg.sampling;
+  if (isPolyStrataTarget({ url: cfg.url, model: cfg.model })) {
+    const hasTools = Array.isArray(cfg.tools) && cfg.tools.length > 0;
+    const baseSampling = hasTools
+      ? {
+          ...(sampling || {}),
+          chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: true },
+          reasoning_effort: sampling?.reasoning_effort ?? "low",
+        }
+      : sampling;
+    sampling = polyStrataSampling(baseSampling);
+    if (cfg.protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; }
+  } else {
+    if (isLocalEndpoint(cfg.url)) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
+    if (sampling) { sampling = { ...sampling }; for (const k of LOCAL_ONLY_KEYS) delete sampling[k]; }
+  }
+  const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1
+    ? [...cfg.tools].sort((a, b) => String(a?.name ?? "").localeCompare(String(b?.name ?? "")))
+    : cfg.tools;
+  const thinkingActive = isPolyStrataTarget({ url: cfg.url, model: cfg.model }) && sampling?.chat_template_kwargs?.enable_thinking === true;
+  const maxTokens = thinkingActive && (!cfg.maxTokens || cfg.maxTokens < 4096) ? 4096 : cfg.maxTokens;
+  const c = (sampling === cfg.sampling && tools === cfg.tools && maxTokens === cfg.maxTokens) ? cfg : { ...cfg, sampling, tools, maxTokens };
+  if (cfg.protocol === "anthropic") return anthropicBody(c);
+  if (cfg.protocol === "gemini") return geminiBody(c);
+  return openaiBody(c);
+}
+
+// ---- response parsing ---------------------------------------------------------
+/** Normalises a full (non-streaming) response to { text, toolCalls:[{id,name,args}] }. */
+function parseResponse(protocol, data) {
+  if (protocol === "anthropic") {
+    const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+    const toolCalls = (data.content ?? []).filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, args: b.input ?? {} }));
+    const stop = data.stop_reason === "max_tokens" ? "length" : undefined;
+    return { text, toolCalls, stop };
+  }
+  if (protocol === "gemini") {
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const text = parts.filter((p) => p.text).map((p) => p.text).join("");
+    const toolCalls = parts.filter((p) => p.functionCall).map((p, i) => ({ id: `call-${i}`, name: p.functionCall.name, args: p.functionCall.args ?? {} }));
+    return { text, toolCalls };
+  }
+  const msg = data.choices?.[0]?.message ?? {};
+  let args = msg.tool_calls ?? [];
+  // some OpenAI-compatible servers return arguments as an object instead of a string
+  const toolCalls = args.map((tc, i) => {
+    let parsed = {};
+    if (typeof tc.function?.arguments === "string") { try { parsed = JSON.parse(tc.function.arguments || "{}"); } catch { parsed = { _raw: tc.function.arguments }; } }
+    else if (tc.function?.arguments && typeof tc.function.arguments === "object") parsed = tc.function.arguments;
+    return { id: tc.id ?? `call-${i}`, name: tc.function?.name, args: parsed };
+  }).filter((tc) => tc.name);
+  const reasoning = msg.reasoning_content ?? msg.reasoning ?? undefined;
+  // free proxies sometimes emit ONLY reasoning_content (the answer never lands in content)
+  // — surface it instead of showing "returned an empty reply"
+  const content = msg.content ?? "";
+  const text = content || (reasoning && String(reasoning).trim() ? reasoning : "");
+  return { text, toolCalls, stop: data.choices?.[0]?.finish_reason === "length" ? "length" : undefined, reasoning };
+}
+
+/** Parses one SSE data payload; returns { text?, toolCalls? } or null for keep-alives. */
+function parseStreamEvent(protocol, evt) {
+  if (protocol === "anthropic") {
+    if (evt.type === "content_block_start" && evt.content_block?.type === "tool_use") return { toolCallStart: { id: evt.content_block.id, name: evt.content_block.name } };
+    if (evt.type === "content_block_delta") {
+      if (evt.delta?.type === "text_delta") return { text: evt.delta.text ?? "" };
+      if (evt.delta?.type === "input_json_delta") return { toolArgsDelta: evt.delta.partial_json ?? "" };
+    }
+    if (evt.type === "message_delta" && evt.delta?.stop_reason === "max_tokens") return { stop: "length" };
+    return null;
+  }
+  if (protocol === "gemini") {
+    const parts = evt.candidates?.[0]?.content?.parts ?? [];
+    const out = {};
+    for (const p of parts) {
+      if (p.text) out.text = (out.text ?? "") + p.text;
+      if (p.functionCall) (out.toolCalls ??= []).push({ id: `call-${(out.toolCalls?.length ?? 0)}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  const delta = evt.choices?.[0]?.delta ?? {};
+  const out = {};
+  if (delta.content) out.text = delta.content;
+  if (delta.reasoning_content || delta.reasoning) out.reasoning = delta.reasoning_content ?? delta.reasoning;
+  if (delta.tool_calls) {
+    for (const tc of delta.tool_calls) {
+      const i = tc.index ?? 0;
+      (out.toolDeltas ??= [])[i] ??= { index: i, id: undefined, name: "", args: "" };
+      if (tc.id) out.toolDeltas[i].id = tc.id;
+      if (tc.function?.name) out.toolDeltas[i].name += tc.function.name;
+      if (tc.function?.arguments) out.toolDeltas[i].args += tc.function.arguments;
+    }
+  }
+  if (evt.choices?.[0]?.finish_reason === "length") out.stop = "length";
+  return Object.keys(out).length ? out : null;
+}
+
+function httpError(status, text) {
+  const t = String(text ?? "").slice(0, 200).replace(/\s+/g, " ").trim();
+  const label = status === 401 ? "401 Unauthorized — check the API key"
+    : status === 403 ? "403 Forbidden — key lacks access to this model"
+    : status === 404 ? `404 Not Found — check the URL (${t.slice(0, 80)})`
+    : status === 429 ? `429 Rate limited${t ? ` — ${t.slice(0, 100)}` : ""}`
+    : `${status} ${t.slice(0, 140)}`;
+  const e = new Error(label);
+  e.status = status;
+  return e;
+}
+
+/** Caller signal + a hard timeout, combined. No provider call can hang forever. */
+function withTimeout(signal, timeoutMs) {
+  const t = AbortSignal.timeout(timeoutMs ?? 90000);
+  return signal ? AbortSignal.any([signal, t]) : t;
+}
+function mapAbort(e, timeoutMs) {
+  if (e.name === "AbortError") { const err = new Error("aborted"); err.aborted = true; throw err; }
+  if (e.name === "TimeoutError") throw new Error(`Request timed out after ${Math.round((timeoutMs ?? 90000) / 1000)} s — the server accepted the connection but never answered.`);
+  throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`);
+}
+
+async function postJson(ep, payload, { signal, timeoutMs, headers = {} } = {}) {
+  let res;
+  try { res = await fetch(ep.url, { method: "POST", headers: { ...ep.headers, ...headers }, body: JSON.stringify(payload), signal: withTimeout(signal, timeoutMs) }); }
+  catch (e) { mapAbort(e, timeoutMs); }
+  if (!res.ok) throw httpError(res.status, await res.text().catch(() => ""));
+  return res;
+}
+
+/** Non-streaming chat completion. Returns { text, toolCalls, stop, reasoning?, raw }. */
+async function complete(cfg, { signal, timeoutMs } = {}) {
+  if (!cfg.model) throw new Error("No model id set for this entry.");
+  const { url: ep, headers } = endpoint(cfg, "chat");
+  const payload = requestBody({ ...cfg, stream: false });
+  const res = await postJson({ url: ep, headers }, payload, { signal, timeoutMs });
+  const data = await res.json();
+  const parsed = parseResponse(cfg.protocol, data);
+  // ket-unified FIX 2 (Ask mode): tools are disabled, so any tool markup in the reply is
+  // stray noise - strip it so the user sees clean prose.
+  if (!cfg.tools?.length && parsed.text) return { ...parsed, text: stripRawToolCallTags(parsed.text), raw: data };
+  return { ...parsed, raw: data };
+}
+
+/** Streaming completion: onEvent({text?, reasoning?, tool*}) per chunk; resolves to the full
+ *  result. If the server ignores streaming (or the SSE parse yields nothing), the result is
+ *  flagged `empty` so the caller can retry non-streaming instead of showing a blank reply. */
+
+/** Parses <tool>...</tool> blocks from text content and emits tool calls. */
+function parseTextToolCallsFromContent(text, tools, emit) {
+  const re = /<tool>\s*(\{[\s\S]*?\})\s*<\/tool>/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    try {
+      const rawObj = JSON.parse(m[1]);
+      const obj = rawObj.args ? rawObj : { name: rawObj.name, args: rawObj.arguments ?? rawObj.args };
+      if (obj && typeof obj.name === "string" && obj.name) {
+        const id = 'txt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        const tc = { id, name: obj.name, args: obj.args ?? {} };
+        emit({ toolCallStart: { id, name: obj.name } });
+        emit({ toolDelta: { index: 0, id, name: obj.name, args: JSON.stringify(obj.args ?? {}) } });
+        // Store in tools map for final aggregation
+        tools.set('text-' + id, { id, name: obj.name, args: JSON.stringify(obj.args ?? {}) });
+      }
+    } catch { /* malformed tool block is ignored */ }
+  }
+}
+
+
+async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
+  if (!cfg.model) throw new Error("No model id set for this entry.");
+  const { url: ep, headers } = endpoint(cfg, "stream");
+  const payload = requestBody({ ...cfg, stream: true });
+  let res;
+  try { res = await postJson({ url: ep, headers }, payload, { signal, timeoutMs }); }
+  catch (e) { mapAbort(e, timeoutMs); }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "", full = "", reasoning = "", stop, sawData = false;
+  // accumulate tool calls by index/id
+  const tools = new Map();
+  const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith("data:")) continue;
+        sawData = true;
+        const payloadStr = t.slice(5).trim();
+        if (payloadStr === "[DONE]") continue;
+        let evt;
+        try { evt = JSON.parse(payloadStr); } catch { continue; }
+        const parsed = parseStreamEvent(cfg.protocol, evt) ?? {};
+        if (parsed.text) { full += parsed.text; emit({ text: parsed.text }); }
+        // Also parse <tool>...</tool> blocks from the accumulated content
+        parseTextToolCallsFromContent(full, tools, emit);
+        if (parsed.reasoning) { reasoning += parsed.reasoning; emit({ reasoning: parsed.reasoning }); }
+        for (const d of parsed.toolDeltas ?? []) {
+          if (!d) continue; // skip sparse-array holes (delta at index>0 with no lower index in this event)
+          const key = d.index !== undefined ? `idx-${d.index}` : (d.id ?? `idx-${(tools.size && [...tools.keys()].pop()) ?? 0}`);
+          const tc = tools.get(key) ?? { id: d.id, name: "", args: "" };
+          if (d.id) tc.id = d.id;
+          if (d.name) tc.name += d.name;
+          if (d.args) tc.args += d.args;
+          tools.set(key, tc);
+          emit({ toolDelta: d });
+        }
+        if (parsed.toolCallStart) { tools.set(parsed.toolCallStart.id, { id: parsed.toolCallStart.id, name: parsed.toolCallStart.name, args: "" }); emit({ toolCallStart: parsed.toolCallStart }); }
+        if (parsed.toolArgsDelta) {
+          // Anthropic streams args by tool_use block id
+          const last = [...tools.values()].pop();
+          if (last) { last.args += parsed.toolArgsDelta; emit({ toolArgsDelta: parsed.toolArgsDelta }); }
+        }
+        if (parsed.stop) stop = parsed.stop;
+      }
+    }
+  } catch (e) { mapAbort(e, timeoutMs); }
+  const toolCalls = [...tools.values()].filter((tc) => tc.name).map((tc) => {
+    let args = {};
+    try { args = JSON.parse(tc.args || "{}"); } catch { args = { _raw: tc.args }; }
+    return { id: tc.id ?? uid(tc.name), name: tc.name, args };
+  });
+  const empty = !full && !toolCalls.length;
+  if (empty && !sawData) emit({ streamUnsupported: true });
+  // ket-unified FIX 2 (Ask mode): tools disabled - strip stray tool markup from the resolved
+  // text (already-streamed chunks went out raw; what the UI finally shows is clean).
+  const text = !cfg.tools?.length && full ? stripRawToolCallTags(full) : full;
+  return { text, toolCalls, stop, reasoning: reasoning || undefined, empty };
+}
+
+// Streaming may be flaky on some proxies: a non-streaming retry salvages the answer —
+// both on transport errors and on the silent-empty case (server ignored stream:true).
+async function completeWithFallback(cfg, onEvent, { signal, timeoutMs, maxRetries = 2 } = {}) {
+  // Transient provider failures (429/502/503/408 and transport errors) get up to 2 same-model
+  // retries with backoff; once exhausted the error goes to the caller's model walk (agent.cjs).
+  const TRANSIENT = new Set([429, 502, 503, 408]);
+  let res;
+  let attempt = 0;
+  for (;;) {
+    try { res = await completeStream(cfg, onEvent, { signal, timeoutMs }); break; }
+    catch (e) {
+      if (e.aborted || signal?.aborted) throw e;
+      const transient = (e.status != null && TRANSIENT.has(e.status)) || String(e.message ?? "").startsWith("Connection failed");
+      if (!transient) { emitError(onEvent, e); res = { text: "", toolCalls: [], empty: true }; break; }
+      if (attempt >= maxRetries) throw e;
+      attempt += 1;
+      await new Promise((r) => setTimeout(r, e.status === 429 ? 1200 : 400));
+    }
+  }
+  if (res.empty && !(res.toolCalls ?? []).length) {
+    let full = null;
+    try {
+      full = await complete(cfg, { signal, timeoutMs });
+      if (full.text || (full.toolCalls ?? []).length) return full;
+    } catch (e) { if (e.aborted || signal?.aborted) throw e; /* both paths empty */ }
+    // last resort: a reasoning-only stream (some free proxies emit reasoning_content and
+    // no content) — returning the reasoning beats a silent "empty reply" error
+    if (res.reasoning && String(res.reasoning).trim()) return { ...res, text: String(res.reasoning), empty: false };
+    if (full && !full.text && full.reasoning && String(full.reasoning).trim()) return { ...full, text: String(full.reasoning), empty: false };
+  }
+  return res;
+}
+function emitError(onEvent, e) { try { onEvent?.({ error: e.message }); } catch { /* ignore */ } }
+
+/** Fetch model ids for the "Fetch models" link. */
+async function fetchModels(cfg) {
+  if (!cfg.url) throw new Error("Enter a URL first.");
+  const { url, headers } = endpoint(cfg, "models");
+  let res;
+  try { res = await fetch(url, { headers }); }
+  catch (e) { throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`); }
+  if (!res.ok) throw httpError(res.status, await res.text());
+  const data = await res.json();
+  const models = (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
+  return { models };
+}
+
+/** Test: send "hi", return the real reply or the real error. */
+async function testModel(cfg) {
+  if (!cfg.url) return { ok: false, error: "Fill the URL first." };
+  if (!cfg.model) return { ok: false, error: "Fill the model id first." };
+  try {
+    const r = await complete({ ...cfg, messages: [{ role: "user", text: "hi" }], maxTokens: 32 });
+    return { ok: true, reply: r.text };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
+/** Provider-side speech-to-text (settings voice.stt = "provider"). 16 kHz mono WAV bytes. */
+async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
+  const { url: ep, headers } = endpoint(cfg, "chat");
+  const base = baseUrl(cfg.url);
+  const form = new FormData();
+  form.append("file", new Blob([Buffer.from(wavBase64, "base64")], { type: mime }), "audio.wav");
+  form.append("model", cfg.model || "whisper-1");
+  let res;
+  try { res = await fetch(`${base}/audio/transcriptions`, { method: "POST", headers: { authorization: headers.authorization ?? "" }, body: form }); }
+  catch (e) { throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`); }
+  if (!res.ok) throw httpError(res.status, await res.text());
+  const data = await res.json();
+  return data.text ?? "";
+}
+
+module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };

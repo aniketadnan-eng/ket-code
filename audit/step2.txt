@@ -1,0 +1,16 @@
+root:
+- maybey-delet.zip 99888
+- webconsult.cjs 121248
+- bench-api.mjs 1576
+- package-lock.json 282623
+- LICENSE 11358
+- README.md 7968
+- MANIFEST.txt 3814
+- build_exe.ps1 3017
+- electron-builder.yml 605
+- package.json 870
+- CODE_REVIEW.md 1491
+- NOTICE 1053
+- .gitattributes 79
+- .gitignore 35
+dirs: .claude assets audit bin dist electron node_modules scripts src test

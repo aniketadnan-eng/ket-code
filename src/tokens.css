@@ -1,0 +1,44 @@
+/* KetCode design tokens — V5.14.13 Claude-inspired DARK theme.
+   Warm black canvas, near-black stone sidebar, terracotta accent, hairline warm borders.
+   Every name is unchanged, so all views (Code, Study, Talk, Routine) pick it up. */
+:root{
+  --bg-sidebar:#141413;      /* left sidebar: near black stone */
+  --bg-main:#1f1e1d;         /* main canvas: warm black */
+  --bg-card:#262523;         /* cards */
+  --bg-input:#2a2927;        /* search, inputs */
+  --bg-modal:#2a2927;        /* modal surface */
+  --line:#34332f;            /* 1px warm hairline borders / top bar line */
+  --text:#f5f4ef;            /* warm off-white ink */
+  --text-dim:#b4b2a7;
+  --text-faint:#85837a;
+  --blue:#4f8cff;            /* accent: Claude terracotta (New, Send, active, focus) */
+  --blue-press:#3f78e6;
+  --teal:#7fb59a;            /* success: XP bars, completed */
+  --teal-deep:#4e8c6d;       /* Apply button */
+  --teal-card:#1f2a24;       /* AI proposal card bg */
+  --danger:#e07a70;
+  --radius-card:14px;
+  --radius-btn:10px;
+  --radius-pill:999px;
+  --sidebar-w:264px;
+  --topbar-h:52px;
+  --font:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  --serif:Georgia,"Iowan Old Style","Times New Roman",serif;
+  --mono:"Cascadia Mono",Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --t:.22s;
+}
+:root{
+  --rt-bg:#1f1e1d;
+  --rt-surface:#262523;
+  --rt-elevated:#2e2d2a;
+  --rt-border:#34332f;
+  --rt-text:#f5f4ef;
+  --rt-dim:#b4b2a7;
+  --rt-faint:#85837a;
+  --rt-accent:#4f8cff;
+  --rt-done:#7fb59a;
+  --rt-fail:#e07a70;
+  --rt-warn:#c49a52;
+  --rt-radius:8px;
+}
