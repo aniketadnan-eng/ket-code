@@ -16,6 +16,7 @@ import { TierPill } from "./components/TierPill.jsx";
 import { ToolTimeline } from "./components/ToolTimeline.jsx";
 import { DiffCard } from "./components/DiffCard.jsx";
 import { enqueueMessage, dequeueMessage } from "./message-queue.mjs";
+import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
 
 const MODES = [
   ["Ket Code", "⌨", "What should Ket Code build?", [
@@ -231,6 +232,7 @@ export function App() {
   // PATCH 34: web streaming (replace mode). A module-scoped timestamp throttles the
   // re-render to about one every 120 ms; the final event is always applied.
   const webStreamLastAt = useRef(0);
+  const tokenBatcherRef = useRef(null);
   // ---- V5.14.5: attachments (attach button · drag-drop · paste) — up to 4 files, 8 MB each.
   // Images/PDFs are uploaded into the web AI chat as REAL files; local models still get
   // images natively + any extracted PDF text. ----
@@ -398,7 +400,19 @@ export function App() {
         const c = TL.parseCompaction(ev.note);
         if (c) setCompacts((prev) => ({ n: prev.n + 1, saved: prev.saved + c.saved, pct: c.pct }));
       }
-      if (ev.token) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: m.text + ev.token } : m)));
+      const tokenText = ev.token ?? ev.textDelta;
+      if (tokenText) {
+        if (!tokenBatcherRef.current) {
+          tokenBatcherRef.current = createTokenBatcher({
+            intervalMs: 40,
+            onFlush: (chunk) =>
+              patchMsg(thread.id, (msgs) =>
+                msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: m.text + chunk } : m))
+              ),
+          });
+        }
+        tokenBatcherRef.current.push(tokenText);
+      }
       if (ev.webStream) {
         const now = Date.now();
         if (ev.webStream.final || now - webStreamLastAt.current > 120) {
@@ -491,6 +505,7 @@ export function App() {
     await stop();
   }
   async function stop() {
+    tokenBatcherRef.current?.flush();
     if (stream) {
       await window.ketcode.chat.stop(stream.sessionId);
       patchMsg(stream.sessionId, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
@@ -695,11 +710,28 @@ export function App() {
                 </div>
                 <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
                   <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>
-                    {(cur?.msgs ?? []).map((x, i) => <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove}
-                      onRollback={async () => {
-                        const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
-                        pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
-                      }} />)}
+                    {(() => {
+                      const { visible, hiddenCount, startIndex } = sliceVisibleMessages(cur?.msgs ?? [], 60);
+                      return (
+                        <>
+                          {hiddenCount > 0 && (
+                            <div className="msgs-window-note" style={{ textAlign: "center", opacity: 0.65, fontSize: 12, padding: "6px 0" }}>
+                              Showing last {visible.length} of {(cur?.msgs ?? []).length} messages ({hiddenCount} earlier)
+                            </div>
+                          )}
+                          {visible.map((x, idx) => {
+                            const i = startIndex + idx;
+                            return (
+                              <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove}
+                                onRollback={async () => {
+                                  const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
+                                  pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
+                                }} />
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
                     {stream && (
                       <div className="bot a" id="live">
                         <LiveThink stream={stream} />
