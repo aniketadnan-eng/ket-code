@@ -7,8 +7,12 @@ const { parseToolArgs } = require("./parse.cjs");
 const { TOOL_SCHEMAS, validateToolArgs } = require("./schema.cjs");
 const { evaluatePolicy } = require("./policy.cjs");
 
-const TEXT_EXT = new Set([".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".css", ".html", ".py", ".yml", ".yaml", ".sh", ".ps1", ".mjs"]);
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".ket", ".ket-safestate"]);
+const TEXT_EXT = new Set([
+  ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc", ".md", ".txt", ".css",
+  ".html", ".py", ".yml", ".yaml", ".sh", ".ps1", ".toml", ".xml", ".ini", ".csv", ".sql",
+  ".vue", ".svelte", ".go", ".rs", ".rb", ".java", ".c", ".h", ".cpp", ".env", ".gitignore",
+]);
+const SKIP_DIRS = new Set([".git", "node_modules"]);
 
 function isInside(root, target, isWin) {
   const normRoot = isWin ? root.toLowerCase() : root;
@@ -26,7 +30,7 @@ function resolveConfinedPath(projectDir, targetPath, fullAccess = false) {
     return { ok: false, error: "projectDir is required for path resolution" };
   }
   const root = path.resolve(projectDir);
-  const rawTarget = String(targetPath ?? ".");
+  const rawTarget = String(targetPath ?? ".").replace(/\\/g, "/");
   if (rawTarget.includes("\0")) return { ok: false, error: "Invalid path" };
   const resolved = path.resolve(root, rawTarget);
 
@@ -232,41 +236,76 @@ function walkProject(dir, acc = [], maxFiles = 2000) {
   return acc;
 }
 
-function executeGrep(projectDir, rootDir, { pattern, path: subPath, query }) {
-  const needle = String(pattern ?? query ?? "");
+/** Strip glob segments (e.g. `src/*.cjs`) to the nearest real directory. */
+function stripGlobPath(target) {
+  const parts = String(target || "").split(/[\\/]/);
+  const idx = parts.findIndex((p) => /[*?]/.test(p));
+  if (idx < 0) return String(target || "");
+  if (idx === 0) return ".";
+  return parts.slice(0, idx).join(path.sep);
+}
+
+function isTextFile(file) {
+  const ext = path.extname(file).toLowerCase();
+  if (TEXT_EXT.has(ext)) return true;
+  if (!ext) return true; // extensionless text files
+  return false;
+}
+
+function executeGrep(projectDir, rootDir, args = {}) {
+  const needle = String(args.pattern ?? args.query ?? args.regex ?? "");
   if (!needle) return { ok: false, error: "pattern is required" };
   let matcher = null;
   try {
     matcher = new RegExp(needle, "i");
   } catch {
-    matcher = null;
+    matcher = null; // invalid regex: fall back to literal match
   }
-  const q = needle.toLowerCase();
-  const root = rootDir || path.resolve(projectDir);
+  const literal = needle.toLowerCase();
+  const rawRoot = String(rootDir || path.resolve(projectDir)).replace(/\\/g, "/");
+  const root = stripGlobPath(rawRoot);
+  let stat;
+  try {
+    stat = fs.statSync(root);
+  } catch {
+    return { ok: false, error: `Search path not found: ${root}` };
+  }
+  const isSingleFile = stat.isFile();
+  const files = isSingleFile ? [root] : walkProject(root);
   const hits = [];
-  for (const file of walkProject(root)) {
-    if (!TEXT_EXT.has(path.extname(file).toLowerCase())) continue;
+  let filesSearched = 0;
+  for (const file of files) {
+    if (!isSingleFile && !isTextFile(file)) continue;
     let text;
     try {
       if (fs.statSync(file).size > 1_000_000) continue;
       text = fs.readFileSync(file, "utf8");
+      if (text.includes("\0")) continue; // binary guard
+      filesSearched += 1;
     } catch {
       continue;
     }
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length && hits.length < 60; i += 1) {
-      const hit = matcher ? matcher.test(lines[i]) : lines[i].toLowerCase().includes(q);
+      const line = lines[i];
+      const hit = line.toLowerCase().includes(literal) || (matcher ? matcher.test(line) : false);
       if (hit) {
         hits.push({
           file: path.relative(projectDir, file).replace(/\\/g, "/"),
           line: i + 1,
-          text: lines[i].trim().slice(0, 160),
+          text: line.trim().slice(0, 160),
         });
       }
     }
     if (hits.length >= 60) break;
   }
-  return { ok: true, hits, truncated: hits.length >= 60 };
+  return {
+    ok: true,
+    hits,
+    filesSearched,
+    summary: `${hits.length} matches in ${filesSearched} files searched`,
+    truncated: hits.length >= 60,
+  };
 }
 
 function executeRunCommand(command, cwd) {
@@ -324,7 +363,28 @@ function createToolGateway({
         return execute("list_dir", aliasArgs);
       }
       if (aliasArgs.query !== undefined && aliasArgs.pattern === undefined) aliasArgs.pattern = aliasArgs.query;
+      if (aliasArgs.path === undefined) {
+        const alt = aliasArgs.dir ?? aliasArgs.directory ?? aliasArgs.file_path ?? aliasArgs.filePath;
+        if (alt !== undefined) aliasArgs.path = alt;
+      }
       toolName = "grep";
+      rawArgs = aliasArgs;
+    }
+    if (toolName === "grep") {
+      let a = rawArgs;
+      if (typeof a === "string") {
+        try {
+          a = JSON.parse(a);
+        } catch {
+          a = {};
+        }
+      }
+      const aliasArgs = a && typeof a === "object" ? { ...a } : {};
+      if (aliasArgs.pattern === undefined && aliasArgs.query !== undefined) aliasArgs.pattern = aliasArgs.query;
+      if (aliasArgs.path === undefined) {
+        const alt = aliasArgs.dir ?? aliasArgs.directory ?? aliasArgs.file_path ?? aliasArgs.filePath;
+        if (alt !== undefined) aliasArgs.path = alt;
+      }
       rawArgs = aliasArgs;
     }
     if (toolName === "spawn_subagent") toolName = "spawn_subagents";

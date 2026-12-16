@@ -39,7 +39,9 @@ const TOOL_SCHEMAS = {
     required: ["pattern"],
     properties: {
       pattern: { type: "string" },
+      query: { type: "string" },
       path: { type: "string" },
+      dir: { type: "string" },
     },
   },
   run_command: {
