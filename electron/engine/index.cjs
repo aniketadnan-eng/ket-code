@@ -4,7 +4,7 @@ const os = require("node:os");
 const { createToolGateway } = require("./tool-gateway.cjs");
 const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
 const { contextTokensFor } = require("./context.cjs");
-const { classifyIntent } = require("./router.cjs");
+const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs");
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
@@ -314,24 +314,121 @@ async function runTurn(opts = {}) {
     customHandlers,
   });
 
-  // Tier 1: Free Cloud Core Loop
-  let tier1 = await runCoreLoop({
+  // Tier 0: Role Routing (Cloud for no-tool chat, Local Qwen for tool work, Web Consult for big planning)
+  const askWebFnForRole = askWeb || ctx?.askWeb;
+  const hasTools =
+    opts.hasTools !== undefined
+      ? Boolean(opts.hasTools)
+      : route.intent === "task" && mode !== "ask";
+  const isBigTask =
+    Boolean(opts.isBigTask) ||
+    /\b(refactor|redesign|architect|migrate|multi-file|across\s+files|plan\s+and\s+implement)\b/i.test(effectiveUserText);
+  const roleDecision = routeRole({
     userText: effectiveUserText,
-    history,
-    mode,
-    projectDir,
-    fullAccess,
-    gateway,
-    callModel,
-    onEvent: emit,
-    signal,
-    images,
-    maxTokens: effectiveMaxTokens,
-    contextTokens: effectiveContextTokens,
-    skillsCatalog,
-    skillBodies,
-    eventLog,
+    hasTools,
+    isBigTask,
+    cloudAvailable: typeof callModel === "function",
+    localAvailable: typeof callLocal === "function",
+    webConsultAvailable: typeof askWebFnForRole === "function",
   });
+
+  let activeTier = roleDecision.role === "cloud" ? "cloud" : "local";
+  let fallbackFrom;
+  let backgroundCorrection;
+
+  if (roleDecision.role === "web_consult" && typeof askWebFnForRole === "function") {
+    emit({ tier: "web_consult", stage: "Consulting Frontier for step plan" });
+    try {
+      const planRes = await askWebFnForRole({
+        prompt: `Create a concise, numbered step-by-step implementation plan for:\n\n${effectiveUserText}`,
+        signal,
+      });
+      if (planRes?.ok && planRes?.text) {
+        effectiveUserText = `${effectiveUserText}\n\n[Frontier Plan]\n${planRes.text}`;
+      }
+    } catch {
+      /* proceed locally if Web Consult fails */
+    }
+    activeTier = typeof callLocal === "function" ? "local" : "cloud";
+  }
+
+  const primaryCallModel =
+    activeTier === "local" && typeof callLocal === "function" ? callLocal : callModel;
+
+  emit({ tier: activeTier, model: activeTier === "cloud" ? modelLabel : undefined, role: activeTier });
+
+  // Tier 1: Free Cloud / Local Core Loop
+  let tier1;
+  try {
+    tier1 = await runCoreLoop({
+      userText: effectiveUserText,
+      history,
+      mode,
+      projectDir,
+      fullAccess,
+      gateway,
+      callModel: primaryCallModel,
+      onEvent: emit,
+      signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      contextTokens: effectiveContextTokens,
+      skillsCatalog,
+      skillBodies,
+      eventLog,
+    });
+  } catch (err) {
+    if (activeTier === "cloud" && typeof callLocal === "function") {
+      activeTier = "local";
+      fallbackFrom = "cloud";
+      emit({
+        tier: "local",
+        fallbackFrom: "cloud",
+        stage: `Cloud failed (${err?.message || "error"}); falling back to Local Qwen`,
+      });
+      tier1 = await runCoreLoop({
+        userText: effectiveUserText,
+        history,
+        mode,
+        projectDir,
+        fullAccess,
+        gateway,
+        callModel: callLocal,
+        onEvent: emit,
+        signal,
+        images,
+        maxTokens: effectiveMaxTokens,
+        contextTokens: effectiveContextTokens,
+        skillsCatalog,
+        skillBodies,
+        eventLog,
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  if (
+    activeTier === "cloud" &&
+    roleDecision.backgroundReview &&
+    typeof callLocal === "function" &&
+    tier1?.text &&
+    !tier1.aborted
+  ) {
+    const review = await reviewCloudAnswer({
+      userText: effectiveUserText,
+      cloudAnswer: tier1.text,
+      callLocal,
+    });
+    if (review.hasError && review.correction) {
+      backgroundCorrection = review.correction;
+      emit({
+        tier: "local_critic",
+        backgroundCorrection: review.correction,
+        token: `\n\n> **Local Qwen review:** ${review.correction}`,
+      });
+    }
+  }
 
   if (tier1.aborted) return finishTurn(tier1);
 
@@ -514,7 +611,10 @@ async function runTurn(opts = {}) {
   }
 
   emit({ done: true });
-  return finishTurn(tier1);
+  const finalResult = { ...tier1, tier: activeTier };
+  if (fallbackFrom) finalResult.fallbackFrom = fallbackFrom;
+  if (backgroundCorrection) finalResult.backgroundCorrection = backgroundCorrection;
+  return finishTurn(finalResult);
 }
 
 module.exports = { runTurn };
