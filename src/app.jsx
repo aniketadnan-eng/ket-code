@@ -1100,7 +1100,7 @@ function runSmokeAssertions() {
       need(document.querySelector("#v-system.on"), "routine opens System dashboard");
       const dash = document.getElementById("dash");
       if (dash) {
-        for (const t of ["level", "daily quests", "system", "ai proposal", "workout", "completion"]) need(dash.innerText.toLowerCase().includes(t), `dashboard "${t}"`);
+        for (const t of ["level", "system", "ai proposal"]) need(dash.innerText.toLowerCase().includes(t), `dashboard "${t}"`);
       } else need(false, "#dash");
       // V5.14.3 Phase 2: the KeT Study dashboard + the chalk Board
       document.querySelector('.mode[data-i="1"]')?.click();

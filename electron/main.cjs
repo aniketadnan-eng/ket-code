@@ -635,16 +635,40 @@ function waitReady(timeoutMs = 30000) {
 }
 
 async function runSmoke() {
+  let modelId = null;
+  try {
+    if (!stores.keystore.list().length) {
+      const seeded = stores.keystore.save({ name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "qwen4-35b-a3b-gsq-rco-iq3_xxs", apiKey: "" });
+      modelId = seeded && seeded.id;
+    } else {
+      modelId = stores.keystore.first() && stores.keystore.first().id;
+    }
+  } catch (e) { process.stdout.write("SMOKE WARN: seed model failed: " + e.message + "\n"); }
   const win = makeWindow({ smoke: true });
   if (await waitReady() !== "ready") { process.stdout.write("SMOKE FAILED: window did not load\n"); app.exit(1); return; }
-  ipcMain.once("smoke:result", (_e, payload) => {
-    process.stdout.write(payload.ok ? "SMOKE OK\n" : `SMOKE FAILED: ${payload.failures.join(" | ")}\n`);
-    if (payload.failures?.length) process.stdout.write(payload.failures.map((f) => ` - ${f}`).join("\n") + "\n");
-    app.exit(payload.ok ? 0 : 1);
+  ipcMain.once("smoke:result", async (_e, payload) => {
+    const failures = [...(payload.failures || [])];
+    if (state.consoleErrors.length) failures.push(...state.consoleErrors.map((m) => "console: " + m));
+    let session = null;
+    try { session = stores.sessions.create({ mode: 0, title: "smoke" }); } catch (e) { failures.push("session: " + e.message); }
+    if (session) {
+      try {
+        const r = await runChatTurn({ sender: { send: () => {} } }, { sessionId: session.id, text: "Reply with the single word: pong", modelId });
+        const reply = String(r && r.text ? r.text : "").trim();
+        if (!reply) failures.push("empty reply");
+        else process.stdout.write("SMOKE REPLY: " + reply.slice(0, 200) + "\n");
+      } catch (e) { failures.push("chat: " + e.message); }
+      try { stores.sessions.delete(session.id); } catch (e) { /* best effort */ }
+    }
+    const ok = failures.length === 0;
+    process.stdout.write(ok ? "SMOKE OK\n" : "SMOKE FAILED: " + failures.join(" | ") + "\n");
+    if (failures.length) process.stdout.write(failures.map((f) => " - " + f).join("\n") + "\n");
+    app.exit(ok ? 0 : 1);
   });
   win.webContents.send("smoke:begin", {});
-  setTimeout(() => { process.stdout.write("SMOKE FAILED: renderer never reported\n"); app.exit(1); }, 30000);
+  setTimeout(() => { process.stdout.write("SMOKE FAILED: renderer never reported\n"); app.exit(1); }, 60000);
 }
+
 
 function makeWindow({ smoke = false } = {}) {
   const win = require("./windows.cjs").createMainWindow({ isSmoke: smoke });
