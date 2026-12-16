@@ -7,6 +7,7 @@ const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
 const { tierForEntry } = require("./adapters.cjs");
+const { appendEvent } = require("../eventlog.cjs");
 const {
   buildEscalationBrief,
   validateAdvice,
@@ -14,6 +15,25 @@ const {
   ADVISOR_TAG,
   MAX_ESCALATIONS,
 } = require("./escalation.cjs");
+
+function summarizeToolArgs(args) {
+  if (args == null) return "";
+  if (typeof args !== "object") return String(args).replace(/\s+/g, " ").slice(0, 180);
+  const parts = [];
+  let total = 0;
+  for (const [k, v] of Object.entries(args)) {
+    let s = typeof v === "string" ? v : JSON.stringify(v);
+    s = String(s ?? "").replace(/\s+/g, " ").slice(0, 70);
+    const part = `${k}=${s}`;
+    if (total + part.length > 200) {
+      parts.push(`${k}=…`);
+      break;
+    }
+    parts.push(part);
+    total += part.length + 1;
+  }
+  return parts.join(" ").slice(0, 240);
+}
 
 /**
  * KetCode Engine v2 — 3-Tier Closed-Loop Orchestrator
@@ -38,7 +58,55 @@ async function runTurn(opts = {}) {
     askWeb = null,
   } = opts;
 
-  const emit = typeof onEvent === "function" ? onEvent : () => {};
+  const rawEmit = typeof onEvent === "function" ? onEvent : () => {};
+  const dataDir = opts.dataDir || ctx?.dataDir || null;
+  const logEvent = (event) => {
+    if (!dataDir) return;
+    try {
+      appendEvent(dataDir, event);
+    } catch {
+      /* logging must never break a turn */
+    }
+  };
+  const emit = (e) => {
+    if (e && typeof e === "object") {
+      try {
+        if (e.tier) {
+          const tier = typeof e.tier === "string" ? e.tier : e.tier.id || e.tier.label || "unknown";
+          const configuredModel = e.model ?? (typeof e.tier === "object" ? e.tier.model : undefined) ?? null;
+          const event = { kind: "tier", tier, model: configuredModel };
+          if (e.responseModel) event.responseModel = e.responseModel;
+          logEvent(event);
+        }
+        if (e.tool && e.tool.state === "done") {
+          const r = e.tool.result || {};
+          const event = {
+            kind: "tool",
+            tool: String(e.tool.name || "tool"),
+            args: summarizeToolArgs(e.tool.args),
+            ok: r.ok !== false,
+          };
+          if (r.ok === false) event.error = String(r.error || r.stderr || "failed").slice(0, 300);
+          logEvent(event);
+        }
+        if (e.stage === "Paused") {
+          logEvent({
+            kind: "maxSteps",
+            note: String(e.note || "Reached step limit — paused"),
+            steps: e.steps ?? null,
+            maxSteps: e.maxSteps ?? MAX_STEPS,
+          });
+        }
+        if (e.error) {
+          const msg = typeof e.error === "string" ? e.error : e.error?.message || String(e.error);
+          logEvent({ kind: "error", message: String(msg).slice(0, 500) });
+        }
+      } catch {
+        /* logging must never break a turn */
+      }
+    }
+    rawEmit(e);
+  };
   const modelLabel = entries?.[0]?.model || "default";
 
   if (signal?.aborted) {
@@ -212,11 +280,28 @@ async function runTurn(opts = {}) {
       : { ok: false, reason: frontierRes?.error || "no answer" };
     if (!check.ok) {
       // Reject bad advice: log it, inject nothing, and continue on Tier 1.
+      logEvent({
+        kind: "escalation",
+        decision: "reject",
+        trigger: stall.kind,
+        reason: check.reason,
+        stallReason: stall.reason,
+        service: frontierRes?.service || null,
+      });
       emit({ stage: "Frontier", note: `Frontier advice rejected: ${check.reason}` });
       current = { ...current, escalationRejected: check.reason, text: current.text || "" };
       tier1 = current;
       break;
     }
+
+    logEvent({
+      kind: "escalation",
+      decision: "accept",
+      trigger: stall.kind,
+      reason: stall.reason,
+      service: frontierRes?.service || null,
+      adviceChars: check.text.length,
+    });
 
     const rescueTurn = await runCoreLoop({
       userText: `${userText}\n\n${ADVISOR_TAG}\n${check.text}`,

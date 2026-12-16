@@ -184,7 +184,8 @@ async function runModelProvider(provider, entry, opts, secretsAll) {
 
   let answeredModel = entry.model;
   const onEvent = (e) => {
-    if (e && e.model) answeredModel = e.model;
+    if (e && e.responseModel) answeredModel = String(e.responseModel);
+    else if (e && e.model && !answeredModel) answeredModel = String(e.model);
   };
   const timeoutMs = opts.timeoutMs ?? 30000;
 
@@ -197,6 +198,7 @@ async function runModelProvider(provider, entry, opts, secretsAll) {
   if (!plain.ok) {
     return { ...base, model: answeredModel, latencyMs: Date.now() - started, reason: plain.reason };
   }
+  if (plain.raw?.model) answeredModel = String(plain.raw.model);
 
   // 2. One echo tool-call round trip.
   const messages = [{ role: "user", content: TOOL_PROMPT }];
@@ -205,6 +207,7 @@ async function runModelProvider(provider, entry, opts, secretsAll) {
     { messages, tools: [ECHO_TOOL], timeoutMs, onEvent },
     { isLocal: provider === "local", entry, opts, secrets, expect: "any" }
   );
+  if (first.raw?.model) answeredModel = String(first.raw.model);
   if (!first.ok) {
     return {
       ...base,
@@ -246,6 +249,7 @@ async function runModelProvider(provider, entry, opts, secretsAll) {
       reason: `after tool round-trip: ${final.reason}`,
     };
   }
+  if (final.raw?.model) answeredModel = String(final.raw.model);
 
   return {
     ...base,
@@ -353,7 +357,30 @@ async function runDoctor(opts = {}) {
   const print = typeof opts.print === "function" ? opts.print : (line) => console.log(line);
   for (const line of lines) print(line);
   const ok = local.status === "PASS" && cloud.status === "PASS";
-  return { ok, exitCode: ok ? 0 : 1, results, lines };
+  const exitCode = ok ? 0 : 1;
+  const logTarget =
+    opts.eventsLogPath || (opts.dataDir ? require("node:path").join(String(opts.dataDir), "events.log") : null);
+  if (logTarget) {
+    try {
+      const { appendEvent } = require("../electron/eventlog.cjs");
+      appendEvent(logTarget, {
+        kind: "doctor",
+        ok,
+        exitCode,
+        userData: opts.userDataPath || resolveUserDataPath(),
+        providers: results.map((r) => ({
+          provider: r.provider,
+          status: r.status,
+          latencyMs: r.latencyMs,
+          ...(r.model ? { model: r.model } : {}),
+          ...(r.reason ? { reason: r.reason } : {}),
+        })),
+      });
+    } catch {
+      /* logging must never change the doctor result */
+    }
+  }
+  return { ok, exitCode, results, lines };
 }
 
 function detectElectron() {
@@ -455,6 +482,7 @@ async function main() {
       entries,
       settings,
       userDataPath: dataDir,
+      eventsLogPath: path.join(dataDir, "events.log"),
       ctx,
       createAdapters: ({ entry }) =>
         createLiveAdapters({

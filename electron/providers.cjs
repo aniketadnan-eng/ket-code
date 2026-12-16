@@ -263,7 +263,7 @@ function parseResponse(protocol, data) {
   // — surface it instead of showing "returned an empty reply"
   const content = msg.content ?? "";
   const text = content || (reasoning && String(reasoning).trim() ? reasoning : "");
-  return { text, toolCalls, stop: data.choices?.[0]?.finish_reason === "length" ? "length" : undefined, reasoning };
+  return { text, toolCalls, stop: data.choices?.[0]?.finish_reason === "length" ? "length" : undefined, reasoning, model: data.model || undefined };
 }
 
 /** Parses one SSE data payload; returns { text?, toolCalls? } or null for keep-alives. */
@@ -382,7 +382,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   catch (e) { mapAbort(e, timeoutMs); }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let buf = "", full = "", reasoning = "", stop, sawData = false;
+  let buf = "", full = "", reasoning = "", stop, sawData = false, streamModel = "";
   // accumulate tool calls by index/id
   const tools = new Map();
   const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
@@ -401,6 +401,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
         if (payloadStr === "[DONE]") continue;
         let evt;
         try { evt = JSON.parse(payloadStr); } catch { continue; }
+        if (!streamModel) streamModel = String(evt.model || evt.modelVersion || evt.message?.model || "");
         const parsed = parseStreamEvent(cfg.protocol, evt) ?? {};
         if (parsed.text) { full += parsed.text; emit({ text: parsed.text }); }
         // Also parse <tool>...</tool> blocks from the accumulated content
@@ -441,7 +442,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   // ket-unified FIX 2 (Ask mode): tools disabled - strip stray tool markup from the resolved
   // text (already-streamed chunks went out raw; what the UI finally shows is clean).
   const text = !cfg.tools?.length && full ? stripRawToolCallTags(full) : full;
-  return { text, toolCalls, stop, reasoning: reasoning || undefined, empty };
+  return { text, toolCalls, stop, reasoning: reasoning || undefined, empty, model: streamModel || undefined };
 }
 
 // Streaming may be flaky on some proxies: a non-streaming retry salvages the answer —

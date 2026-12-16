@@ -196,8 +196,20 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         }
         const emitEvent =
           typeof callEvent === "function" ? callEvent : typeof onEvent === "function" ? onEvent : null;
-        if (emitEvent) emitEvent({ tier: tierForEntry(entry), model: entry.model });
-        return { text, toolCalls, usage: res?.usage || null };
+        const responseModel = String(res?.model || res?.raw?.model || "").trim() || null;
+        if (emitEvent) {
+          emitEvent({
+            tier: tierForEntry(entry),
+            model: entry.model,
+            ...(responseModel ? { responseModel } : {}),
+          });
+        }
+        return {
+          text,
+          toolCalls,
+          usage: res?.usage || null,
+          ...(responseModel ? { model: responseModel } : {}),
+        };
       } catch (err) {
         if (err?.aborted || err?.name === "AbortError" || sig?.aborted) throw err;
         lastErr = err?.message || String(err);

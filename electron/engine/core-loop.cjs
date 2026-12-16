@@ -217,7 +217,7 @@ async function runCoreLoop({
   if (stopped) {
     const pauseText = lastTurnChar === "\n" ? PAUSE_MESSAGE.replace(/^\n\n/, "") : PAUSE_MESSAGE;
     finalText = `${finalText}${pauseText}`;
-    emit({ stage: "Paused", note: "Reached step limit — paused" });
+    emit({ stage: "Paused", note: "Reached step limit — paused", steps, maxSteps });
     emit({ token: pauseText, textDelta: pauseText });
     emit({ done: true });
   }
