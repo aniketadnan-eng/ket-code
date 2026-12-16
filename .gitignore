@@ -10,3 +10,4 @@ tmp-ket-gauntlet/
 .ket-patch*-backup/
 code_review.zip
 .zenflow/
+.env
