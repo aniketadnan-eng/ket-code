@@ -12,7 +12,7 @@ const TEXT_EXT = new Set([
   ".html", ".py", ".yml", ".yaml", ".sh", ".ps1", ".toml", ".xml", ".ini", ".csv", ".sql",
   ".vue", ".svelte", ".go", ".rs", ".rb", ".java", ".c", ".h", ".cpp", ".env", ".gitignore",
 ]);
-const SKIP_DIRS = new Set([".git", "node_modules"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build"]);
 
 function isInside(root, target, isWin) {
   const normRoot = isWin ? root.toLowerCase() : root;

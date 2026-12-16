@@ -13,17 +13,19 @@ function makeWorkspace() {
   fs.mkdirSync(path.join(tmp, "node_modules", "pkg"), { recursive: true });
   fs.mkdirSync(path.join(tmp, ".git"), { recursive: true });
   fs.mkdirSync(path.join(tmp, "dist"), { recursive: true });
+  fs.mkdirSync(path.join(tmp, "build"), { recursive: true });
   fs.writeFileSync(path.join(tmp, "src", "nested", "deep.cjs"), "const needleSymbol = 1;\n", "utf8");
   fs.writeFileSync(path.join(tmp, "src", "crlf.cjs"), "line one\r\nneedleSymbol = 2\r\nline three\r\n", "utf8");
   fs.writeFileSync(path.join(tmp, "src", "meta.cjs"), "call foo123 and foo([ here\n", "utf8");
   fs.writeFileSync(path.join(tmp, "dist", "out.js"), "const needleSymbol = 3;\n", "utf8");
+  fs.writeFileSync(path.join(tmp, "build", "out.js"), "const needleSymbol = 4;\n", "utf8");
   fs.writeFileSync(path.join(tmp, "node_modules", "pkg", "index.js"), "needleSymbol\n", "utf8");
   fs.writeFileSync(path.join(tmp, ".git", "config"), "needleSymbol\n", "utf8");
   return tmp;
 }
 
 describe("Fix 3: grep reliability", () => {
-  it("recurses into nested directories and skips only .git and node_modules", async () => {
+  it("recurses into nested directories and skips .git, node_modules, dist, and build", async () => {
     const tmp = makeWorkspace();
     try {
       const gw = createToolGateway({ projectDir: tmp, mode: "ask" });
@@ -32,7 +34,8 @@ describe("Fix 3: grep reliability", () => {
       const files = res.hits.map((h) => h.file);
       expect(files).toContain("src/nested/deep.cjs");
       expect(files).toContain("src/crlf.cjs");
-      expect(files).toContain("dist/out.js");
+      expect(files).not.toContain("dist/out.js");
+      expect(files).not.toContain("build/out.js");
       expect(files.some((f) => f.includes("node_modules"))).toBe(false);
       expect(files.some((f) => f.includes(".git/"))).toBe(false);
       expect(res.summary).toMatch(/\d+ matches in \d+ files searched/);
