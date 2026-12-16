@@ -172,6 +172,8 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
     }
   }
 
+  const MUTATING_TOOLS = new Set(["write_file", "edit_file", "patch", "apply_patch"]);
+
   // Repeated-failure steer: 3 failures in a row for the same tool.
   if (loopGuard) {
     if (res.ok === false) {
@@ -204,6 +206,18 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
       if (typeof res.content === "string") res.content = `${res.content}\n\n[${note}]`;
       else res.content = `[${note}]`;
     }
+  }
+
+  // A successful edit resets repeat, cycle, and failure counters so that
+  // repeated test runs or reads after an edit are not treated as a loop.
+  if (loopGuard && MUTATING_TOOLS.has(tc.name) && res && res.ok) {
+    loopGuard.exactCounts.clear();
+    loopGuard.identicalSig = null;
+    loopGuard.identicalResultHash = null;
+    loopGuard.identicalCount = 0;
+    loopGuard.failureStreakTool = null;
+    loopGuard.failureStreakCount = 0;
+    loopGuard.callHistory = [];
   }
 
   verify.recordToolCall(tc.name, tc.args, res);
