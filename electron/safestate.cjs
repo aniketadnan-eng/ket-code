@@ -21,6 +21,26 @@ class SafeState {
     this.debugRoot = path.join(dataDir, "debug");
     this.keep = keep;
     this.now = now;
+    this.crashGuardPath = path.join(dataDir, "crash-guard.json");
+  }
+
+  /**
+   * Track startup crash count: if the app crashes 3+ times before reaching
+   * ready state, automatically boot into Safe Mode.
+   */
+  noteStartup({ threshold = 3 } = {}) {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const prev = readJson(this.crashGuardPath, { crashes: 0, lastAt: 0 });
+    const crashes = Number(prev?.crashes || 0) + 1;
+    writeJsonAtomic(this.crashGuardPath, { crashes, lastAt: this.now() });
+    return { safeMode: crashes >= threshold, crashes };
+  }
+
+  /** Reset startup crash counter once the app reaches ready state. */
+  markReady() {
+    fs.mkdirSync(this.dir, { recursive: true });
+    writeJsonAtomic(this.crashGuardPath, { crashes: 0, readyAt: this.now() });
+    return { ok: true };
   }
 
   /**
