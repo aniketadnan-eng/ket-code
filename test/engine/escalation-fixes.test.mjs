@@ -88,7 +88,7 @@ describe("Fix 1: escalation context, validation, and stall signals", () => {
       }).stalled
     ).toBe(true);
     expect(detectStall({ emptyReplyCount: 2 }).stalled).toBe(true);
-    expect(detectStall({ steps: 9, maxSteps: 10 }).stalled).toBe(true);
+    expect(detectStall({ steps: 9, maxSteps: 10, lastStepHadToolCalls: true }).stalled).toBe(true);
   });
 
   it("does not escalate a short follow-up when Tier 1 answers normally", async () => {

@@ -130,6 +130,7 @@ async function runCoreLoop({
   let lastError = null;
   let finished = false;
   let emptyReplies = 0;
+  let lastStepHadToolCalls = false;
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
@@ -160,6 +161,7 @@ async function runCoreLoop({
     if (reply?.usage) totalUsage = reply.usage;
     const text = String(reply?.text || "");
     const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+    lastStepHadToolCalls = calls.length > 0;
 
     if (reply?.error) {
       lastError = text;
@@ -227,6 +229,7 @@ async function runCoreLoop({
     steps,
     stopped,
     emptyReplies,
+    lastStepHadToolCalls,
     usage: totalUsage,
     editedCount: verify.editedCount,
     isVerified: verify.isVerified,

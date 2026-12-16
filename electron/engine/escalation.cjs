@@ -199,7 +199,9 @@ function detectStall(state = {}) {
     return { stalled: true, kind: "empty_replies", reason: `${emptyReplyCount} empty model replies in a row.` };
   }
 
-  if (state.stopped || (steps > 0 && steps >= maxSteps - 1)) {
+  // Nearing maxSteps only counts if the latest step requested tools. A plain-text
+  // reply with no tool calls is a final answer, not a stall.
+  if (state.lastStepHadToolCalls === true && (state.stopped || (steps > 0 && steps >= maxSteps - 1))) {
     return {
       stalled: true,
       kind: "max_steps",

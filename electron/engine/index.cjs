@@ -177,6 +177,7 @@ async function runTurn(opts = {}) {
       maxSteps: MAX_STEPS,
       emptyReplyCount: current.emptyReplies || 0,
       stopped: current.stopped === true,
+      lastStepHadToolCalls: current.lastStepHadToolCalls === true,
       criticRejected: editedFiles.length > 0 && criticRes.ok === false,
       criticIssues: (criticRes.issues || []).join("\n"),
     });
