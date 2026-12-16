@@ -58,6 +58,12 @@ const TOOL_SCHEMAS = {
       tasks: { type: "array" },
     },
   },
+  load_skill: {
+    required: ["name"],
+    properties: {
+      name: { type: "string" },
+    },
+  },
   web_consult: {
     required: ["question"],
     properties: {

@@ -100,6 +100,7 @@ async function runCoreLoop({
   maxTokens = DEFAULT_MAX_TOKENS,
   contextTokens,
   images = [],
+  skillsCatalog = "",
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -115,7 +116,7 @@ async function runCoreLoop({
     return { ok: false, aborted: true, text: "", toolResults: [] };
   }
 
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();

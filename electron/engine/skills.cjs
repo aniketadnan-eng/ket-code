@@ -17,6 +17,10 @@ const SKILL_FILE = "SKILL.md";
 const MAX_NAME_CHARS = 64;
 const MAX_DESCRIPTION_CHARS = 1024;
 const MAX_HELPER_FILES = 50;
+const MAX_BODY_CHARS = 16000;
+const MAX_CATALOG_SKILLS = 30;
+const MAX_CATALOG_CHARS = 6000;
+const MAX_CATALOG_DESC = 200;
 const VALID_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function normalizeNewlines(text) {
@@ -194,12 +198,61 @@ function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), onWarnin
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function truncateText(text, max) {
+  const s = String(text ?? "");
+  if (s.length <= max) return s;
+  return `${s.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/** One-line-per-skill catalog: "name: description", capped at 30 skills and ~6000 chars. */
+function buildSkillCatalog(skills) {
+  const list = (Array.isArray(skills) ? skills : [])
+    .filter((s) => s && s.name)
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  if (!list.length) return "";
+  const header = "--- Available Skills (call load_skill({name}) for full instructions) ---";
+  const lines = [header];
+  let total = header.length;
+  for (const skill of list.slice(0, MAX_CATALOG_SKILLS)) {
+    const desc = truncateText(
+      String(skill.description || "").replace(/\s+/g, " ").trim(),
+      MAX_CATALOG_DESC
+    );
+    const line = `${skill.name}: ${desc}`;
+    if (total + 1 + line.length > MAX_CATALOG_CHARS) break;
+    lines.push(line);
+    total += 1 + line.length;
+  }
+  return lines.join("\n");
+}
+
+/** Build the load_skill tool result: body capped at ~16k chars plus helper file names. */
+function buildSkillLoadResult(skill) {
+  const rawBody = String(skill?.body ?? "");
+  return {
+    ok: true,
+    name: skill.name,
+    description: skill.description,
+    body: truncateText(rawBody, MAX_BODY_CHARS),
+    truncated: rawBody.length > MAX_BODY_CHARS,
+    helperFiles: Array.isArray(skill.helperFiles) ? skill.helperFiles.slice() : [],
+  };
+}
+
 module.exports = {
   SKILL_FILE,
   MAX_NAME_CHARS,
   MAX_DESCRIPTION_CHARS,
+  MAX_BODY_CHARS,
+  MAX_CATALOG_SKILLS,
+  MAX_CATALOG_CHARS,
+  MAX_CATALOG_DESC,
   parseFrontmatter,
   parseSkill,
   loadSkills,
   firstParagraph,
+  truncateText,
+  buildSkillCatalog,
+  buildSkillLoadResult,
 };

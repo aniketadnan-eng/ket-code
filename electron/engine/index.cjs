@@ -1,5 +1,6 @@
 "use strict";
 
+const os = require("node:os");
 const { createToolGateway } = require("./tool-gateway.cjs");
 const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
 const { contextTokensFor } = require("./context.cjs");
@@ -9,6 +10,7 @@ const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
 const { tierForEntry } = require("./adapters.cjs");
 const { appendEvent } = require("../eventlog.cjs");
+const { loadSkills, buildSkillCatalog, buildSkillLoadResult } = require("./skills.cjs");
 const {
   buildEscalationBrief,
   validateAdvice,
@@ -130,6 +132,12 @@ async function runTurn(opts = {}) {
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
   const effectiveContextTokens = contextTokens ?? contextTokensFor(entries?.[0] || null);
+  const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
+  const skills = Array.isArray(opts.skills)
+    ? opts.skills
+    : loadSkills({ workspaceDir: projectDir, homeDir });
+  const skillsCatalog = buildSkillCatalog(skills);
+  const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
   const effectiveMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
 
@@ -139,6 +147,20 @@ async function runTurn(opts = {}) {
   }
 
   const customHandlers = {
+    load_skill: (args) => {
+      const name = String(args?.name || "").trim().toLowerCase();
+      const skill = skillMap.get(name);
+      if (!skill) {
+        const names = skills.map((sk) => sk.name);
+        return {
+          ok: false,
+          error: names.length
+            ? `Unknown skill '${name || "(empty)"}'. Valid skills: ${names.join(", ")}`
+            : `Unknown skill '${name || "(empty)"}'. No skills are installed.`,
+        };
+      }
+      return buildSkillLoadResult(skill);
+    },
     web_consult: (args) =>
       consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, onEvent: emit }),
     spawn_subagent: (args) =>
@@ -204,6 +226,7 @@ async function runTurn(opts = {}) {
     images,
     maxTokens: effectiveMaxTokens,
     contextTokens: effectiveContextTokens,
+    skillsCatalog,
   });
 
   if (tier1.aborted) return tier1;
@@ -326,6 +349,7 @@ async function runTurn(opts = {}) {
       images,
       maxTokens: effectiveMaxTokens,
       contextTokens: effectiveContextTokens,
+      skillsCatalog,
     });
     if (rescueTurn.aborted) return rescueTurn;
     escalations += 1;

@@ -21,7 +21,7 @@ function readRuleFile(filePath) {
  * - Instructs targeted tests (`npx vitest run <file>`) instead of full `npm test`.
  * - Auto-loads optional `<projectDir>/KETCODE.md` and `<homedir>/.ketcode/rules.md` (4 KB cap each).
  */
-function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, homeDir = os.homedir() } = {}) {
+function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, homeDir = os.homedir(), skillsCatalog = "" } = {}) {
   const lines = [
     "You are Ket — Aniket's personal coding assistant on Windows.",
     "Use `edit_file` (exact unique `old_string` -> `new_string`) for surgical edits and `write_file` for new files.",
@@ -42,6 +42,10 @@ function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, 
   const userRules = homeDir ? readRuleFile(path.join(homeDir, ".ketcode", "rules.md")) : "";
   if (userRules) {
     lines.push(`\n--- User Rules (~/.ketcode/rules.md) ---\n${userRules}`);
+  }
+
+  if (skillsCatalog) {
+    lines.push(`\n${String(skillsCatalog).trim()}`);
   }
 
   return lines.join("\n");

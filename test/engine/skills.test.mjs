@@ -6,6 +6,8 @@ import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const skillsMod = require("../../electron/engine/skills.cjs");
+const { runTurn } = require("../../electron/engine/index.cjs");
+const { ENGINE_TOOL_DEFS } = require("../../electron/engine/tools.cjs");
 
 const tmpDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `ket-skills-${name}-`));
 const rm = (dir) => fs.rmSync(dir, { recursive: true, force: true });
@@ -157,6 +159,110 @@ describe("Task 7a: skill loader", () => {
       // Missing roots and bad options never throw.
       expect(() => skillsMod.loadSkills({ workspaceDir: path.join(ws, "nope"), homeDir: path.join(home, "nope"), onWarning: () => {} })).not.toThrow();
       expect(skillsMod.loadSkills({ workspaceDir: "", homeDir: "", onWarning: () => {} })).toEqual([]);
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+});
+
+describe("Task 7b: catalog and load_skill tool", () => {
+  it("builds a name: description catalog capped at 30 entries and ~6000 chars with truncated descriptions", () => {
+    expect(skillsMod.buildSkillCatalog([])).toBe("");
+
+    const many = Array.from({ length: 35 }, (_, i) => ({
+      name: `skill-${String(i + 1).padStart(2, "0")}`,
+      description: `Does useful thing number ${i + 1}.`,
+    }));
+    const catalog = skillsMod.buildSkillCatalog(many);
+    const lines = catalog.split("\n");
+    const entryLines = lines.filter((l) => /^skill-\d+: /.test(l));
+    expect(entryLines).toHaveLength(30);
+    expect(catalog.length).toBeLessThanOrEqual(6000);
+    expect(entryLines[0]).toBe("skill-01: Does useful thing number 1.");
+    expect(catalog).not.toContain("skill-31:");
+
+    const longDesc = "word ".repeat(200).trim();
+    const longCatalog = skillsMod.buildSkillCatalog([{ name: "long-skill", description: longDesc }]);
+    const longLine = longCatalog.split("\n").find((l) => l.startsWith("long-skill: "));
+    expect(longLine).toBeTruthy();
+    expect(longLine.endsWith("…")).toBe(true);
+    expect(longLine.slice("long-skill: ".length).length).toBeLessThanOrEqual(200);
+
+    const huge = Array.from({ length: 30 }, (_, i) => ({
+      name: `huge-${String(i).padStart(2, "0")}`,
+      description: `${i} ${longDesc}`,
+    }));
+    const hugeCatalog = skillsMod.buildSkillCatalog(huge);
+    expect(hugeCatalog.length).toBeLessThanOrEqual(6000);
+  });
+
+  it("injects the catalog into the system prompt and exposes load_skill with body cap, helper files, and unknown-name error", async () => {
+    expect(ENGINE_TOOL_DEFS.some((t) => t.name === "load_skill" && t.inputSchema?.required?.includes("name"))).toBe(true);
+
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      const bigBody = `START ${'x'.repeat(17000)} END`;
+      const dir = writeSkill(
+        path.join(ws, ".ketcode", "skills"),
+        "verify-before-done",
+        `---\nname: verify-before-done\ndescription: Run checks before saying work is done.\n---\n${bigBody}\n`
+      );
+      fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "scripts", "check.ps1"), "Write-Output ok\n", "utf8");
+      writeSkill(
+        path.join(ws, ".ketcode", "skills"),
+        "other-skill",
+        "---\nname: other-skill\ndescription: Another helper skill.\n---\nShort body.\n"
+      );
+
+      const seen = [];
+      const callModel = vi.fn(async (params) => {
+        seen.push(params);
+        const last = params.messages[params.messages.length - 1];
+        if (last?.role === "tool") return { text: "done", toolCalls: [] };
+        return { text: "", toolCalls: [{ id: "l1", name: "load_skill", args: { name: "verify-before-done" } }] };
+      });
+
+      const result = await runTurn({
+        userText: "Please check this project before we finish the work",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel,
+      });
+
+      const first = seen[0];
+      expect(first.systemPrompt).toContain("verify-before-done: Run checks before saying work is done.");
+      expect(first.systemPrompt).toContain("other-skill: Another helper skill.");
+      expect(first.tools.map((t) => t.name)).toContain("load_skill");
+
+      const loaded = result.toolResults.find((t) => t.name === "load_skill" && t.args.name === "verify-before-done");
+      expect(loaded.result.ok).toBe(true);
+      expect(loaded.result.body).toContain("START ");
+      expect(loaded.result.body.length).toBeLessThanOrEqual(16000);
+      expect(loaded.result.body.endsWith("…")).toBe(true);
+      expect(loaded.result.helperFiles).toContain("scripts/check.ps1");
+
+      // Unknown skill name returns an error that lists the valid names.
+      const callMissing = vi.fn(async (params) => {
+        const last = params.messages[params.messages.length - 1];
+        if (last?.role === "tool") return { text: "done", toolCalls: [] };
+        return { text: "", toolCalls: [{ id: "l2", name: "load_skill", args: { name: "missing-skill" } }] };
+      });
+      const missingRes = await runTurn({
+        userText: "Please check this project before we finish the work",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: callMissing,
+      });
+      const missing = missingRes.toolResults.find((t) => t.name === "load_skill" && t.args.name === "missing-skill");
+      expect(missing.result.ok).toBe(false);
+      expect(missing.result.error).toMatch(/Unknown skill/i);
+      expect(missing.result.error).toContain("verify-before-done");
+      expect(missing.result.error).toContain("other-skill");
     } finally {
       rm(home);
       rm(ws);

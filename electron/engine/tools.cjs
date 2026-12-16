@@ -90,6 +90,17 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "load_skill",
+    description: "Load the full instructions of a skill by name. Skills are listed in the system prompt under Available Skills. Returns the skill body (capped at ~16k chars) and the helper files in its folder.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Skill name from the Available Skills list" },
+      },
+      required: ["name"],
+    },
+  },
+  {
     name: "web_consult",
     description: "Tier 2: ask a Frontier Web AI for a surgical fix or second opinion. Include the question and optional file paths + error trace.",
     inputSchema: {
