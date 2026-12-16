@@ -20,14 +20,14 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       ? [{ role: "system", content: systemPrompt }, ...messages]
       : messages;
 
-    const res = await providers.completeWithFallback({
-      entries,
-      messages: fullMessages,
-      signal: turnSignal || signal,
-      onDelta: (delta) => {
+    const res = await providers.completeWithFallback(
+      { entries, messages: fullMessages },
+      (ev) => {
+        const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
         if (typeof onTextDelta === "function" && delta) onTextDelta(delta);
       },
-    });
+      { signal: turnSignal || signal }
+    );
 
     return {
       text: String(res?.text || res?.content || ""),

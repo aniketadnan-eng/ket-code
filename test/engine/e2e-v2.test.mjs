@@ -111,4 +111,15 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("emits { token } and returns non-empty text for 'hi' chat messages", async () => {
+    const events = [];
+    const res = await runTurn({
+      userText: "hi",
+      onEvent: (e) => events.push(e),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.text.length).toBeGreaterThan(0);
+    expect(events.some((e) => typeof e.token === "string" && e.token.length > 0)).toBe(true);
+  });
 });

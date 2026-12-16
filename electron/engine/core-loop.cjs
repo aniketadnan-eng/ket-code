@@ -91,7 +91,7 @@ async function runCoreLoop({
       systemPrompt,
       signal,
       depth,
-      onTextDelta: (delta) => emit({ textDelta: delta }),
+      onTextDelta: (delta) => emit({ token: delta, textDelta: delta }),
     });
 
     if (reply?.usage) totalUsage = reply.usage;
