@@ -2,8 +2,45 @@
 
 const COMPACTABLE_TOOLS = new Set(["read_file", "grep", "search_files"]);
 const KEEP_RECENT_TOOLS = 8;
-const KEEP_MIN_CHARS = 32000;
+const KEEP_MIN_CHARS = 32000; // legacy fallback when no contextTokens/provider entry is supplied
 const LOOP_READ_LIMIT = 3;
+const DEFAULT_LOCAL_CONTEXT_TOKENS = 131072;
+const DEFAULT_CLOUD_CONTEXT_TOKENS = 32768;
+const CHARS_PER_TOKEN = 4;
+const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool schemas
+
+function isLocalContextHost(entry) {
+  if (entry && entry.local === true) return true;
+  if (entry && entry.local === false) return false;
+  const raw = String(entry?.url || "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
+    let host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0" || host.endsWith(".local")) return true;
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!m) return false;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  } catch {
+    return false;
+  }
+}
+
+/** Per-provider context window in tokens: entry.contextTokens wins, else local 131072 / cloud conservative default. */
+function contextTokensFor(entry) {
+  const n = Number(entry?.contextTokens ?? entry?.context_tokens);
+  if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  return isLocalContextHost(entry) ? DEFAULT_LOCAL_CONTEXT_TOKENS : DEFAULT_CLOUD_CONTEXT_TOKENS;
+}
+
+/** Compaction keep-budget in chars derived from the context window (tokens x chars/token x budget ratio). */
+function budgetCharsForContext(contextTokens) {
+  const n = Number(contextTokens);
+  if (!Number.isFinite(n) || n <= 0) return KEEP_MIN_CHARS;
+  return Math.max(1, Math.floor(n * CHARS_PER_TOKEN * BUDGET_RATIO));
+}
 
 function normalizePathKey(p) {
   return String(p || "")
@@ -25,10 +62,15 @@ function compactStub(name, filePath, size) {
  */
 function compactOlderMessages(messages, opts = {}) {
   const list = Array.isArray(messages) ? messages : [];
-  const keepRecentTools =
-    typeof opts === "number" ? opts : opts.keepRecentTools ?? KEEP_RECENT_TOOLS;
-  const minKeepChars =
-    typeof opts === "number" ? KEEP_MIN_CHARS : opts.minKeepChars ?? KEEP_MIN_CHARS;
+  const legacy = typeof opts === "number";
+  const o = !legacy && opts && typeof opts === "object" ? opts : {};
+  const keepRecentTools = legacy ? opts : o.keepRecentTools ?? KEEP_RECENT_TOOLS;
+  let minKeepChars;
+  if (legacy) minKeepChars = KEEP_MIN_CHARS;
+  else if (o.minKeepChars != null) minKeepChars = Number(o.minKeepChars);
+  else if (o.contextTokens != null) minKeepChars = budgetCharsForContext(o.contextTokens);
+  else if (o.entry || o.provider) minKeepChars = budgetCharsForContext(contextTokensFor(o.entry || o.provider));
+  else minKeepChars = KEEP_MIN_CHARS;
 
   const keep = new Set();
   let keptTools = 0;
@@ -88,7 +130,13 @@ module.exports = {
   compactOlderMessages,
   normalizePathKey,
   compactStub,
+  contextTokensFor,
+  budgetCharsForContext,
   KEEP_RECENT_TOOLS,
   KEEP_MIN_CHARS,
   LOOP_READ_LIMIT,
+  DEFAULT_LOCAL_CONTEXT_TOKENS,
+  DEFAULT_CLOUD_CONTEXT_TOKENS,
+  CHARS_PER_TOKEN,
+  BUDGET_RATIO,
 };

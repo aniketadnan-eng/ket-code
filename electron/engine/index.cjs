@@ -1,7 +1,8 @@
 "use strict";
 
 const { createToolGateway } = require("./tool-gateway.cjs");
-const { runCoreLoop, MAX_STEPS } = require("./core-loop.cjs");
+const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
+const { contextTokensFor } = require("./context.cjs");
 const { classifyIntent } = require("./router.cjs");
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
@@ -56,6 +57,9 @@ async function runTurn(opts = {}) {
     callModel,
     callLocal = null,
     askWeb = null,
+    images = [],
+    maxTokens,
+    contextTokens,
   } = opts;
 
   const rawEmit = typeof onEvent === "function" ? onEvent : () => {};
@@ -125,6 +129,9 @@ async function runTurn(opts = {}) {
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
+  const effectiveContextTokens = contextTokens ?? contextTokensFor(entries?.[0] || null);
+  const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
+  const effectiveMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
 
   if (typeof callModel !== "function") {
     emit({ tier: tierForEntry(entries?.[0]), model: modelLabel });
@@ -194,6 +201,9 @@ async function runTurn(opts = {}) {
     callModel,
     onEvent: emit,
     signal,
+    images,
+    maxTokens: effectiveMaxTokens,
+    contextTokens: effectiveContextTokens,
   });
 
   if (tier1.aborted) return tier1;
@@ -313,6 +323,9 @@ async function runTurn(opts = {}) {
       callModel,
       onEvent: emit,
       signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      contextTokens: effectiveContextTokens,
     });
     if (rescueTurn.aborted) return rescueTurn;
     escalations += 1;

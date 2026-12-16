@@ -39,6 +39,8 @@ function keyDecryptReason(entry, userDataPath) {
 }
 
 const PROMPT = "Reply with the single word: pong";
+const TINY_PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const TOOL_PROMPT = 'Call the echo tool with the text "ping". After you get the tool result, reply with the echoed text.';
 const ECHO_TOOL = {
   name: "echo",
@@ -316,6 +318,70 @@ async function runWebProvider(opts, secretsAll) {
   }
 }
 
+async function runImageCheck(opts, localResult, localEntry, secretsAll) {
+  const started = Date.now();
+  const base = {
+    provider: "image",
+    status: "SKIP",
+    latencyMs: 0,
+    entryName: localEntry?.name || "",
+    url: localEntry?.url || "",
+    model: localEntry?.model || "",
+    reason: "",
+    details: "",
+  };
+  if (opts.skipImageCheck || process.env.KETCODE_DOCTOR_SKIP_IMAGE === "1") {
+    return { ...base, reason: "image check disabled" };
+  }
+  if (!localEntry) return { ...base, reason: "no local provider configured" };
+  if (!localResult || localResult.status !== "PASS") {
+    return { ...base, reason: "local provider failed; image check skipped" };
+  }
+  const adapters = makeAdaptersFor(opts, "local", localEntry);
+  if (!adapters || typeof adapters.callModel !== "function") {
+    return { ...base, reason: "adapters.callModel is not available" };
+  }
+  const secrets = [localEntry.apiKey, ...secretsAll].filter(Boolean);
+  let answeredModel = localEntry.model || "";
+  const onEvent = (e) => {
+    if (e && e.responseModel) answeredModel = String(e.responseModel);
+    else if (e && e.model && !answeredModel) answeredModel = String(e.model);
+  };
+  const res = await callAdapter(
+    adapters,
+    {
+      messages: [
+        {
+          role: "user",
+          content: PROMPT,
+          text: PROMPT,
+          images: [{ mime: "image/png", data: TINY_PNG_B64 }],
+        },
+      ],
+      timeoutMs: opts.timeoutMs ?? 30000,
+      onEvent,
+    },
+    { isLocal: true, entry: localEntry, opts, secrets, expect: "text" }
+  );
+  if (!res.ok) {
+    return {
+      ...base,
+      status: "FAIL",
+      model: answeredModel,
+      latencyMs: Date.now() - started,
+      reason: res.reason,
+    };
+  }
+  if (res.raw?.model) answeredModel = String(res.raw.model);
+  return {
+    ...base,
+    status: "PASS",
+    model: answeredModel,
+    latencyMs: Date.now() - started,
+    details: "image=ok",
+  };
+}
+
 function formatLine(result) {
   const parts = [result.status, result.provider];
   if (result.provider === "web") {
@@ -352,11 +418,12 @@ async function runDoctor(opts = {}) {
   const local = await runModelProvider("local", localEntry, opts, secretsAll);
   const cloud = await runModelProvider("cloud", cloudEntry, opts, secretsAll);
   const web = await runWebProvider(opts, secretsAll);
-  const results = [local, cloud, web];
+  const image = await runImageCheck(opts, local, localEntry, secretsAll);
+  const results = [local, cloud, web, image];
   const lines = results.map(formatLine);
   const print = typeof opts.print === "function" ? opts.print : (line) => console.log(line);
   for (const line of lines) print(line);
-  const ok = local.status === "PASS" && cloud.status === "PASS";
+  const ok = local.status === "PASS" && cloud.status === "PASS" && image.status !== "FAIL";
   const exitCode = ok ? 0 : 1;
   const logTarget =
     opts.eventsLogPath || (opts.dataDir ? require("node:path").join(String(opts.dataDir), "events.log") : null);
@@ -530,4 +597,5 @@ module.exports = {
   applyElectronIdentity,
   PROMPT,
   ECHO_TOOL,
+  TINY_PNG_B64,
 };

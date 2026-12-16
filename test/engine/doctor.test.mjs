@@ -59,22 +59,24 @@ describe("Task 2: doctor script", () => {
       print: (l) => lines.push(l),
     });
     expect(fetchSpy).not.toHaveBeenCalled();
-    // local: plain + tool + final = 3 calls; cloud: same = 3 calls.
-    expect(callModel).toHaveBeenCalledTimes(6);
+    // local: plain + tool + final = 3 calls; cloud: 3; local image check: 1.
+    expect(callModel).toHaveBeenCalledTimes(7);
     expect(askWeb).toHaveBeenCalledTimes(1);
     expect(res.exitCode).toBe(0);
     expect(res.results.map((r) => `${r.provider}:${r.status}`)).toEqual([
       "local:PASS",
       "cloud:PASS",
       "web:PASS",
+      "image:PASS",
     ]);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toMatch(/^PASS local /);
     expect(lines[0]).toMatch(/latency=\d+ms/);
     expect(lines[0]).toContain("qwen4-35b-a3b");
     expect(lines[1]).toMatch(/^PASS cloud /);
     expect(lines[1]).toContain("My model");
     expect(lines[2]).toMatch(/^PASS web /);
+    expect(lines[3]).toMatch(/^PASS image /);
   });
 
   it("reports an empty reply as FAIL and exits non-zero", async () => {
@@ -179,8 +181,8 @@ describe("Task 2b: doctor identity and key errors", () => {
       adapters: { callModel, askWeb: vi.fn(async () => ({ ok: true, service: "gemini", answer: "pong" })) },
       print: (l) => lines.push(l),
     });
-    // Only the local provider was called (3 calls); cloud must not hit callModel.
-    expect(callModel).toHaveBeenCalledTimes(3);
+    // Only the local provider was called (3 text + 1 image check); cloud must not hit callModel.
+    expect(callModel).toHaveBeenCalledTimes(4);
     const cloud = res.results.find((r) => r.provider === "cloud");
     expect(cloud.status).toBe("FAIL");
     expect(cloud.reason).toContain("API key for My model could not be decrypted (safeStorage) - re-save it in KetCode settings");

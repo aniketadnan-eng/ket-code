@@ -294,6 +294,7 @@ describe("Task 3: event log to events.log", () => {
         "local:PASS",
         "cloud:PASS",
         "web:PASS",
+        "image:PASS",
       ]);
       for (const p of doc.providers) expect(typeof p.latencyMs).toBe("number");
       const cloud = doc.providers.find((p) => p.provider === "cloud");

@@ -6,12 +6,14 @@ const { toolDefsForDepth } = require("./tools.cjs");
 const {
   compactOlderMessages,
   normalizePathKey,
+  contextTokensFor,
   LOOP_READ_LIMIT,
   KEEP_RECENT_TOOLS,
   KEEP_MIN_CHARS,
 } = require("./context.cjs");
 
 const MAX_STEPS = 10;
+const DEFAULT_MAX_TOKENS = 8192;
 const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
 const PAUSE_MESSAGE = "\n\n[Paused: reached step limit — reply 'continue' to keep going]";
 
@@ -95,8 +97,15 @@ async function runCoreLoop({
   signal,
   maxSteps = MAX_STEPS,
   depth = 0,
+  maxTokens = DEFAULT_MAX_TOKENS,
+  contextTokens,
+  images = [],
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
+  const userImages = (Array.isArray(images) ? images : [])
+    .filter((img) => img && img.mime && img.data)
+    .map((img) => ({ mime: String(img.mime), data: String(img.data) }));
+  const effectiveContextTokens = contextTokens ?? contextTokensFor(null);
 
   // Track prose across tool steps so consecutive steps never glue together.
   let turnEmittedText = false;
@@ -118,9 +127,10 @@ async function runCoreLoop({
         role: m.role,
         content: m.text ?? m.content ?? "",
         ...(m.role === "tool" ? { name: m.name, toolCallId: m.toolCallId } : {}),
+        ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
         ...(Array.isArray(m.toolCalls) && m.toolCalls.length ? { toolCalls: m.toolCalls } : {}),
       })),
-    { role: "user", content: userText, text: userText },
+    { role: "user", content: userText, text: userText, ...(userImages.length ? { images: userImages } : {}) },
   ];
 
   const toolResults = [];
@@ -129,6 +139,7 @@ async function runCoreLoop({
   let steps = 0;
   let lastError = null;
   let finished = false;
+  let truncated = false;
   let emptyReplies = 0;
   let lastStepHadToolCalls = false;
 
@@ -140,11 +151,12 @@ async function runCoreLoop({
 
     let streamedThisStep = false;
     const reply = await callModel({
-      messages: compactOlderMessages(messages),
+      messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
       systemPrompt,
       tools,
       signal,
       depth,
+      maxTokens,
       onEvent: emit,
       onTextDelta: (delta) => {
         if (!delta) return;
@@ -167,6 +179,21 @@ async function runCoreLoop({
       lastError = text;
       finalText = text;
       if (!streamedThisStep) emit({ error: text });
+      finished = true;
+      break;
+    }
+
+    if (reply?.stop === "length" || reply?.finishReason === "length") {
+      // Output cut off at max_tokens: show it clearly, never accept it as a final answer.
+      const notice = "Response cut off at the output token limit (finish_reason=length).";
+      lastError = notice;
+      const visible = `[${notice}]`;
+      finalText = text.trim() ? `${text}\n\n${visible}` : visible;
+      if (streamedThisStep) emit({ token: `\n\n${visible}`, textDelta: `\n\n${visible}` });
+      else emit({ token: finalText, textDelta: finalText });
+      emit({ stage: "Truncated", note: notice });
+      emit({ error: notice });
+      truncated = true;
       finished = true;
       break;
     }
@@ -229,6 +256,7 @@ async function runCoreLoop({
     toolResults,
     steps,
     stopped,
+    truncated,
     emptyReplies,
     lastStepHadToolCalls,
     usage: totalUsage,
@@ -240,6 +268,7 @@ async function runCoreLoop({
 module.exports = {
   runCoreLoop,
   MAX_STEPS,
+  DEFAULT_MAX_TOKENS,
   compactOlderMessages,
   PARALLEL_READ_TOOLS,
   toolSignature,

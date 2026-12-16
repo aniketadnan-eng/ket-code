@@ -247,7 +247,8 @@ function parseResponse(protocol, data) {
     const parts = data.candidates?.[0]?.content?.parts ?? [];
     const text = parts.filter((p) => p.text).map((p) => p.text).join("");
     const toolCalls = parts.filter((p) => p.functionCall).map((p, i) => ({ id: `call-${i}`, name: p.functionCall.name, args: p.functionCall.args ?? {} }));
-    return { text, toolCalls };
+    const stop = data.candidates?.[0]?.finishReason === "MAX_TOKENS" ? "length" : undefined;
+    return { text, toolCalls, ...(stop ? { stop } : {}), model: data.modelVersion || data.model || undefined };
   }
   const msg = data.choices?.[0]?.message ?? {};
   let args = msg.tool_calls ?? [];
@@ -284,6 +285,7 @@ function parseStreamEvent(protocol, evt) {
       if (p.text) out.text = (out.text ?? "") + p.text;
       if (p.functionCall) (out.toolCalls ??= []).push({ id: `call-${(out.toolCalls?.length ?? 0)}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
     }
+    if (evt.candidates?.[0]?.finishReason === "MAX_TOKENS") out.stop = "length";
     return Object.keys(out).length ? out : null;
   }
   const delta = evt.choices?.[0]?.delta ?? {};

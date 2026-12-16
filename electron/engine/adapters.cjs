@@ -14,6 +14,7 @@ const https = require("node:https");
  *   result:   { text, toolCalls: [{ id, name, args }], usage?, error? }
  */
 const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
+const DEFAULT_MAX_TOKENS = 8192;
 
 /** True when a base URL points to localhost, loopback, a private LAN IP, link-local, or *.local. */
 function isLocalHost(baseUrl) {
@@ -108,28 +109,34 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
 
       const text = extractText(m.text ?? m.content);
       const toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls.map(normalizeToolCall).filter(Boolean) : [];
+      const images = (Array.isArray(m.images) ? m.images : [])
+        .filter((img) => img && img.mime && img.data)
+        .map((img) => ({ mime: String(img.mime), data: String(img.data) }));
 
       if (role === "system") {
         if (text.trim()) out.push({ role: "system", text });
         continue;
       }
-      if (role === "assistant" && !text.trim() && toolCalls.length === 0) {
+      if (role === "assistant" && !text.trim() && toolCalls.length === 0 && images.length === 0) {
         continue; // Drop empty assistant bubbles that cause 400s on Turn 2+
       }
       const msg = { role, text };
+      if (images.length) msg.images = images;
       if (toolCalls.length) msg.toolCalls = toolCalls;
       out.push(msg);
     }
     return out;
   }
 
-  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, onEvent: callEvent } = {}) {
+  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
     const fullMessages = normalizeMessages(messages, systemPrompt);
 
     // HARD WIRE GUARD: never send an empty/absent user message to the network.
-    const hasUserText = fullMessages.some((m) => m.role === "user" && String(m.text ?? "").trim().length > 0);
+    const hasUserText = fullMessages.some(
+      (m) => m.role === "user" && (String(m.text ?? "").trim().length > 0 || (m.images?.length ?? 0) > 0)
+    );
     if (!hasUserText) {
       const preview = JSON.stringify((messages || []).slice(-3)).slice(0, 300);
       throw new Error(
@@ -168,6 +175,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
             messages: fullMessages,
             system: systemPrompt,
             tools: toolDefs,
+            maxTokens,
           },
           (ev) => {
             if (ev?.error) streamError = String(ev.error);
@@ -208,6 +216,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
           text,
           toolCalls,
           usage: res?.usage || null,
+          stop: res?.stop || null,
           ...(responseModel ? { model: responseModel } : {}),
         };
       } catch (err) {
@@ -339,4 +348,4 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   };
 }
 
-module.exports = { createLiveAdapters, isLocalHost, tierForEntry };
+module.exports = { createLiveAdapters, isLocalHost, tierForEntry, DEFAULT_MAX_TOKENS };
