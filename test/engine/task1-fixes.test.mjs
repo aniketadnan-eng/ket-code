@@ -8,11 +8,15 @@ const require = createRequire(import.meta.url);
 const { runCoreLoop } = require("../../electron/engine/core-loop.cjs");
 const { createToolGateway } = require("../../electron/engine/tool-gateway.cjs");
 
-async function runPausedTurn(streamedText) {
+async function runLimitedTurn(streamedText) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-pause-nl-"));
   const gw = createToolGateway({ projectDir: tmp, mode: "auto" });
   const events = [];
-  const callModel = vi.fn(async ({ onTextDelta }) => {
+  const callModel = vi.fn(async ({ tools, onTextDelta }) => {
+    if (!tools || tools.length === 0) {
+      // One final no-tools call at the limit; answer is not streamed here.
+      return { text: "Final answer.", toolCalls: [] };
+    }
     onTextDelta(streamedText);
     return {
       text: streamedText,
@@ -28,28 +32,31 @@ async function runPausedTurn(streamedText) {
       maxSteps: 1,
       onEvent: (e) => events.push(e),
     });
-    return { res, events };
+    return { res, events, callModel };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-describe("Task 1: pause message newline prefix", () => {
-  it("does not add a leading blank line when previous text already ended with a newline", async () => {
-    const { res, events } = await runPausedTurn("Working...\n");
-    const pauseEvent = events.find((e) => typeof e.token === "string" && e.token.includes("reached step limit"));
-    expect(pauseEvent).toBeTruthy();
-    expect(pauseEvent.token.startsWith("[Paused:")).toBe(true);
-    expect(pauseEvent.token).not.toMatch(/^\n/);
+describe("Task 1: final answer at the step limit", () => {
+  it("shows the final no-tools answer instead of a pause banner and emits no done", async () => {
+    const { res, events, callModel } = await runLimitedTurn("Working...\n");
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(callModel.mock.calls[1][0].tools).toEqual([]);
+    const answerEvent = events.find((e) => typeof e.token === "string" && e.token.includes("Final answer."));
+    expect(answerEvent).toBeTruthy();
+    expect(answerEvent.token.startsWith("Final answer.")).toBe(true);
     const streamed = events.map((e) => e.token || "").join("");
-    expect(streamed).toContain("Working...\n[Paused: reached step limit");
+    expect(streamed).toContain("Working...\nFinal answer.");
+    expect(streamed).not.toContain("[Paused:");
     expect(streamed).not.toContain("Working...\n\n\n");
-    expect(res.text).toContain("[Paused: reached step limit");
+    expect(events.some((e) => e.done === true)).toBe(false);
+    expect(res.text).toContain("Final answer.");
   });
 
-  it("keeps the leading blank line when previous text did not end with a newline", async () => {
-    const { events } = await runPausedTurn("Working...");
-    const pauseEvent = events.find((e) => typeof e.token === "string" && e.token.includes("reached step limit"));
-    expect(pauseEvent.token.startsWith("\n\n[Paused:")).toBe(true);
+  it("keeps a blank line before the final answer when previous text did not end with a newline", async () => {
+    const { events } = await runLimitedTurn("Working...");
+    const streamed = events.map((e) => e.token || "").join("");
+    expect(streamed).toContain("Working...\n\nFinal answer.");
   });
 });

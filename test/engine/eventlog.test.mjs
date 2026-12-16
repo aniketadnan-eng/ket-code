@@ -215,10 +215,11 @@ describe("Task 3: event log to events.log", () => {
         let calls = 0;
         const callModel = vi.fn(async () => {
           calls += 1;
-          if (calls <= 10) {
+          // Three identical calls are a real stall signal (not the step limit).
+          if (calls <= 3) {
             return {
               text: "",
-              toolCalls: [{ id: `r${calls}`, name: "read_file", args: { path: `f${calls - 1}.js` } }],
+              toolCalls: [{ id: `r${calls}`, name: "read_file", args: { path: "f0.js" } }],
             };
           }
           return { text: "fixed", toolCalls: [] };
@@ -238,8 +239,8 @@ describe("Task 3: event log to events.log", () => {
       let events = readEvents(dir);
       const accepted = events.find((e) => e.kind === "escalation" && e.decision === "accept");
       expect(accepted).toBeTruthy();
-      expect(accepted.trigger).toBe("max_steps");
-      expect(accepted.reason).toMatch(/maxSteps/i);
+      expect(accepted.trigger).toBe("identical_repeats");
+      expect(accepted.reason).toMatch(/identical/i);
 
       await setup(dir2, "There is no prior task or context in this session. Please provide the code.");
       events = readEvents(dir2);

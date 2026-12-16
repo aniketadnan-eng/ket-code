@@ -115,11 +115,12 @@ describe("Engine v2: tool-gateway, path confinement & edit_file", () => {
 });
 
 describe("Engine v2: core-loop step cap & verify-state nudges", () => {
-  it("caps execution at 10 steps per pass", async () => {
+  it("caps tool steps at 10 per pass and asks once for a final answer", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-v2-loop-"));
     const gw = createToolGateway({ projectDir: tmp, mode: "auto" });
     let calls = 0;
-    const callModel = vi.fn(async () => {
+    const callModel = vi.fn(async ({ tools }) => {
+      if (!tools || tools.length === 0) return { text: "Final summary.", toolCalls: [] };
       calls += 1;
       return {
         text: "",
@@ -137,7 +138,9 @@ describe("Engine v2: core-loop step cap & verify-state nudges", () => {
       expect(res.ok).toBe(true);
       expect(res.steps).toBe(10);
       expect(res.stopped).toBe(true);
-      expect(callModel).toHaveBeenCalledTimes(10);
+      expect(res.text).toBe("Final summary.");
+      expect(callModel).toHaveBeenCalledTimes(11);
+      expect(callModel.mock.calls[10][0].tools).toEqual([]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

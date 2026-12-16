@@ -11,19 +11,21 @@ const { consultFrontier } = require("../../electron/engine/frontier.cjs");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 describe("Paused turn abort (no-reply hang)", () => {
-  it("stops a paused turn promptly when aborted during a Frontier consult", async () => {
+  it("stops a stalled turn promptly when aborted during a Frontier consult", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-pause-abort-"));
-    for (let i = 0; i < 12; i += 1) {
-      fs.writeFileSync(path.join(tmp, `f${i}.js`), `const v${i} = ${i};\n`, "utf8");
-    }
+    fs.writeFileSync(path.join(tmp, "f0.js"), "// seed\n", "utf8");
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ket-pause-abort-log-"));
     let calls = 0;
     const callModel = vi.fn(async () => {
       calls += 1;
-      return {
-        text: "",
-        toolCalls: [{ id: `r${calls}`, name: "read_file", args: { path: `f${(calls - 1) % 12}.js` } }],
-      };
+      // Three identical calls are a real stall signal, so Tier 2 opens a web consult.
+      if (calls <= 3) {
+        return {
+          text: "",
+          toolCalls: [{ id: `r${calls}`, name: "read_file", args: { path: "f0.js" } }],
+        };
+      }
+      return { text: "Done reading.", toolCalls: [] };
     });
     let started;
     const askStarted = new Promise((resolve) => {
@@ -53,7 +55,7 @@ describe("Paused turn abort (no-reply hang)", () => {
       });
 
       await askStarted;
-      expect(callModel).toHaveBeenCalledTimes(10);
+      expect(callModel).toHaveBeenCalledTimes(4);
       expect(askWeb).toHaveBeenCalledTimes(1);
 
       ctl.abort();
@@ -67,7 +69,7 @@ describe("Paused turn abort (no-reply hang)", () => {
       // The late web answer must not be accepted or start a rescue loop.
       releaseAsk({ ok: true, service: "deepseek", answer: "Keep reading more files and then write a report." });
       await wait(30);
-      expect(callModel).toHaveBeenCalledTimes(10);
+      expect(callModel).toHaveBeenCalledTimes(4);
       const logFile = path.join(dataDir, "events.log");
       const raw = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
       expect(raw).not.toContain('"decision":"accept"');

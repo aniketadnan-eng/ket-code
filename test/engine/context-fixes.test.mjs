@@ -115,7 +115,7 @@ describe("Fix 2: compaction and maxSteps", () => {
     }
   });
 
-  it("emits a status notice, closing assistant message, and done on maxSteps", async () => {
+  it("asks for one final no-tools answer at maxSteps and emits no done", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-maxsteps-"));
     const gw = createToolGateway({ projectDir: tmp, mode: "auto" });
     const events = [];
@@ -134,10 +134,13 @@ describe("Fix 2: compaction and maxSteps", () => {
         onEvent: (e) => events.push(e),
       });
       expect(res.stopped).toBe(true);
-      expect(events.some((e) => e.stage && /limit|paused/i.test(`${e.stage} ${e.note || ""}`))).toBe(true);
-      expect(events.some((e) => typeof e.token === "string" && e.token.includes("reached step limit"))).toBe(true);
-      expect(events.some((e) => e.done === true)).toBe(true);
-      expect(res.text).toContain("reached step limit");
+      expect(res.steps).toBe(3);
+      expect(callModel).toHaveBeenCalledTimes(4);
+      expect(callModel.mock.calls[3][0].tools).toEqual([]);
+      expect(events.some((e) => e.stage === "Step limit")).toBe(true);
+      expect(events.some((e) => typeof e.token === "string" && e.token.includes("reached the step limit"))).toBe(true);
+      expect(events.some((e) => e.done === true)).toBe(false);
+      expect(res.text).toContain("reached the step limit");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

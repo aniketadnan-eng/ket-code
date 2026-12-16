@@ -158,12 +158,11 @@ function toolCallSig(entry) {
 /**
  * Pure stall detection. Only real stall signals count:
  * consecutive failed tool calls, identical repeated calls, repeated empty replies,
- * nearing maxSteps, or a critic-rejected edit. A short follow-up is never a stall by itself.
+ * or a critic-rejected edit. The step limit alone is never a stall or an escalation trigger.
+ * A short follow-up is never a stall by itself.
  */
 function detectStall(state = {}) {
   const toolResults = Array.isArray(state.toolResults) ? state.toolResults : [];
-  const steps = Number(state.steps || 0);
-  const maxSteps = Number(state.maxSteps || 10);
   const emptyReplyCount = Number(state.emptyReplyCount || 0);
 
   let tailFailures = 0;
@@ -197,16 +196,6 @@ function detectStall(state = {}) {
 
   if (emptyReplyCount >= EMPTY_REPLY_LIMIT) {
     return { stalled: true, kind: "empty_replies", reason: `${emptyReplyCount} empty model replies in a row.` };
-  }
-
-  // Nearing maxSteps only counts if the latest step requested tools. A plain-text
-  // reply with no tool calls is a final answer, not a stall.
-  if (state.lastStepHadToolCalls === true && (state.stopped || (steps > 0 && steps >= maxSteps - 1))) {
-    return {
-      stalled: true,
-      kind: "max_steps",
-      reason: `Nearing maxSteps (${steps}/${maxSteps}) without finishing.`,
-    };
   }
 
   // A single critic rejection is not enough by itself: require 2 consecutive

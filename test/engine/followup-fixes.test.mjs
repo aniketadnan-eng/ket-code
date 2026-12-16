@@ -8,10 +8,11 @@ const require = createRequire(import.meta.url);
 const { detectStall } = require("../../electron/engine/escalation.cjs");
 const { runTurn } = require("../../electron/engine/index.cjs");
 
-describe("Follow-up A: nearing maxSteps only counts tool-call steps as a stall", () => {
-  it("detectStall requires lastStepHadToolCalls for the nearing-maxSteps signal", () => {
+describe("Follow-up A: step limit is not a stall signal", () => {
+  it("detectStall ignores steps and maxSteps", () => {
     expect(detectStall({ steps: 9, maxSteps: 10, lastStepHadToolCalls: false }).stalled).toBe(false);
-    expect(detectStall({ steps: 9, maxSteps: 10, lastStepHadToolCalls: true }).stalled).toBe(true);
+    expect(detectStall({ steps: 9, maxSteps: 10, lastStepHadToolCalls: true }).stalled).toBe(false);
+    expect(detectStall({ steps: 10, maxSteps: 10, lastStepHadToolCalls: true, stopped: true }).stalled).toBe(false);
     expect(detectStall({ steps: 5, maxSteps: 10, lastStepHadToolCalls: true }).stalled).toBe(false);
   });
 
@@ -50,13 +51,16 @@ describe("Follow-up A: nearing maxSteps only counts tool-call steps as a stall",
     }
   });
 
-  it("a tool-call step on maxSteps-1 does trigger escalation", async () => {
+  it("a run that hits the step limit with tool calls triggers no escalation and shows a final answer", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-tool-step-"));
     for (let i = 0; i < 20; i += 1) {
       fs.writeFileSync(path.join(tmp, `f${i}.js`), `const v${i} = ${i};\n`, "utf8");
     }
     let calls = 0;
-    const callModel = vi.fn(async () => {
+    const callModel = vi.fn(async ({ tools }) => {
+      if (!tools || tools.length === 0) {
+        return { text: "All files checked in summary.", toolCalls: [] };
+      }
       calls += 1;
       return {
         text: "",
@@ -72,8 +76,11 @@ describe("Follow-up A: nearing maxSteps only counts tool-call steps as a stall",
         callModel,
         askWeb,
       });
-      expect(askWeb.mock.calls.length).toBeGreaterThanOrEqual(1);
-      expect(res.escalated).toBe(true);
+      expect(calls).toBe(10);
+      expect(callModel).toHaveBeenCalledTimes(11);
+      expect(askWeb).not.toHaveBeenCalled();
+      expect(res.escalated).toBeFalsy();
+      expect(res.text).toContain("All files checked in summary.");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -112,43 +119,32 @@ describe("Follow-up B: critic rejection alone does not escalate", () => {
 
   it("2 consecutive critic rejections do escalate", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-critic2-"));
-    for (let i = 0; i < 10; i += 1) {
-      fs.writeFileSync(path.join(tmp, `f${i}.js`), `const v${i} = ${i};\n`, "utf8");
-    }
-    // Tier 1: 9 reads + 1 broken write on step 10 -> maxSteps stall + 1st critic rejection.
+    fs.writeFileSync(path.join(tmp, "f0.js"), "const v0 = 0;\n", "utf8");
+    // Tier 1: 3 identical reads (a real stall signal) + 1 broken write -> 1st critic rejection.
     // Rescue 1: broken write again -> 2nd consecutive critic rejection -> 2nd escalation.
     // Rescue 2: fixed write.
     let calls = 0;
     const callModel = vi.fn(async () => {
       calls += 1;
-      if (calls <= 9) {
+      if (calls <= 3) {
         return {
           text: "",
-          toolCalls: [{ id: `t${calls}`, name: "read_file", args: { path: `f${calls - 1}.js` } }],
+          toolCalls: [{ id: `t${calls}`, name: "read_file", args: { path: "f0.js" } }],
+        };
+      }
+      if (calls === 4 || calls === 7) {
+        return {
+          text: "",
+          toolCalls: [{ id: `w${calls}`, name: "write_file", args: { path: "app.js", content: "const = ;" } }],
         };
       }
       if (calls === 10) {
         return {
           text: "",
-          toolCalls: [{ id: "w1", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
-        };
-      }
-      if (calls === 11) {
-        return {
-          text: "",
-          toolCalls: [{ id: "w2", name: "write_file", args: { path: "app.js", content: "const = ;" } }],
-        };
-      }
-      if (calls === 12 || calls === 13) {
-        return { text: "tried again", toolCalls: [] };
-      }
-      if (calls === 14) {
-        return {
-          text: "",
           toolCalls: [{ id: "w3", name: "write_file", args: { path: "app.js", content: "const x = 1;" } }],
         };
       }
-      return { text: "fixed app.js", toolCalls: [] };
+      return { text: calls >= 11 ? "fixed app.js" : "tried again", toolCalls: [] };
     });
     const askWeb = vi.fn(async () => ({ ok: true, service: "gemini", answer: "Change to: const x = 1;" }));
     try {

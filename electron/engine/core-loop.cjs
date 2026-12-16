@@ -16,7 +16,15 @@ const { normalizeToolHistory } = require("./history.cjs");
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
 const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
-const PAUSE_MESSAGE = "\n\n[Paused: reached step limit — reply 'continue' to keep going]";
+// Warn the model this many steps before the limit so it can wrap up.
+const STEP_WARNING_MARGIN = 2;
+const STEP_WARNING_NOTICE = (steps, maxSteps) =>
+  `[SYSTEM NOTICE — step budget] You have used ${steps} of ${maxSteps} steps. Start wrapping up: do not start new exploration, and finish with a final answer using the results you already have.`;
+// One toolless call at the limit asks for the final answer (same idea as Hermes handle_max_iterations).
+const STEP_LIMIT_PROMPT = (maxSteps) =>
+  `You have reached the step limit (${maxSteps} steps). Give your final answer now using what you have so far. Do not call any more tools.`;
+const STEP_LIMIT_FALLBACK = (maxSteps) =>
+  `I reached the step limit (${maxSteps} steps) before finishing. Reply 'continue' to keep going.`;
 
 function toolSignature(name, args) {
   let s = "";
@@ -235,14 +243,15 @@ async function runCoreLoop({
   let truncated = false;
   let emptyReplies = 0;
   let lastStepHadToolCalls = false;
+  let stepWarned = false;
+  let streamedThisStep = false;
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
       return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
     }
     steps += 1;
-
-    let streamedThisStep = false;
+    streamedThisStep = false;
     const callStartedAt = Date.now();
     let reply;
     try {
@@ -347,15 +356,75 @@ async function runCoreLoop({
         turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }
     }
+
+    // Append a one-shot wrap-up notice to the newest tool result when few steps remain.
+    if (!stepWarned && steps >= maxSteps - STEP_WARNING_MARGIN && steps < maxSteps) {
+      const notice = STEP_WARNING_NOTICE(steps, maxSteps);
+      const lastMsg = messages[messages.length - 1];
+      if (lastMsg && lastMsg.role === "tool" && typeof lastMsg.content === "string") {
+        lastMsg.content = `${lastMsg.content}\n\n${notice}`;
+      }
+      stepWarned = true;
+      emit({ stage: "Step budget", note: notice, steps, maxSteps });
+    }
   }
 
   const stopped = !finished && steps >= maxSteps;
   if (stopped) {
-    const pauseText = lastTurnChar === "\n" ? PAUSE_MESSAGE.replace(/^\n\n/, "") : PAUSE_MESSAGE;
-    finalText = `${finalText}${pauseText}`;
-    emit({ stage: "Paused", note: "Reached step limit — paused", steps, maxSteps });
-    emit({ token: pauseText, textDelta: pauseText });
-    emit({ done: true });
+    emit({ stage: "Step limit", note: "Reached step limit — asking for a final answer", steps, maxSteps });
+    const limitPrompt = STEP_LIMIT_PROMPT(maxSteps);
+    messages.push({ role: "user", content: limitPrompt, text: limitPrompt });
+    streamedThisStep = false;
+    const callStartedAt = Date.now();
+    let summaryReply = null;
+    try {
+      summaryReply = await callModel({
+        messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
+        systemPrompt,
+        tools: [],
+        signal,
+        depth,
+        maxTokens,
+        onEvent: emit,
+        onTextDelta: (delta) => {
+          if (!delta) return;
+          if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
+            emit({ token: "\n\n", textDelta: "\n\n" });
+          }
+          streamedThisStep = true;
+          turnEmittedText = true;
+          lastTurnChar = String(delta).slice(-1);
+          emit({ token: delta, textDelta: delta });
+        },
+      });
+      logModelCall(eventLog, summaryReply, { maxTokens, durationMs: Date.now() - callStartedAt });
+    } catch (err) {
+      logModelCall(eventLog, null, { maxTokens, durationMs: Date.now() - callStartedAt, callError: err });
+      if (err?.aborted || err?.name === "AbortError" || signal?.aborted) {
+        return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
+      }
+      summaryReply = { error: String(err?.message || err) };
+    }
+    if (signal?.aborted) {
+      return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
+    }
+    const summaryText = summaryReply && !summaryReply.error ? String(summaryReply.text || "").trim() : "";
+    let shown;
+    if (summaryText) {
+      shown = summaryText;
+      if (!streamedThisStep) {
+        if (turnEmittedText && lastTurnChar !== "\n") {
+          emit({ token: "\n\n", textDelta: "\n\n" });
+        }
+        emit({ token: shown, textDelta: shown });
+        turnEmittedText = true;
+      }
+    } else {
+      shown = STEP_LIMIT_FALLBACK(maxSteps);
+      const prefix = turnEmittedText && lastTurnChar !== "\n" ? "\n\n" : "";
+      emit({ token: `${prefix}${shown}`, textDelta: `${prefix}${shown}` });
+    }
+    finalText = finalText.trim() ? `${finalText}\n\n${shown}` : shown;
   }
 
   return {
@@ -382,7 +451,10 @@ module.exports = {
   compactOlderMessages,
   PARALLEL_READ_TOOLS,
   toolSignature,
-  PAUSE_MESSAGE,
+  STEP_WARNING_MARGIN,
+  STEP_WARNING_NOTICE,
+  STEP_LIMIT_PROMPT,
+  STEP_LIMIT_FALLBACK,
   KEEP_RECENT_TOOLS,
   KEEP_MIN_CHARS,
 };

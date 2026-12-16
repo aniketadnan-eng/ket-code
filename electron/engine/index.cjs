@@ -132,10 +132,10 @@ async function runTurn(opts = {}) {
             duration_ms: Number(e.tool.durationMs ?? 0),
           });
         }
-        if (e.stage === "Paused") {
+        if (e.stage === "Paused" || e.stage === "Step limit") {
           logEvent({
             kind: "maxSteps",
-            note: String(e.note || "Reached step limit — paused"),
+            note: String(e.note || "Reached step limit"),
             steps: e.steps ?? null,
             maxSteps: e.maxSteps ?? MAX_STEPS,
           });
