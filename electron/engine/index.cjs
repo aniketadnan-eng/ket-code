@@ -156,6 +156,7 @@ async function runTurn(opts = {}) {
     selectSkill(match.skill, "router");
   }
   for (const sel of selectedSkills) {
+    logEvent({ kind: "skill", skill: sel.skill.name, reason: sel.reason });
     emit({
       stage: `using skill: ${sel.skill.name}`,
       note: `using skill: ${sel.skill.name}`,
@@ -205,6 +206,7 @@ async function runTurn(opts = {}) {
             : `Unknown skill '${name || "(empty)"}'. No skills are installed.`,
         };
       }
+      logEvent({ kind: "skill", skill: skill.name, reason: "tool" });
       return buildSkillLoadResult(skill);
     },
     web_consult: (args) =>

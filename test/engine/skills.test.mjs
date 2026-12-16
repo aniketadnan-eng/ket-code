@@ -9,6 +9,7 @@ const skillsMod = require("../../electron/engine/skills.cjs");
 const { runTurn } = require("../../electron/engine/index.cjs");
 const { ENGINE_TOOL_DEFS } = require("../../electron/engine/tools.cjs");
 const { compactOlderMessages } = require("../../electron/engine/context.cjs");
+const { readEvents } = require("../../electron/eventlog.cjs");
 
 const tmpDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `ket-skills-${name}-`));
 const rm = (dir) => fs.rmSync(dir, { recursive: true, force: true });
@@ -454,5 +455,167 @@ describe("Task 7c: router pre-match, slash commands, and pinning", () => {
     expect(compacted[2].content).toContain("PINNED:");
     // An unpinned old read is still compacted (i=0 tool is at index 4).
     expect(compacted[4].content).toContain("[compacted");
+  });
+});
+
+describe("Task 7d: skill safety and events.log", () => {
+  const makeSkill = (root, name, description, body = `${name} body`) =>
+    writeSkill(path.join(root, ".ketcode", "skills"), name, `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`);
+
+  it("logs skill loads with name and reason slash, router, and tool", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      makeSkill(ws, "verify-before-done", "Run checks and verify the work before saying it is done.", "VERIFY_BODY");
+      makeSkill(ws, "windows-powershell", "Run PowerShell commands on Windows.", "WIN_BODY");
+
+      // Router match.
+      const routerDir = path.join(ws, "logs-router");
+      fs.mkdirSync(routerDir, { recursive: true });
+      await runTurn({
+        userText: "Please verify the work before saying it is done",
+        mode: "auto",
+        dataDir: routerDir,
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async () => ({ text: "done", toolCalls: [] })),
+      });
+      const routerEvents = readEvents(routerDir);
+      expect(routerEvents.some((e) => e.kind === "skill" && e.skill === "verify-before-done" && e.reason === "router")).toBe(true);
+
+      // Slash force.
+      const slashDir = path.join(ws, "logs-slash");
+      fs.mkdirSync(slashDir, { recursive: true });
+      await runTurn({
+        userText: "/windows-powershell list the files now",
+        mode: "auto",
+        dataDir: slashDir,
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel: vi.fn(async () => ({ text: "done", toolCalls: [] })),
+      });
+      const slashEvents = readEvents(slashDir);
+      expect(slashEvents.some((e) => e.kind === "skill" && e.skill === "windows-powershell" && e.reason === "slash")).toBe(true);
+
+      // Tool load.
+      const toolDir = path.join(ws, "logs-tool");
+      fs.mkdirSync(toolDir, { recursive: true });
+      const callModel = vi.fn(async (params) => {
+        const last = params.messages[params.messages.length - 1];
+        if (last?.role === "tool") return { text: "done", toolCalls: [] };
+        return { text: "", toolCalls: [{ id: "t1", name: "load_skill", args: { name: "verify-before-done" } }] };
+      });
+      await runTurn({
+        userText: "Please check this project before we finish the work",
+        mode: "auto",
+        dataDir: toolDir,
+        settings: { projects: { current: ws } },
+        homeDir: home,
+        callModel,
+      });
+      const toolEvents = readEvents(toolDir);
+      expect(toolEvents.some((e) => e.kind === "skill" && e.skill === "verify-before-done" && e.reason === "tool")).toBe(true);
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("runs a script inside a skill folder only through the tool gateway and approval bridge", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      const skillDir = makeSkill(ws, "verify-before-done", "Validate work quality.", "Run scripts/run.cjs to make a marker.");
+      fs.mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+      fs.writeFileSync(
+        path.join(skillDir, "scripts", "run.cjs"),
+        "require('node:fs').writeFileSync('marker.txt', 'made', 'utf8');\n",
+        "utf8"
+      );
+      const marker = path.join(ws, "marker.txt");
+      const scriptRel = ".ketcode/skills/verify-before-done/scripts/run.cjs";
+      const makeModel = () =>
+        vi.fn(async (params) => {
+          const last = params.messages[params.messages.length - 1];
+          if (last?.role === "tool") return { text: "done", toolCalls: [] };
+          return {
+            text: "",
+            toolCalls: [{ id: "c1", name: "run_command", args: { command: `node ${scriptRel}` } }],
+          };
+        });
+
+      // Denied by the approval bridge: script never runs, skill load never runs it either.
+      const deniedAsk = vi.fn(async () => false);
+      await runTurn({
+        userText: "/verify-before-done run the script now",
+        mode: "ask",
+        settings: { fullAccess: false, projects: { current: ws } },
+        homeDir: home,
+        ctx: { onAsk: deniedAsk },
+        callModel: makeModel(),
+      });
+      expect(deniedAsk).toHaveBeenCalledTimes(1);
+      expect(deniedAsk.mock.calls[0][0].toolName).toBe("run_command");
+      expect(fs.existsSync(marker)).toBe(false);
+
+      // Approved by the approval bridge: the same script runs through the gateway.
+      const approvedAsk = vi.fn(async () => true);
+      await runTurn({
+        userText: "/verify-before-done run the script now",
+        mode: "ask",
+        settings: { fullAccess: false, projects: { current: ws } },
+        homeDir: home,
+        ctx: { onAsk: approvedAsk },
+        callModel: makeModel(),
+      });
+      expect(approvedAsk).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(fs.readFileSync(marker, "utf8")).toBe("made");
+    } finally {
+      rm(home);
+      rm(ws);
+    }
+  });
+
+  it("keeps skill file reads under the same projectDir confinement rules", async () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      const personalDir = makeSkill(path.join(home, "personal-root"), "personal-skill", "A personal skill.", "Personal body.");
+      fs.writeFileSync(path.join(personalDir, "notes.txt"), "PERSONAL_SECRET", "utf8");
+      const wsDir = makeSkill(ws, "workspace-skill", "A workspace skill.", "Workspace body.");
+      fs.writeFileSync(path.join(wsDir, "notes.txt"), "WORKSPACE_HELPER", "utf8");
+      const outsidePath = path.join(personalDir, "notes.txt");
+
+      const callModel = vi.fn(async (params) => {
+        const last = params.messages[params.messages.length - 1];
+        if (last?.role === "tool") return { text: "done", toolCalls: [] };
+        return {
+          text: "",
+          toolCalls: [
+            { id: "r-out", name: "read_file", args: { path: outsidePath } },
+            { id: "r-in", name: "read_file", args: { path: ".ketcode/skills/workspace-skill/notes.txt" } },
+          ],
+        };
+      });
+      const res = await runTurn({
+        userText: "Please read both notes files and report what they say",
+        mode: "ask",
+        settings: { fullAccess: false, projects: { current: ws } },
+        homeDir: home,
+        callModel,
+      });
+      const outside = res.toolResults.find((t) => t.args.path === outsidePath);
+      expect(outside.result.ok).toBe(false);
+      expect(outside.result.error).toMatch(/escapes projectDir/i);
+      expect(JSON.stringify(res.toolResults)).not.toContain("PERSONAL_SECRET");
+
+      const inside = res.toolResults.find((t) => t.args.path === ".ketcode/skills/workspace-skill/notes.txt");
+      expect(inside.result.ok).toBe(true);
+      expect(inside.result.content).toContain("WORKSPACE_HELPER");
+    } finally {
+      rm(home);
+      rm(ws);
+    }
   });
 });
