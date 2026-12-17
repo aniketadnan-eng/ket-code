@@ -427,9 +427,7 @@ async function runTurn(opts = {}) {
     activeTier === "local" &&
     !signal?.aborted &&
     typeof callModel === "function" &&
-    !(tier1?.text || "").trim() &&
-    !(tier1?.toolCalls?.length) &&
-    !(tier1?.toolResults?.length)
+    !(tier1?.text || "").trim()
   ) {
     activeTier = "cloud";
     fallbackFrom = "local";

@@ -112,6 +112,33 @@ describe("Local-to-cloud fallback (empty local reply)", () => {
     ).rejects.toThrow(/Cloud down/);
   });
 
+  it("tool task with empty final text -> falls back to cloud", async () => {
+    const events = [];
+    let localCalls = 0;
+    const callModel = vi.fn(async () => ({ text: "Cloud answer.", toolCalls: [] }));
+    const callLocal = vi.fn(async () => {
+      localCalls += 1;
+      if (localCalls === 1) {
+        return { text: "", toolCalls: [{ id: "c1", name: "read_file", args: { path: "nope.js" } }] };
+      }
+      return { text: "", toolCalls: [] };
+    });
+
+    const res = await runTurn({
+      userText: "Fix the bug in src/app.js",
+      mode: "code",
+      hasTools: true,
+      callModel,
+      callLocal,
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(callModel).toHaveBeenCalled();
+    expect(res.fallbackFrom).toBe("local");
+    expect(res.tier).toBe("cloud");
+    expect(res.text).toBe("Cloud answer.");
+  });
+
   it("Stop (aborted) -> no fallback, aborted result", async () => {
     const ctl = new AbortController();
     ctl.abort();
