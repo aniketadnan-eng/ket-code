@@ -76,6 +76,13 @@ const TOOL_SCHEMAS = {
       match: { type: "string" },
     },
   },
+  search_chats: {
+    required: ["query"],
+    properties: {
+      query: { type: "string" },
+      limit: { type: "integer" },
+    },
+  },
   load_skill: {
     required: ["name"],
     properties: {

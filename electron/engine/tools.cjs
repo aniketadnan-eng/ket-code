@@ -112,6 +112,18 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "search_chats",
+    description: "Search the archive of past chats (titles, running summaries and message text). Use it when the user refers to something discussed in an earlier chat. Returns matching chats with short snippets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words to search for in past chats" },
+        limit: { type: "integer", description: "Max results (default 20)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "load_skill",
     description: "Load the full instructions of a skill by name. Skills are listed in the system prompt under Available Skills. Returns the skill body (capped at ~16k chars) and the helper files in its folder.",
     inputSchema: {

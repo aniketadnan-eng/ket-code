@@ -275,6 +275,12 @@ async function runTurn(opts = {}) {
       if (action === "clear") return memory.clearProfile({ dataDir: dir });
       return { ok: false, error: `Unknown memory_profile action: ${action}` };
     },
+    search_chats: (args) =>
+      require("./memory.cjs").searchChats(args?.query, {
+        dataDir: opts.dataDir || ctx?.dataDir || dataDir || null,
+        sessions: ctx?.sessions || null,
+        limit: args?.limit,
+      }),
     load_skill: (args) => {
       const name = String(args?.name || "").trim().toLowerCase();
       const skill = skillMap.get(name);

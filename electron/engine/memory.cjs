@@ -292,6 +292,107 @@ function loadProfileBlock(dataDir) {
   return profilePromptBlock(p.text);
 }
 
+// ---- searchable archive of past chats ----
+function collectArchivedSessions({ dataDir, sessions } = {}) {
+  if (sessions && typeof sessions === "object") {
+    if (sessions.data && typeof sessions.data === "object") {
+      return Object.values(sessions.data).filter((s) => s && typeof s === "object");
+    }
+    if (Array.isArray(sessions)) return sessions;
+    if (typeof sessions.list === "function" && typeof sessions.get === "function") {
+      return sessions.list().map((row) => sessions.get(row.id)).filter(Boolean);
+    }
+  }
+  if (!dataDir) return [];
+  try {
+    const file = path.join(String(dataDir), "sessions.json");
+    if (!fs.existsSync(file)) return [];
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!data || typeof data !== "object") return [];
+    return Object.values(data).filter((s) => s && typeof s === "object");
+  } catch {
+    return [];
+  }
+}
+
+function makeSnippet(text, needle, radius = 90) {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  const lower = s.toLowerCase();
+  const idx = lower.indexOf(needle);
+  if (idx < 0) return s.slice(0, radius * 2) + (s.length > radius * 2 ? "…" : "");
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(s.length, idx + needle.length + radius);
+  return (start > 0 ? "…" : "") + s.slice(start, end) + (end < s.length ? "…" : "");
+}
+
+/** Search past chats (titles, summaries, messages). Reads a SessionStore or sessions.json. */
+function searchChats(query, { dataDir, sessions, limit = 20, excludeSessionId = null } = {}) {
+  const q = String(query ?? "").trim().toLowerCase();
+  const max = Math.max(1, Math.min(50, Number(limit) || 20));
+  const list = collectArchivedSessions({ dataDir, sessions });
+  if (!q) {
+    const recent = list
+      .slice()
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, max)
+      .map((s) => ({
+        sessionId: String(s.id ?? ""),
+        title: String(s.title ?? "Untitled chat"),
+        summary: String(s.summary ?? ""),
+        updatedAt: s.updatedAt ?? 0,
+        snippet: String(s.summary ?? "").slice(0, 180),
+        score: 0,
+      }));
+    return { ok: true, query: "", total: recent.length, results: recent };
+  }
+  const terms = q.split(/\s+/).filter(Boolean);
+  const results = [];
+  for (const s of list) {
+    const id = String(s.id ?? "");
+    if (excludeSessionId && id === excludeSessionId) continue;
+    const title = String(s.title ?? "Untitled chat");
+    const summary = String(s.summary ?? "");
+    const msgs = Array.isArray(s.msgs) ? s.msgs : [];
+    const messageTexts = msgs
+      .filter((m) => m && m.r !== "tool" && m.r !== "tool" && String(m.text ?? "").trim())
+      .map((m) => String(m.text));
+    const fields = [
+      { kind: "title", text: title, weight: 5 },
+      { kind: "summary", text: summary, weight: 3 },
+      ...messageTexts.map((t) => ({ kind: "message", text: t, weight: 1 })),
+    ];
+    const hay = fields.map((f) => f.text.toLowerCase());
+    const allTerms = terms.every((t) => hay.some((h) => h.includes(t)));
+    if (!allTerms) continue;
+    let score = 0;
+    let snippet = "";
+    let snippetKind = "";
+    for (const f of fields) {
+      const lower = f.text.toLowerCase();
+      const hits = terms.filter((t) => lower.includes(t)).length;
+      if (!hits) continue;
+      score += f.weight * hits;
+      if (!snippet && lower.includes(terms[0])) {
+        snippet = makeSnippet(f.text, terms[0]);
+        snippetKind = f.kind;
+      }
+    }
+    if (!snippet) snippet = makeSnippet(fields[0]?.text ?? "", terms[0]);
+    results.push({
+      sessionId: id,
+      title,
+      mode: s.mode ?? 0,
+      updatedAt: s.updatedAt ?? 0,
+      summary: summary.slice(0, 400),
+      snippet,
+      snippetKind,
+      score,
+    });
+  }
+  results.sort((a, b) => b.score - a.score || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return { ok: true, query: q, total: results.length, results: results.slice(0, max) };
+}
+
 module.exports = {
   CHAT_SUMMARY_PREFIX,
   summaryMessage,
@@ -314,4 +415,6 @@ module.exports = {
   setProfileText,
   profilePromptBlock,
   loadProfileBlock,
+  collectArchivedSessions,
+  searchChats,
 };
