@@ -368,6 +368,21 @@ function loadProfileBlock(dataDir) {
   return profilePromptBlock(p.text);
 }
 
+// ---- memory nudge (Hermes-style), moved from the legacy engine to v2 ----
+const MEMORY_NUDGE_NOTE =
+  "MEMORY NUDGE (hidden, do not mention to the user): a number of user " +
+  "turns have passed with no memory_write. If anything from this conversation is durable — facts " +
+  "about Aniket, his projects, preferences or this PC — save it now via memory_write. If nothing is " +
+  "durable, do nothing. Never save keys, passwords or file contents.";
+
+/** Pure: hidden memory-save prompt after N user turns without a memory_write (Hermes-style). */
+function memoryNudge({ turnsSinceWrite = 0, mode = "ask", counterCleared = false } = {}) {
+  if (counterCleared) return null;
+  if (mode === "plan") return null; // plan mode has no write tools — nudging would be wasted
+  const n = Math.floor(Number(turnsSinceWrite) || 0);
+  return n >= 10 ? MEMORY_NUDGE_NOTE : null;
+}
+
 // ---- searchable archive of past chats ----
 function collectArchivedSessions({ dataDir, sessions } = {}) {
   if (sessions && typeof sessions === "object") {
@@ -498,4 +513,6 @@ module.exports = {
   validateMemoryContent,
   detectSensitivePersonal,
   sensitiveConfirmation,
+  MEMORY_NUDGE_NOTE,
+  memoryNudge,
 };

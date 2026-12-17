@@ -241,7 +241,7 @@ async function runTurn(opts = {}) {
 
   // Tier 0: Intent Gate
   // Per-chat summary: loaded on reopen and kept through compaction as a pinned system message.
-  const history = require("./memory.cjs").withSummary(rawHistory, convSummary);
+  let history = require("./memory.cjs").withSummary(rawHistory, convSummary);
 
   const route = await classifyIntent({
     userText: effectiveUserText,
@@ -253,6 +253,18 @@ async function runTurn(opts = {}) {
     emit({ token: route.reply });
     emit({ done: true });
     return finishTurn({ ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent });
+  }
+
+  // Memory nudge (Hermes-style): hidden system note after 10 user turns with no
+  // memory_write. Never emitted as a UI event, never delays the reply.
+  const memState = ctx && typeof ctx === "object" ? ctx : {};
+  const memTurns = (Number(memState._memTurns) || 0) + 1;
+  const memNudge = require("./memory.cjs").memoryNudge({ turnsSinceWrite: memTurns, mode });
+  if (memNudge) {
+    history = [...history, { role: "system", content: memNudge, text: memNudge, pinned: true, memory: "memory_nudge" }];
+    memState._memTurns = 0;
+  } else {
+    memState._memTurns = memTurns;
   }
 
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
@@ -290,6 +302,7 @@ async function runTurn(opts = {}) {
       if (!store || typeof store.write !== "function") return { ok: false, error: "Memory store is not available" };
       try {
         const res = await store.write(key, value);
+        if (res?.ok !== false && ctx && typeof ctx === "object") ctx._memTurns = 0;
         return res && typeof res === "object" ? res : { ok: true, key };
       } catch (err) {
         return { ok: false, error: String(err?.message ?? err) };
@@ -718,6 +731,7 @@ async function runTurn(opts = {}) {
     }
   }
 
+  if ((tier1?.toolResults || []).some((t) => t && t.name === "memory_write")) ctx._memTurns = 0;
   emit({ done: true });
   const finalResult = { ...tier1, tier: activeTier };
   if (fallbackFrom) finalResult.fallbackFrom = fallbackFrom;
