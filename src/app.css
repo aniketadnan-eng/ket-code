@@ -639,6 +639,11 @@ details{margin:6px 0 14px;color:var(--text-dim)}details summary{cursor:pointer;f
 .tl-dim{font-size:11px;color:var(--text-faint)}
 .tl-actions{display:flex;gap:8px;align-items:center;padding:7px 10px;border-top:1px solid var(--line);flex:none}
 .tl-act{height:27px;padding:0 12px;font-size:12px}
+/* ghost prediction (next words, Tab to accept) */
+.ghost-hint{display:flex;gap:6px;align-items:center;padding:2px 8px 6px;font-size:11px;color:var(--text-dim);overflow:hidden}
+.ghost-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-dim);opacity:.75}
+.ghost-apply{flex:none;height:18px;min-width:38px;font-size:10px;padding:0 6px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--text-dim);cursor:pointer}
+.ghost-apply:hover{border-color:var(--accent);color:var(--accent)}
 /* V5.15 compact-note task card (Hermes-style) */
 .taskcard.compact-note{max-width:380px;font-size:12px}
 .tl-goal-short{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

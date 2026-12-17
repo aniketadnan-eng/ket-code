@@ -94,6 +94,17 @@ export function App() {
   const orchRunId = useRef("");
   const [undoing, setUndoing] = useState(false);
   const [mention, setMention] = useState(null);   // {query, items}
+  const [ghost, setGhost] = useState(null);        // {suggestion} — predicts the next words from recent user messages
+  useEffect(() => {
+    const v = box.trim().toLowerCase();
+    if (!v || v.length < 3 || stream) { setGhost(null); return; }
+    const hist = (cur?.msgs ?? []).filter((m) => m.r === "u" && typeof m.text === "string").slice(-50);
+    for (let i = hist.length - 1; i >= 0; i -= 1) {
+      const t = hist[i].text.trim();
+      if (t.toLowerCase().startsWith(v) && t.length > box.length && t.length - box.length <= 40) { setGhost({ suggestion: t }); return; }
+    }
+    setGhost(null);
+  }, [box, cur, stream]);
   const [palette, setPalette] = useState(null);   // Ctrl+K command palette: {query, index, skills}
   const projectFiles = useRef([]);
   const boxRef = useRef(null);
@@ -882,8 +893,15 @@ export function App() {
                           return;
                         }
                         if (e.key === "Escape" && mention) { setMention(null); return; }
+                        if (ghost && ghost.suggestion && e.key === "Tab" && !mention) { e.preventDefault(); setBox(ghost.suggestion); return; }
                         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
                       }} />
+                    {ghost && !mention && box.trim() && ghost.suggestion !== box ? (
+                      <div className="ghost-hint">
+                        <span className="ghost-text">{ghost.suggestion}</span>
+                        <button className="ghost-apply" onMouseDown={(ev) => { ev.preventDefault(); setBox(ghost.suggestion); }}>Tab</button>
+                      </div>
+                    ) : null}
                     <button className={`mic${recording ? " rec" : ""}`} id="mic" title={voiceBusy ? `Voice model ${voiceBusy}` : recording ? "Stop and transcribe" : "Voice input"} onClick={toggleMic}>{voiceBusy ? voiceBusy : recording ? "■" : "🎙"}</button>
                     <button className="orch-run" id="orchRun" disabled={!box.trim() || (orch && orch.status === "running")}
                       title="Run the loop: plan, sub-agent, review, web advice, apply, verify-or-rollback" onClick={runLoop}>Loop</button>
