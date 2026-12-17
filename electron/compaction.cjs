@@ -116,7 +116,8 @@ function pruneToolOutputs(messages, { protectRecentChars = 24000, minChars = 600
  * @param {number} opts.maxTotalTokens - Model context limit (default: 65536)
  * @returns {Object} - { head, torso, tail, headTokens, torsoTokens, tailTokens }
  */
-function splitHeadTorsoTail(messages, { tailTokenBudget = 16000, maxTotalTokens = 65536 } = {}) {
+function splitHeadTorsoTail(messages, { tailTokenBudget = 0, maxTotalTokens = 65536 } = {}) {
+  const tailBudget = tailTokenBudget > 0 ? tailTokenBudget : Math.floor(maxTotalTokens * 0.25);
   if (!Array.isArray(messages) || messages.length === 0) {
     return { head: [], torso: [], tail: [], headTokens: 0, torsoTokens: 0, tailTokens: 0 };
   }
@@ -146,7 +147,7 @@ function splitHeadTorsoTail(messages, { tailTokenBudget = 16000, maxTotalTokens 
     const msgTokens = estimateTokens(JSON.stringify(msg));
     
     // Check if adding this message would exceed budget
-    if (tailTokens + msgTokens > tailTokenBudget && tail.length > 0) {
+    if (tailTokens + msgTokens > tailBudget && tail.length > 0) {
       // Check if the last message in tail is a tool_result and we're about to add its tool_call
       // or vice versa - we must keep pairs together
       const lastInTail = tail[0]; // tail is built in reverse
@@ -329,7 +330,7 @@ function extractNextStep(messages) {
  * @param {number} opts.compactionCount - Number of times compaction has run this turn (for anti-loop)
  * @returns {Object} - { messages, compactionCount, tokensDropped, note }
  */
-function compactMessages(messages, { tailTokenBudget = 16000, maxTotalTokens = 65536, taskPlan = null, compactionCount = 0 } = {}) {
+function compactMessages(messages, { tailTokenBudget = 0, maxTotalTokens = 65536, taskPlan = null, compactionCount = 0 } = {}) {
   const originalTokens = messages.reduce((sum, m) => sum + estimateTokens(JSON.stringify(m)), 0);
   
   // Anti-loop guard: max 2 compactions per turn
@@ -409,9 +410,10 @@ function compactMessages(messages, { tailTokenBudget = 16000, maxTotalTokens = 6
  * @param {number} maxTotalTokens - Model context limit
  * @returns {boolean}
  */
-function shouldCompactProactively(messages, maxTotalTokens = 65536) {
+function shouldCompactProactively(messages, maxTotalTokens = 65536, triggerPct = 0.75) {
+  const pct = Number.isFinite(triggerPct) && triggerPct > 0 && triggerPct <= 1 ? triggerPct : 0.75;
   const totalTokens = messages.reduce((sum, m) => sum + estimateTokens(JSON.stringify(m)), 0);
-  return totalTokens > maxTotalTokens * 0.75;
+  return totalTokens > maxTotalTokens * pct;
 }
 
 /**

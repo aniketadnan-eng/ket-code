@@ -706,7 +706,7 @@ async function runTurn(opts) {
     // ket-unified PHASE 2: local Qwen 4 low-reasoning review of the worker changes (best-effort)
     let review = null;
     const edited = (r.agents ?? []).some((a) => (a.toolResults ?? []).some((t) => t && (t.name === "write_file" || t.name === "edit_file" || t.name === "apply_patch")));
-    if (edited) { try { review = await runLocalReview(r.agents, { entries, emit, signal }); } catch { /* review must never break a turn */ } }
+    if (edited) { try { review = await runLocalReview(r.agents, { entries, emit, signal }); } catch (e) { emit({ note: `local review skipped: ${e.message}` }); } }
     const failedWarnings = (r.agents ?? [])
       .filter((a) => a && (a.failed || a.status === "failed" || a.truncated))
       .map((a) => {
@@ -769,7 +769,7 @@ async function runTurn(opts) {
     }, { signal, timeoutMs: 15000 });
     const d = parseDecision(dec.text);
     kind = d.type; needs = d.needs; size = d.size;
-  } catch { /* decider is best-effort; the tool loop still runs */ }
+  } catch (e) { emit({ note: `decider skipped: ${e.message}` }); }
 
   // --- 1b. Web-first routing (V5.14): free web AIs take the heavy generation ---
   const route = routeForMode(routeMode, { kind, needs, size, settings });
@@ -1130,7 +1130,8 @@ async function runTurn(opts) {
   // V5.14.3 Phase 5 guardrail — CONTEXT WINDOW BLOAT (the #1 community killer of
   // long-running assistants): 30 messages can still be megabytes. Keep the newest
   // messages while the TOTAL stays under a character budget, dropping oldest first.
-  const CONTEXT_CHAR_BUDGET = 100000;
+  const ctxTokens = (() => { try { const v = ctx.settings?.get?.().pipeline?.contextTokens; return Number.isFinite(v) && v > 0 ? Math.floor(v) : 65536; } catch { return 65536; } })();
+  const CONTEXT_CHAR_BUDGET = Math.max(40000, ctxTokens * 4);
   const trimHistoryToBudget = (hist) => {
     const out = [];
     let total = 0;
@@ -1204,7 +1205,7 @@ async function runTurn(opts) {
       if (isContextLengthError(e) && compactionCount < 2) {
         klog("compaction:reactive", "Context length exceeded, running compaction and retrying");
         const compacted = compactMessages(msgs, { 
-          maxTotalTokens: 65536, 
+          maxTotalTokens: ctxTokens, 
           taskPlan: ctx.taskList ? ctx.taskList.getSummary() : null,
           compactionCount 
         });
@@ -1283,14 +1284,15 @@ async function runTurn(opts) {
   const deadline = turnTimeoutMs > 0 ? Date.now() + turnTimeoutMs : Infinity;
   // PATCH 36: text-loop guard — stop the model when it repeats identical narration
   const _loopGuard = { lastHash: null, count: 0 };
+  let textRetryDone = false;
   for (let round = 0; round <= rounds; round += 1) {
     if (signal?.aborted) { stopped = true; break; }
     if (Date.now() > deadline) throw new Error(`This turn took too long and was stopped (${turnLimitLabel(turnTimeoutMs)} cap). Set pipeline.turnTimeoutMs to 0 for no limit.`);
     
     // Proactive compaction trigger: run before LLM call when estimated tokens exceed 75% of context
-    if (!fastQ && shouldCompactProactively(msgs, 65536)) {
+    if (!fastQ && shouldCompactProactively(msgs, ctxTokens, (() => { try { const v = ctx.settings?.get?.().pipeline?.compactionTriggerPct; return Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.75; } catch { return 0.75; } })())) {
       const compacted = compactMessages(msgs, { 
-        maxTotalTokens: 65536, 
+        maxTotalTokens: ctxTokens, 
         taskPlan: ctx.taskList ? ctx.taskList.getSummary() : null,
         compactionCount 
       });
@@ -1312,8 +1314,9 @@ async function runTurn(opts) {
     } catch (e) {
       if (signal?.aborted) { stopped = true; break; }
       // weak proxy without function calling -> one retry in text mode
-      if (!textMode && useNative && /tool|function/i.test(String(e.message)) && (e.status === 400 || e.status === 404 || e.status === 422)) {
+      if (!textRetryDone && !textMode && useNative && /tool|function/i.test(String(e.message)) && (e.status === 400 || e.status === 404 || e.status === 422)) {
         textMode = true;
+        textRetryDone = true;
         msgs[0].text = system + `\n\n${TEXT_TOOL_HINT}\n\nTools:\n${tools.map((t) => `- ${t.name}: ${t.description}`).join("\n")}`;
         round -= 1;
         continue;

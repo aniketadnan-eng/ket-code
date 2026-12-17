@@ -412,6 +412,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "", full = "", reasoning = "", stop, sawData = false, streamModel = "", usage, finishReason;
+  let badEvents = 0;
   // accumulate tool calls by index/id
   const tools = new Map();
   const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
@@ -429,7 +430,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
         const payloadStr = t.slice(5).trim();
         if (payloadStr === "[DONE]") continue;
         let evt;
-        try { evt = JSON.parse(payloadStr); } catch { continue; }
+        try { evt = JSON.parse(payloadStr); } catch { badEvents += 1; continue; }
         if (!streamModel) streamModel = String(evt.model || evt.modelVersion || evt.message?.model || "");
         if (evt.usage) usage = evt.usage;
         else if (evt.message?.usage) usage = evt.message.usage;
@@ -469,6 +470,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
       }
     }
   } catch (e) { mapAbort(e, timeoutMs); }
+  if (badEvents) emit({ note: `stream: skipped ${badEvents} malformed event(s)` });
   const toolCalls = [...tools.values()].filter((tc) => tc.name).map((tc) => {
     let args = {};
     try { args = JSON.parse(tc.args || "{}"); } catch { args = { _raw: tc.args }; }
