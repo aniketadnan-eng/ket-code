@@ -255,6 +255,7 @@ async function runCoreLoop({
   skillsCatalog = "",
   skillBodies = [],
   eventLog = null,
+  disableTools = false,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -286,7 +287,7 @@ async function runCoreLoop({
     failureStreakTool: null,
     failureStreakCount: 0,
   };
-  const tools = toolDefsForDepth(depth);
+  const tools = disableTools ? [] : toolDefsForDepth(depth);
   const messages = [
     ...(history || [])
       .filter((m) => m && (m.role === "user" || m.role === "assistant" || m.role === "tool" || m.role === "system"))
@@ -392,6 +393,12 @@ async function runCoreLoop({
       finished = true;
       break;
     }
+
+     if (disableTools && calls.length > 0) {
+       finalText = text;
+       finished = true;
+       break;
+     }
 
     if (calls.length === 0) {
       finalText = text;
