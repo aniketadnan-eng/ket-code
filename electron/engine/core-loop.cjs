@@ -5,12 +5,14 @@ const { createVerifyState } = require("./verify-state.cjs");
 const { toolDefsForDepth } = require("./tools.cjs");
 const {
   compactOlderMessages,
+  compactMessagesForBudget,
   normalizePathKey,
   contextTokensFor,
   LOOP_READ_LIMIT,
   KEEP_RECENT_TOOLS,
   KEEP_MIN_CHARS,
 } = require("./context.cjs");
+const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
 
 const MAX_STEPS = 10;
@@ -329,6 +331,20 @@ async function runCoreLoop({
   let lastStepHadToolCalls = false;
   let stepWarned = false;
   let streamedThisStep = false;
+  let contextRetryUsed = false;
+  const callMessages = (force = false) => compactMessagesForBudget(messages, {
+    contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
+    maxTokens,
+    systemPrompt,
+    tools,
+    force,
+  });
+  const isContextError = (v) => {
+    if (!v) return false;
+    if (v.contextLength === true) return true;
+    const s = typeof v === "string" ? v : String(v.text ?? v.error ?? v.message ?? "");
+    return isContextLengthError(s);
+  };
 
   while (steps < maxSteps) {
     if (signal?.aborted) {
@@ -338,26 +354,43 @@ async function runCoreLoop({
     streamedThisStep = false;
     const callStartedAt = Date.now();
     let reply;
+    const onTextDelta = (delta) => {
+      if (!delta) return;
+      if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
+        emit({ token: "\n\n", textDelta: "\n\n" });
+      }
+      streamedThisStep = true;
+      turnEmittedText = true;
+      lastTurnChar = String(delta).slice(-1);
+      emit({ token: delta, textDelta: delta });
+    };
+    const callOnce = (force = false) => callModel({
+      messages: callMessages(force),
+      systemPrompt,
+      tools,
+      signal,
+      depth,
+      maxTokens,
+      onEvent: emit,
+      onTextDelta,
+    });
     try {
-      reply = await callModel({
-        messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
-        systemPrompt,
-        tools,
-        signal,
-        depth,
-        maxTokens,
-        onEvent: emit,
-        onTextDelta: (delta) => {
-          if (!delta) return;
-          if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
-            emit({ token: "\n\n", textDelta: "\n\n" });
-          }
-          streamedThisStep = true;
-          turnEmittedText = true;
-          lastTurnChar = String(delta).slice(-1);
-          emit({ token: delta, textDelta: delta });
-        },
-      });
+      try {
+        reply = await callOnce(false);
+      } catch (err) {
+        if (!(err?.aborted || err?.name === "AbortError" || signal?.aborted) && !contextRetryUsed && isContextError(err)) {
+          contextRetryUsed = true;
+          emit({ stage: "Compacted", note: "Context window reached — compacted and retrying once" });
+          reply = await callOnce(true);
+        } else {
+          throw err;
+        }
+      }
+      if (reply?.error && !contextRetryUsed && isContextError(reply)) {
+        contextRetryUsed = true;
+        emit({ stage: "Compacted", note: "Context window reached — compacted and retrying once" });
+        reply = await callOnce(true);
+      }
     } catch (err) {
       logModelCall(eventLog, null, { maxTokens, durationMs: Date.now() - callStartedAt, callError: err });
       if (err?.aborted || err?.name === "AbortError" || signal?.aborted) {

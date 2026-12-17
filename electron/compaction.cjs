@@ -422,13 +422,20 @@ function shouldCompactProactively(messages, maxTotalTokens = 65536, triggerPct =
  * @returns {boolean}
  */
 function isContextLengthError(error) {
-  const msg = String(error?.message ?? error ?? "").toLowerCase();
-  return msg.includes("413") 
-    || msg.includes("context_length_exceeded") 
-    || msg.includes("context length exceeded")
-    || msg.includes("token limit")
-    || msg.includes("maximum context")
-    || msg.includes("too many tokens");
+ const msg = String(error?.message ?? error ?? "").toLowerCase();
+  const status = error?.status;
+ return msg.includes("413") 
+   || msg.includes("context_length_exceeded") 
+   || msg.includes("context length exceeded")
+   || msg.includes("context window")
+   || msg.includes("context length")
+   || msg.includes("exceeds the context")
+   || msg.includes("prompt is too long")
+   || msg.includes("token limit")
+   || msg.includes("maximum context")
+   || msg.includes("too many tokens")
+    || msg.includes("request exceeds")
+    || (status === 400 && (msg.includes("context") || msg.includes("window") || msg.includes("prompt")));
 }
 
 module.exports = {

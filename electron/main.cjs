@@ -328,13 +328,17 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   try {
     const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
     const ctx = agentContext();
+    const adaptersMod = useV2 ? require("./engine/adapters.cjs") : null;
     const adapters = useV2
-      ? require("./engine/adapters.cjs").createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal })
+      ? adaptersMod.createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal })
       : {};
+    // Read the real local context window (llama.cpp / PolyStrata /props or /v1/models).
+    const probedContextTokens = useV2 ? await adaptersMod.probeContextTokens(entries[0]).catch(() => null) : null;
     const result = await engine.runTurn({
       ...adapters,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
       entries, primaryId: entries[0].id, sessionId, settings: stores.settings, ctx,
+      contextTokens: probedContextTokens || undefined,
       checkpointId,
       signal: ctl.signal, images, files: uploadFiles, chatSession,
       routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),

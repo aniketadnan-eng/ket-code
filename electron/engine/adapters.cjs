@@ -72,6 +72,85 @@ function tierForEntry(entry) {
   return isLocalEntry(entry) ? "local" : "cloud";
 }
 
+function positiveInt(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+function readContextLimit(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  const direct = [
+    obj.contextTokens, obj.context_tokens, obj.context_length, obj.max_context_length,
+    obj.max_model_len, obj.max_model_length, obj.n_ctx, obj.ctx_size,
+    obj.meta?.n_ctx, obj.meta?.context_length, obj.default_generation_settings?.n_ctx,
+  ];
+  for (const v of direct) { const n = positiveInt(v); if (n) return n; }
+  return null;
+}
+
+function extractContextTokens(json, modelName) {
+  if (!json || typeof json !== "object") return null;
+  const list = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : null;
+  if (list && list.length) {
+    const want = String(modelName || "").toLowerCase();
+    const hit = (want && list.find((m) => String(m?.id ?? m?.name ?? m?.model ?? "").toLowerCase() === want)) || list[0];
+    const n = readContextLimit(hit);
+    if (n) return n;
+  }
+  const direct = readContextLimit(json);
+  if (direct) return direct;
+  if (json.model_info && typeof json.model_info === "object") {
+    for (const v of Object.values(json.model_info)) {
+      const n = readContextLimit(v);
+      if (n) return n;
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads the REAL context window from a local server (e.g. llama.cpp / PolyStrata):
+ * /v1/models (context_length, max_model_len, meta.n_ctx) and /props (n_ctx).
+ * Cloud entries are not probed. Returns null when unavailable so callers can fall back.
+ */
+async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeoutMs = 1500 } = {}) {
+  if (!entry) return null;
+  const explicit = positiveInt(entry.contextTokens ?? entry.context_tokens);
+  if (explicit) return explicit;
+  if (!isLocalEntry(entry)) return null;
+  if (typeof fetchImpl !== "function") return null;
+  const raw = String(entry.url || "").trim();
+  if (!raw) return null;
+  let u;
+  try { u = new URL(raw.includes("://") ? raw : `http://${raw}`); } catch { return null; }
+  const origin = u.origin;
+  const cleanPath = u.pathname.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+  const base = `${origin}${cleanPath}`;
+  const hasV1 = /\/v1$/i.test(cleanPath);
+  const candidates = [...new Set([
+    hasV1 ? `${base}/models` : `${origin}/v1/models`,
+    !hasV1 && cleanPath ? `${base}/models` : null,
+    `${origin}/props`,
+  ].filter(Boolean))];
+  for (const url of candidates) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetchImpl(url, { method: "GET", signal: ctl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res || !res.ok) continue;
+      const json = await res.json();
+      const n = extractContextTokens(json, entry.model);
+      if (n) return n;
+    } catch { /* try the next endpoint */ }
+  }
+  return null;
+}
+
 function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null } = {}) {
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
@@ -304,6 +383,8 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         };
       } catch (err) {
         if (err?.aborted || err?.name === "AbortError" || sig?.aborted) throw err;
+        // Context-window errors go back to the loop so it can compact and retry once.
+        if (require("../compaction.cjs").isContextLengthError(err)) throw err;
         lastErr = err?.message || String(err);
         const status = err?.status ?? null;
         attempts.push(
@@ -441,4 +522,8 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   };
 }
 
-module.exports = { createLiveAdapters, isLocalHost, isLocalEntry, tierForEntry, DEFAULT_MAX_TOKENS };
+module.exports = {
+  createLiveAdapters, isLocalHost, isLocalEntry, tierForEntry,
+  probeContextTokens, extractContextTokens,
+  DEFAULT_MAX_TOKENS,
+};

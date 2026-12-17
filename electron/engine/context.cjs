@@ -36,11 +36,47 @@ function contextTokensFor(entry) {
   return isLocalContextHost(entry) ? DEFAULT_LOCAL_CONTEXT_TOKENS : DEFAULT_CLOUD_CONTEXT_TOKENS;
 }
 
-/** Compaction keep-budget in chars derived from the context window (tokens x chars/token x budget ratio). */
-function budgetCharsForContext(contextTokens) {
+/** Tokens reserved for the reply (maxTokens + a small safety margin); never more than half the window. */
+function replyReserveTokens(contextTokens, maxTokens) {
+  const n = Number(contextTokens);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const configured = Number(maxTokens);
+  const reply = Number.isFinite(configured) && configured > 0 ? configured : Math.floor(n * 0.25);
+  const margin = Math.ceil(n * 0.02);
+  return Math.min(Math.floor(n * 0.5), Math.ceil(reply + margin));
+}
+
+/** Usable prompt tokens: the context window minus room for the reply. */
+function compactBudgetTokens(contextTokens, maxTokens) {
+  const n = Number(contextTokens);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(1, Math.floor(n - replyReserveTokens(n, maxTokens)));
+}
+
+/** Compaction keep-budget in chars. With maxTokens it leaves room for the reply; else 75% of the window. */
+function budgetCharsForContext(contextTokens, maxTokens) {
   const n = Number(contextTokens);
   if (!Number.isFinite(n) || n <= 0) return KEEP_MIN_CHARS;
-  return Math.max(1, Math.floor(n * CHARS_PER_TOKEN * BUDGET_RATIO));
+  const usable = maxTokens != null && Number(maxTokens) > 0
+    ? compactBudgetTokens(n, maxTokens)
+    : Math.floor(n * BUDGET_RATIO);
+  return Math.max(1, Math.floor(usable * CHARS_PER_TOKEN));
+}
+
+/** Rough token estimate for messages + system prompt + tool schemas (chars / 4). */
+function estimateContextTokens(messages, systemPrompt = "", tools = []) {
+  let chars = String(systemPrompt ?? "").length;
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (!m) continue;
+    chars += String(m.content ?? m.text ?? "").length;
+    if (Array.isArray(m.toolCalls) && m.toolCalls.length) {
+      try { chars += JSON.stringify(m.toolCalls).length; } catch { chars += 200; }
+    }
+  }
+  if (Array.isArray(tools) && tools.length) {
+    try { chars += JSON.stringify(tools).length; } catch { chars += 2000; }
+  }
+  return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
 function normalizePathKey(p) {
@@ -69,8 +105,8 @@ function compactOlderMessages(messages, opts = {}) {
   let minKeepChars;
   if (legacy) minKeepChars = KEEP_MIN_CHARS;
   else if (o.minKeepChars != null) minKeepChars = Number(o.minKeepChars);
-  else if (o.contextTokens != null) minKeepChars = budgetCharsForContext(o.contextTokens);
-  else if (o.entry || o.provider) minKeepChars = budgetCharsForContext(contextTokensFor(o.entry || o.provider));
+  else if (o.contextTokens != null) minKeepChars = budgetCharsForContext(o.contextTokens, o.maxTokens);
+  else if (o.entry || o.provider) minKeepChars = budgetCharsForContext(contextTokensFor(o.entry || o.provider), o.maxTokens);
   else minKeepChars = KEEP_MIN_CHARS;
 
   const keep = new Set();
@@ -129,8 +165,77 @@ function compactOlderMessages(messages, opts = {}) {
   });
 }
 
+/**
+ * Compacts messages to fit the context window with room for the reply.
+ * Normal pass stubs older tool results. If still over budget (or force=true), it
+ * stubs more tool results and then drops the oldest removable message units while
+ * keeping system/pinned messages (summary, skills) and the newest user message.
+ */
+function compactMessagesForBudget(messages, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const ctx = Number(opts.contextTokens) > 0 ? Number(opts.contextTokens) : DEFAULT_LOCAL_CONTEXT_TOKENS;
+  const maxTokens = Number(opts.maxTokens) > 0 ? Number(opts.maxTokens) : 0;
+  const budgetTokens = compactBudgetTokens(ctx, maxTokens);
+  const budgetChars = Math.max(1, budgetTokens * CHARS_PER_TOKEN);
+  const force = opts.force === true;
+  let out = compactOlderMessages(list, {
+    minKeepChars: force ? Math.max(1, Math.floor(budgetChars * 0.35)) : budgetChars,
+    maxTokens: maxTokens || undefined,
+  });
+  const over = () => estimateContextTokens(out, opts.systemPrompt, opts.tools) > budgetTokens;
+  if (!force && !over()) return out;
+
+  // Aggressive pass 1: stub all but the newest 2 non-pinned tool results.
+  let keptTools = 0;
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const m = out[i];
+    if (!m || m.role !== "tool" || m.pinned === true || m.skill || PINNED_TOOLS.has(m.name)) continue;
+    if (keptTools < 2) { keptTools += 1; continue; }
+    const content = String(m.content ?? m.text ?? "");
+    if (content.length <= 300) continue;
+    const stub = compactStub(m.name, "(old result)", content.length);
+    out[i] = { ...m, content: stub, text: stub };
+  }
+  if (!over()) return out;
+
+  // Aggressive pass 2: drop the oldest removable units (an assistant tool call plus
+  // its tool results is one unit) until the estimate fits. Never drop system/pinned
+  // messages or the newest user message.
+  let lastUserIdx = -1;
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    if (out[i]?.role === "user") { lastUserIdx = i; break; }
+  }
+  const units = [];
+  for (let i = 0; i < out.length;) {
+    const m = out[i];
+    const idxs = [i];
+    if (m && m.role === "assistant" && Array.isArray(m.toolCalls) && m.toolCalls.length) {
+      let j = i + 1;
+      while (j < out.length && out[j]?.role === "tool") { idxs.push(j); j += 1; }
+    }
+    const fixed = idxs.some((idx) => {
+      const x = out[idx];
+      return !x || x.role === "system" || x.pinned === true || x.skill || idx === lastUserIdx;
+    });
+    units.push({ idxs, droppable: !fixed });
+    i = idxs[idxs.length - 1] + 1;
+  }
+  const dropped = new Set();
+  for (const u of units) {
+    if (!u.droppable) continue;
+    if (!over()) break;
+    for (const idx of u.idxs) dropped.add(idx);
+  }
+  if (dropped.size) out = out.filter((_, idx) => !dropped.has(idx));
+  return out;
+}
+
 module.exports = {
   compactOlderMessages,
+  compactMessagesForBudget,
+  estimateContextTokens,
+  compactBudgetTokens,
+  replyReserveTokens,
   normalizePathKey,
   compactStub,
   PINNED_TOOLS,

@@ -347,7 +347,10 @@ function withTimeout(signal, timeoutMs) {
 function mapAbort(e, timeoutMs) {
   if (e.name === "AbortError") { const err = new Error("aborted"); err.aborted = true; throw err; }
   if (e.name === "TimeoutError") throw new Error(`Request timed out after ${Math.round((timeoutMs ?? 90000) / 1000)} s — the server accepted the connection but never answered.`);
-  throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`);
+  const msg = `Connection failed: ${e.cause?.code ?? e.message}`;
+  const err = new Error(msg);
+  if (e.status != null) err.status = e.status;
+  throw err;
 }
 
 async function postJson(ep, payload, { signal, timeoutMs, headers = {} } = {}) {
