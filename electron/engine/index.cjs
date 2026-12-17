@@ -364,8 +364,10 @@ async function runTurn(opts = {}) {
     activeTier = typeof callLocal === "function" ? "local" : "cloud";
   }
 
-  const primaryCallModel =
-    activeTier === "local" && typeof callLocal === "function" ? callLocal : callModel;
+  // Send every route through the same adapter (adapters.callModel) so it gets the
+  // same message format, logging and fallback. callLocal is prompt-based and must
+  // not be used as a full model for a turn.
+  const primaryCallModel = callModel;
 
   emit({ tier: activeTier, model: activeTier === "cloud" ? modelLabel : undefined, role: activeTier });
 

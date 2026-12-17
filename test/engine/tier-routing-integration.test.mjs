@@ -92,14 +92,14 @@ describe("Item 7: Real Tier Routing & Background Local Critic", () => {
     expect(events.some((e) => e.tier === "local" && e.fallbackFrom === "cloud")).toBe(true);
   });
 
-  it("4) Coding / tool task -> routed directly to Local Qwen, skipping Cloud", async () => {
+  it("4) Coding / tool task -> routed through the standard adapter (callModel)", async () => {
     const events = [];
     const callModel = vi.fn(async () => ({
-      text: "Should not be called for local tool task",
+      text: "Edited file locally.",
       toolCalls: [],
     }));
     const callLocal = vi.fn(async () => ({
-      text: "Edited file locally.",
+      text: "Should not be called for the model turn",
       toolCalls: [],
     }));
 
@@ -112,8 +112,7 @@ describe("Item 7: Real Tier Routing & Background Local Critic", () => {
       onEvent: (e) => events.push(e),
     });
 
-    expect(callModel).not.toHaveBeenCalled();
-    expect(callLocal).toHaveBeenCalled();
+    expect(callModel).toHaveBeenCalled();
     expect(res.ok).toBe(true);
     expect(res.tier).toBe("local");
     expect(events.some((e) => e.tier === "local")).toBe(true);
@@ -121,15 +120,12 @@ describe("Item 7: Real Tier Routing & Background Local Critic", () => {
 
   it("5) Large multi-file planning request -> consults Web Consult first, then executes locally", async () => {
     const events = [];
-    const callModel = vi.fn(async () => ({ text: "cloud unused", toolCalls: [] }));
+    const callModel = vi.fn(async () => ({ text: "Executed plan locally.", toolCalls: [] }));
     const askWeb = vi.fn(async () => ({
       ok: true,
       text: "Step 1: Update router. Step 2: Update index.",
     }));
-    const callLocal = vi.fn(async () => ({
-      text: "Executed plan locally.",
-      toolCalls: [],
-    }));
+    const callLocal = vi.fn(async () => ({ text: "unused", toolCalls: [] }));
 
     const res = await runTurn({
       userText: "Refactor and migrate all modules across files",
@@ -143,8 +139,7 @@ describe("Item 7: Real Tier Routing & Background Local Critic", () => {
     });
 
     expect(askWeb).toHaveBeenCalledTimes(1);
-    expect(callLocal).toHaveBeenCalled();
-    expect(callModel).not.toHaveBeenCalled();
+    expect(callModel).toHaveBeenCalled();
     expect(res.ok).toBe(true);
     expect(res.tier).toBe("local");
     expect(events.some((e) => e.tier === "web_consult")).toBe(true);
