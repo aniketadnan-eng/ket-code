@@ -159,4 +159,41 @@ describe("Local-to-cloud fallback (empty local reply)", () => {
     expect(callLocal).not.toHaveBeenCalled();
     expect(res.fallbackFrom).toBeUndefined();
   });
+
+  it("fallback: a write tool runs exactly once (local runs it, cloud does not repeat)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fb-write-"));
+    const file = path.join(dir, "out.txt");
+    let writes = 0;
+    const onBeforeEdit = () => { writes += 1; };
+    let calls = 0;
+    const callModel = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          text: "",
+          toolCalls: [{ id: "w1", name: "write_file", args: { path: file, content: "hello" } }],
+        };
+      }
+      if (calls === 2) return { text: "", toolCalls: [] };
+      if (calls === 3) return { text: "", toolCalls: [] };
+      return { text: "Cloud finished.", toolCalls: [] };
+    });
+    const callLocal = vi.fn(async () => ({ text: "", toolCalls: [] }));
+
+    const res = await runTurn({
+      userText: "Write hello to out.txt",
+      mode: "auto",
+      hasTools: true,
+      fullAccess: true,
+      ctx: { projectDir: dir },
+      callModel,
+      callLocal,
+      onBeforeEdit,
+    });
+
+    expect(res.fallbackFrom).toBe("local");
+    expect(res.tier).toBe("cloud");
+    expect(writes).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });

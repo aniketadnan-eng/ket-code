@@ -59,6 +59,19 @@ describe("V11 read_file: numbered lines, aliases, un-truncatable footer", () => 
     expect(b.text).toContain("[END OF FILE: showing lines 21-30 of 30 total (lines 1-20 not shown).");
   });
 
+  it("read_file: char_offset continues a line cut at READ_MAX_LINE_CHARS", async () => {
+    const dir = tmp();
+    const file = path.join(dir, "long.txt");
+    fs.writeFileSync(file, "A".repeat(5000));
+    const r1 = await findTool("read_file").run({ path: file }, { projectDir: dir });
+    expect(r1.truncated).toBe(true);
+    expect(r1.next_char_offset).toBe(2000);
+    const r2 = await findTool("read_file").run({ path: file, char_offset: 2000 }, { projectDir: dir });
+    expect(r2.truncated).toBe(true);
+    expect(r2.next_char_offset).toBe(4000);
+    expect(r2.text).toContain("char_offset=4000");
+  });
+
   it("read_file tool accepts offset/limit and returns metadata", async () => {
     const dir = tmp();
     const file = path.join(dir, "m.txt");

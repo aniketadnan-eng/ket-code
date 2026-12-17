@@ -122,7 +122,7 @@ function formatReadSlice(rawText, opts = {}) {
     footer = `\n[COMPLETE FILE: showing all ${totalLines} lines (1-${totalLines}).]`;
   }
 
-  return { text: outLines.join("\n") + footer, startLine, endLine: actualEnd, totalLines, truncated, truncatedByCap, nextStartLine };
+  return { text: outLines.join("\n") + footer, startLine, endLine: actualEnd, totalLines, truncated, truncatedByCap, nextStartLine, next_char_offset: nextCharOffset };
 }
 
 function readFileTool(args, ctx) {
