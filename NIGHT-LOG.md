@@ -1,3 +1,36 @@
+# Morning Report (final)
+
+Date: 2026-12-17. Branch: `night/hermes` (base `fix/engine-v2-dogfood`). Worktree: `../tree-night`.
+
+## Final gate status
+- `node --check` on all touched files: PASS.
+- `npx vitest run`: 120 files / 1099 tests PASS (0 failures).
+- `npm run build:renderer`: PASS.
+- `npm run smoke`: `SMOKE OK`.
+
+## Commits (newest first)
+- `9bfa92b` — Add local-to-cloud fallback tests + guard + logging (4 tests, guard, events.log).
+- `7af5058` — ket checkpoint: local-to-cloud fallback in index.cjs, crash-safe session flush, session-flush test.
+
+## "hi" bug investigation
+- KetCode sends "hi" correctly (traced src/app.jsx -> preload -> main -> history -> engine -> adapters -> HTTP body; "hi" present at every step).
+- Basalt (port 8080) replies with a greeting: "Hey! Ready whenever you are — what are we building or fixing?".
+- Empty reply was server-side (old Qwen/PolyStrata). No KetCode change made to hide it.
+
+## live-wire regression (fixed)
+- Root cause: role routing in index.cjs (commit `6a4fd55`) sent tool tasks to local Qwen (`callLocal`), but tests use an offline local (port 1) and mock only cloud fetch, so cloud was never called and result was empty.
+- Fix: fallback from local to cloud when local returns no text/tool calls/tool results. Added guard so aborted (Stop) turns never call cloud. Logged in events.log (old + new) and UI via `fallbackFrom`.
+
+## New tests this session
+- `test/engine/local-cloud-fallback.test.mjs` (4): empty reply fallback; tool-call-only no fallback; cloud failure propagates; Stop skips fallback.
+- `test/session-flush.test.mjs` (1): crash-safe flush persists pending save.
+
+## What remains
+- REA / Ghidra Windows integration deferred (experimental).
+- Visual UI review of queued messages not done in a window.
+
+---
+
 # NIGHT-LOG — morning report
 
 ## How to run tree-night
