@@ -303,6 +303,48 @@ describe("Cross-turn tool history", () => {
     }
   });
 
+  it("preserves tool results up to the read_file cap (12000) in later turns", async () => {
+    const ws = tmpDir("preserve");
+    try {
+      expect(historyMod).toBeTruthy();
+      const big = "y".repeat(5000);
+      let step = 0;
+      const turn1 = await runTurn({
+        userText: "Print a medium line",
+        mode: "auto",
+        settings: { projects: { current: ws } },
+        homeDir: ws,
+        callModel: vi.fn(async () => {
+          step += 1;
+          if (step === 1) {
+            return {
+              text: "",
+              toolCalls: [{ id: "med1", name: "run_command", args: { command: "echo x" } }],
+            };
+          }
+          return { text: "Done.", toolCalls: [] };
+        }),
+      });
+      // inject a 5000-char tool result
+      const toolMsg = turn1.toolHistory.find((m) => m.role === "tool");
+      toolMsg.content = big;
+      toolMsg.text = big;
+
+      const history = historyMod.buildHistoryFromSession(
+        [
+          { r: "u", text: "Print a medium line" },
+          { r: "b", text: turn1.text, toolHistory: turn1.toolHistory },
+        ],
+        { includeToolMessages: true }
+      );
+      const sentTool = history.find((m) => m.role === "tool");
+      expect(sentTool).toBeTruthy();
+      expect(String(sentTool.content).length).toBe(5000);
+    } finally {
+      rm(ws);
+    }
+  });
+
   it("keeps tool calls paired after compaction of older history", async () => {
     const ws = tmpDir("compact");
     try {

@@ -1,6 +1,6 @@
 "use strict";
 
-const MAX_HISTORY_TOOL_RESULT_CHARS = 4000;
+const MAX_HISTORY_TOOL_RESULT_CHARS = 12000;
 const MAX_HISTORY_TURN_TOOL_CHARS = 24000;
 const TRUNCATED_MARKER = "\n…[truncated]";
 
