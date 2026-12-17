@@ -1222,6 +1222,10 @@ async function runTurn(opts) {
   // V5.14.8: one long session must not grow memory without limit. The array is trimmed to a
   // fixed character budget on every tool result, and only at a "user" message, so an
   // assistant tool_call never loses its tool reply (providers reject that pairing).
+  // Two different caps, deliberately: individual tool results are capped at 12,000
+  // chars (providers.Cjs TOOL_RESULT_MAX_CHARS) so one huge file never floods a turn;
+  // this 100k tail budget trims the WHOLE message history so long sessions stay fast.
+  // 12k = per-result; 100k = per-session tail. Not interchangeable.
   const MSGS_TAIL_BUDGET = 120000;
   const TRIM_MARK = "[older tool rounds trimmed to keep this long session fast]";
   const trimMsgs = () => {
