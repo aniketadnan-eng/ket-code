@@ -254,6 +254,7 @@ async function runCoreLoop({
   images = [],
   skillsCatalog = "",
   skillBodies = [],
+  profileBlock = "",
   eventLog = null,
   disableTools = false,
 }) {
@@ -271,7 +272,7 @@ async function runCoreLoop({
     return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
   }
 
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();

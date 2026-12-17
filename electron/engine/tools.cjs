@@ -98,6 +98,20 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "memory_profile",
+    description: "View or edit Ket's shared profile (one file shared by Ket Code, Study, Routine and Talk). action: view | add | update | delete | clear. Use add/update with entry; update/delete also accept index or match. Never store keys, passwords or file contents; ask before saving sensitive personal things.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "view | add | update | delete | clear" },
+        entry: { type: "string", description: "Profile entry text (for add/update)" },
+        index: { type: "integer", description: "0-based entry index (for update/delete)" },
+        match: { type: "string", description: "Text to match an entry (for update/delete)" },
+      },
+      required: ["action"],
+    },
+  },
+  {
     name: "load_skill",
     description: "Load the full instructions of a skill by name. Skills are listed in the system prompt under Available Skills. Returns the skill body (capped at ~16k chars) and the helper files in its folder.",
     inputSchema: {

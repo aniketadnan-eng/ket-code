@@ -165,6 +165,7 @@ async function runTurn(opts = {}) {
     rawEmit(e);
   };
   const modelLabel = entries?.[0]?.model || "default";
+  const profileBlock = require("./memory.cjs").loadProfileBlock(dataDir);
   const turnStartedAt = Date.now();
   newLog("turn_start", { mode, model: modelLabel });
   const finishTurn = (result) => {
@@ -263,6 +264,17 @@ async function runTurn(opts = {}) {
   }
 
   const customHandlers = {
+    memory_profile: (args) => {
+      const memory = require("./memory.cjs");
+      const dir = opts.dataDir || ctx?.dataDir || dataDir || null;
+      const action = String(args?.action || "view").toLowerCase();
+      if (action === "view" || action === "list") return memory.readProfile({ dataDir: dir });
+      if (action === "add") return memory.addProfileEntry(args?.entry, { dataDir: dir });
+      if (action === "update") return memory.updateProfileEntry(args?.index ?? args?.match, args?.entry, { dataDir: dir });
+      if (action === "delete") return memory.deleteProfileEntry(args?.index ?? args?.match, { dataDir: dir });
+      if (action === "clear") return memory.clearProfile({ dataDir: dir });
+      return { ok: false, error: `Unknown memory_profile action: ${action}` };
+    },
     load_skill: (args) => {
       const name = String(args?.name || "").trim().toLowerCase();
       const skill = skillMap.get(name);
@@ -393,6 +405,7 @@ async function runTurn(opts = {}) {
       contextTokens: effectiveContextTokens,
       skillsCatalog,
       skillBodies,
+      profileBlock,
       eventLog,
     });
   } catch (err) {
@@ -461,6 +474,7 @@ async function runTurn(opts = {}) {
       contextTokens: effectiveContextTokens,
       skillsCatalog,
       skillBodies,
+      profileBlock,
       eventLog,
       disableTools: ranTools,
     });
@@ -636,6 +650,7 @@ async function runTurn(opts = {}) {
       contextTokens: effectiveContextTokens,
       skillsCatalog,
       skillBodies,
+      profileBlock,
       eventLog,
     });
     if (rescueTurn.aborted) {

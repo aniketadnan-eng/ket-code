@@ -208,6 +208,7 @@ function agentContext() {
   return {
     projectDir: stores.settings.get().projects.current || app.getAppPath(),
     dataDir: stores.dir,
+    sessions: stores.sessions,
     eventLogPath: require("node:path").join(stores.dir, "events.log"),
     settings: stores.settings,
     alerts: stores.alerts,
@@ -834,6 +835,15 @@ function registerIpc() {
   ipcMain.handle("sessions:undoDelete", (_e, id) => stores.sessions.undoDelete(id));
   ipcMain.handle("sessions:purge", (_e, id) => stores.sessions.purge(id));
   ipcMain.handle("sessions:search", (_e, q) => stores.sessions.search(q));
+  // Ket memory: shared profile (view / edit / delete) + chat archive search
+  ipcMain.handle("memory:profileGet", () => require("./engine/memory.cjs").readProfile({ dataDir: stores.dir }));
+  ipcMain.handle("memory:profileSave", (_e, text) => require("./engine/memory.cjs").setProfileText(text, { dataDir: stores.dir }));
+  ipcMain.handle("memory:profileDelete", (_e, payload = {}) => {
+    const m = require("./engine/memory.cjs");
+    if (payload && payload.index !== undefined && payload.index !== null) return m.deleteProfileEntry(payload.index, { dataDir: stores.dir });
+    if (payload && payload.match) return m.deleteProfileEntry(payload.match, { dataDir: stores.dir });
+    return m.clearProfile({ dataDir: stores.dir });
+  });
   ipcMain.handle("snapshot:capture", async (_e, { turnId, fileRels }) => {
     const { captureSnapshot } = require("./snapshot.cjs");
     return captureSnapshot(stores.settings.get().projects.current || app.getAppPath(), turnId, fileRels);

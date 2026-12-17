@@ -67,6 +67,15 @@ const TOOL_SCHEMAS = {
       tasks: { type: "array" },
     },
   },
+  memory_profile: {
+    required: ["action"],
+    properties: {
+      action: { type: "string" },
+      entry: { type: "string" },
+      index: { type: "integer" },
+      match: { type: "string" },
+    },
+  },
   load_skill: {
     required: ["name"],
     properties: {

@@ -9,7 +9,7 @@
  */
 
 const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files", "task_plan", "load_skill", "web_consult", "spawn_subagents", "spawn_subagent"]);
-const WRITE_TOOLS = new Set(["write_file", "edit_file"]);
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [
   /\brm\s+(-[rf]+\s+|\/)/i,
@@ -47,7 +47,10 @@ function evaluatePolicy({ toolName, args = {}, mode = "ask", alwaysAllowed = [],
   const allowedSet = alwaysAllowed instanceof Set ? alwaysAllowed : new Set(alwaysAllowed || []);
   const destructive = isDestructiveAction(toolName, args);
 
-  // Plan mode: read-only only
+  // Plan mode: read-only only (viewing the shared profile is read-only)
+  if (toolName === "memory_profile" && ["view", "list"].includes(String(args?.action || "").toLowerCase())) {
+    return { decision: "allow", destructive: false };
+  }
   if (mode === "plan") {
     if (READ_ONLY_TOOLS.has(toolName)) {
       return { decision: "allow", destructive: false };

@@ -5,7 +5,7 @@ import { ModelsPage } from "./models.jsx";
 import voiceLib from "./voice.js";
 import { TURN_PRESETS, msToMinutes, minutesToMs } from "./tasklist.mjs";
 
-const PAGES = ["Models", "Agent", "Routine", "Alerts", "Voice", "Privacy", "Data", "Plugins", "About"];
+const PAGES = ["Models", "Agent", "Routine", "Alerts", "Voice", "Privacy", "Memory", "Data", "Plugins", "About"];
 
 export function SettingsPanel({ settings, onSettings, models, onModels, onClose, toast }) {
   const [page, setPage] = useState("Models");
@@ -19,7 +19,16 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [selfReviewId, setSelfReviewId] = useState(null);
   const [selfReviewInfo, setSelfReviewInfo] = useState("");
   const [limitMin, setLimitMin] = useState(null); // V5.14.12: the minutes box writes on blur, not on every key
+  const [profile, setProfile] = useState(null);
+  const [profileDraft, setProfileDraft] = useState("");
 
+  async function loadProfile() {
+    const r = await window.ketcode.memory?.profileGet?.();
+    if (r) { setProfile(r); setProfileDraft(r.text ?? ""); }
+  }
+  useEffect(() => {
+    if (page === "Memory") loadProfile();
+  }, [page]);
   useEffect(() => {
     window.ketcode.routine.configGet().then(setRoutineCfg);
     window.ketcode.app.info().then(setAppInfo);
@@ -302,6 +311,28 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
           <Row label="Open data folder" hint="sessions, routine, models (keys encrypted), memory, study"><button className="btn" onClick={() => window.ketcode.app.openDataFolder()}>Open</button></Row>
         </div>
         </>
+      )}
+
+      {page === "Memory" && (
+        <div className="card">
+          <h3>Shared profile</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>One profile shared by Ket Code, Study, Routine and Talk. It may change how Ket talks and helps, never its code or permissions. Cap: {profile?.cap ?? 2000} characters. Never store keys, passwords or file contents.</div>
+          <textarea rows={9} style={{ width: "100%" }} value={profileDraft} onChange={(e) => setProfileDraft(e.target.value)} />
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileSave(profileDraft); toast?.(r.ok ? "Profile saved" : r.error); if (r.ok) setProfile(r); }}>Save</button>
+            <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({}); if (r.ok) { setProfile(r); setProfileDraft(""); toast?.("Profile cleared"); } }}>Clear profile</button>
+          </div>
+          {profile?.entries?.length ? (
+            <div style={{ marginTop: 10 }}>
+              {profile.entries.map((entry, i) => (
+                <div key={i} className="setrow">
+                  <div className="lbl">{entry}</div>
+                  <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({ index: i }); if (r.ok) setProfile(r); }}>Delete</button>
+                </div>
+              ))}
+            </div>
+          ) : <div className="meta" style={{ marginTop: 8 }}>No profile entries yet.</div>}
+        </div>
       )}
 
       {page === "Plugins" && (

@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld("ketcode", {
     purge: (id) => ipcRenderer.invoke("sessions:purge", id),
     search: (q) => ipcRenderer.invoke("sessions:search", q),
   },
+  memory: {
+    profileGet: () => ipcRenderer.invoke("memory:profileGet"),
+    profileSave: (text) => ipcRenderer.invoke("memory:profileSave", text),
+    profileDelete: (payload) => ipcRenderer.invoke("memory:profileDelete", payload),
+  },
   // V5.14.10: the autonomous task ledger (read only) for the Task List card
   tasks: {
     current: () => ipcRenderer.invoke("tasks:current"),
