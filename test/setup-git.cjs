@@ -2,8 +2,8 @@
 // On this machine Node's PATH can lead with a Hermes agent-payload git inside a
 // WindowsApps package folder that Windows blocks (EACCES on spawn). Prepend the
 // system Git for Windows bin so tests exercise a real, working git.
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+const { execFileSync } = require("node:child_process");
+const { existsSync } = require("node:fs");
 
 const candidates = [
   "C:/Program Files/Git/cmd/git.exe",
