@@ -70,6 +70,7 @@ function formatReadSlice(rawText, opts = {}) {
   else if (limN !== null) requestedEnd = startLine + Math.max(1, limN) - 1;
   const maxEnd = Math.min(totalLines, requestedEnd);
   const charCap = Math.max(1000, Number(opts.maxChars) || READ_DEFAULT_CHAR_CAP);
+  const charOffset = Math.max(0, Math.floor(Number(opts.char_offset ?? opts.charOffset ?? opts.start_char ?? opts.startChar ?? opts.offset_chars ?? 0) || 0));
 
   if (totalLines === 0) {
     return { text: "[Empty file — 0 lines]", startLine: 0, endLine: 0, totalLines: 0, truncated: false, truncatedByCap: false, nextStartLine: null };
@@ -83,27 +84,38 @@ function formatReadSlice(rawText, opts = {}) {
   let actualEnd = startLine - 1;
   let truncatedByCap = false;
   let lineCut = false;
+  let nextCharOffset = null;
   for (let ln = startLine; ln <= maxEnd; ln += 1) {
     let line = allLines[ln - 1];
-    if (line.length > READ_MAX_LINE_CHARS) { lineCut = true; line = `${line.slice(0, READ_MAX_LINE_CHARS)} ... [line truncated at ${READ_MAX_LINE_CHARS} chars]`; }
+    // Allow continuing into a long line via char_offset.
+    if (ln === startLine && charOffset > 0) line = line.slice(charOffset);
+    if (line.length > READ_MAX_LINE_CHARS) {
+      lineCut = true;
+      const kept = line.slice(0, READ_MAX_LINE_CHARS);
+      nextCharOffset = (ln === startLine ? charOffset : 0) + READ_MAX_LINE_CHARS;
+      line = `${kept} ... [line truncated at ${READ_MAX_LINE_CHARS} chars]`;
+    }
     const formatted = `${ln}: ${line}`;
     if (outLines.length > 0 && chars + formatted.length + 1 > charCap) { truncatedByCap = true; break; }
     outLines.push(formatted);
     chars += formatted.length + 1;
     actualEnd = ln;
+    // If a line was cut mid-line, stop here so the caller can continue that line.
+    if (lineCut) break;
   }
 
   const hasMoreAfter = actualEnd < totalLines;
   const hasBefore = startLine > 1;
   const truncated = truncatedByCap || hasMoreAfter || hasBefore || lineCut;
-  const nextStartLine = hasMoreAfter ? actualEnd + 1 : null;
+  const nextStartLine = hasMoreAfter ? actualEnd + 1 : (lineCut ? actualEnd : null);
 
   let footer;
   if (hasMoreAfter) {
     const reason = truncatedByCap ? `output capped at ${charCap} chars` : `requested range ended at line ${actualEnd}`;
     footer = `\n[TRUNCATED (${reason}): showing lines ${startLine}-${actualEnd} of ${totalLines} total. Do NOT guess or make claims about unread lines. Call read_file with start_line=${nextStartLine} (or use search_files) to inspect the rest.]`;
   } else if (lineCut) {
-    footer = `\n[TRUNCATED (a line was cut at ${READ_MAX_LINE_CHARS} chars): showing lines ${startLine}-${actualEnd} of ${totalLines} total${hasBefore ? ` (lines 1-${startLine - 1} not shown)` : ""}. Read a narrower start_line/end_line range or use search_files for that line.]`;
+    footer = `
+[TRUNCATED (a line was cut at ${READ_MAX_LINE_CHARS} chars): showing lines ${startLine}-${actualEnd} of ${totalLines} total${hasBefore ? ` (lines 1-${startLine - 1} not shown)` : ""}. Continue this line with start_line=${actualEnd}&char_offset=${nextCharOffset}, or use search_files for that line.]`;
   } else if (hasBefore) {
     footer = `\n[END OF FILE: showing lines ${startLine}-${actualEnd} of ${totalLines} total (lines 1-${startLine - 1} not shown). Call read_file with start_line/end_line or use search_files before making claims about unread parts of this file.]`;
   } else {
@@ -126,7 +138,7 @@ function readFileTool(args, ctx) {
   return {
     ok: true, path: abs, lines: sl.totalLines, total_lines: sl.totalLines,
     start_line: sl.startLine, end_line: sl.endLine, truncated: sl.truncated,
-    next_start_line: sl.nextStartLine, mtimeMs: st.mtimeMs, size: st.size, text: sl.text,
+    next_start_line: sl.nextStartLine, next_char_offset: sl.next_char_offset, mtimeMs: st.mtimeMs, size: st.size, text: sl.text,
   };
 }
 
