@@ -182,15 +182,18 @@ function compactMessagesForBudget(messages, opts = {}) {
     minKeepChars: force ? Math.max(1, Math.floor(budgetChars * 0.35)) : budgetChars,
     maxTokens: maxTokens || undefined,
   });
-  const over = () => estimateContextTokens(out, opts.systemPrompt, opts.tools) > budgetTokens;
+  const initialTokens = estimateContextTokens(out, opts.systemPrompt, opts.tools);
+  // On force (after a real context-window error), shrink to at most 60% of what was sent.
+  const targetTokens = force ? Math.max(1, Math.min(budgetTokens, Math.floor(initialTokens * 0.6))) : budgetTokens;
+  const over = () => estimateContextTokens(out, opts.systemPrompt, opts.tools) > targetTokens;
   if (!force && !over()) return out;
 
-  // Aggressive pass 1: stub all but the newest 2 non-pinned tool results.
+  // Aggressive pass 1: stub all but the newest non-pinned tool result.
   let keptTools = 0;
   for (let i = out.length - 1; i >= 0; i -= 1) {
     const m = out[i];
     if (!m || m.role !== "tool" || m.pinned === true || m.skill || PINNED_TOOLS.has(m.name)) continue;
-    if (keptTools < 2) { keptTools += 1; continue; }
+    if (keptTools < 1) { keptTools += 1; continue; }
     const content = String(m.content ?? m.text ?? "");
     if (content.length <= 300) continue;
     const stub = compactStub(m.name, "(old result)", content.length);
@@ -199,8 +202,8 @@ function compactMessagesForBudget(messages, opts = {}) {
   if (!over()) return out;
 
   // Aggressive pass 2: drop the oldest removable units (an assistant tool call plus
-  // its tool results is one unit) until the estimate fits. Never drop system/pinned
-  // messages or the newest user message.
+  // its tool results is one unit) until the estimate fits. Keep system/pinned
+  // messages, the newest user message, and at least the newest droppable unit.
   let lastUserIdx = -1;
   for (let i = out.length - 1; i >= 0; i -= 1) {
     if (out[i]?.role === "user") { lastUserIdx = i; break; }
@@ -220,13 +223,31 @@ function compactMessagesForBudget(messages, opts = {}) {
     units.push({ idxs, droppable: !fixed });
     i = idxs[idxs.length - 1] + 1;
   }
-  const dropped = new Set();
-  for (const u of units) {
-    if (!u.droppable) continue;
-    if (!over()) break;
-    for (const idx of u.idxs) dropped.add(idx);
+  // Dropping history only helps when the fixed part (system prompt + tools) leaves room.
+  // With an impossibly tiny window, keep the message/tool pairs and just stub them.
+  const fixedTokens = estimateContextTokens([], opts.systemPrompt, opts.tools);
+  if (fixedTokens < targetTokens) {
+    const droppable = units.filter((u) => u.droppable);
+    const protectedUnit = droppable.length ? droppable[droppable.length - 1] : null;
+    const dropped = new Set();
+    for (const u of units) {
+      if (!u.droppable || u === protectedUnit) continue;
+      if (!over()) break;
+      for (const idx of u.idxs) dropped.add(idx);
+    }
+    if (dropped.size) out = out.filter((_, idx) => !dropped.has(idx));
+    if (!over()) return out;
   }
-  if (dropped.size) out = out.filter((_, idx) => !dropped.has(idx));
+
+  // Aggressive pass 3: stub the remaining non-pinned tool results so we fit.
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const m = out[i];
+    if (!m || m.role !== "tool" || m.pinned === true || m.skill || PINNED_TOOLS.has(m.name)) continue;
+    const content = String(m.content ?? m.text ?? "");
+    if (content.length <= 200) continue;
+    const stub = compactStub(m.name, "(old result)", content.length);
+    out[i] = { ...m, content: stub, text: stub };
+  }
   return out;
 }
 

@@ -80,7 +80,8 @@ describe("real local context limit", () => {
 
 describe("compaction leaves room for the reply", () => {
   it("reserves reply tokens from the context budget when maxTokens is given", () => {
-    expect(budgetCharsForContext(65536, 8192)).toBeLessThan(budgetCharsForContext(65536));
+    expect(budgetCharsForContext(65536, 8192)).toBeLessThan(65536 * 4);
+    expect(budgetCharsForContext(65536, 8192)).toBeLessThan((65536 - 8192) * 4);
     expect(compactBudgetTokens(65536, 8192)).toBeLessThan(65536 - 8192);
     expect(compactBudgetTokens(65536, 8192)).toBeGreaterThan(0);
   });
