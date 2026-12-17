@@ -47,7 +47,9 @@ function tierForEntry(entry) {
   if (!entry) return "cloud";
   if (entry.local === true) return "local";
   if (entry.local === false) return "cloud";
-  return isLocalHost(entry.url) ? "local" : "cloud";
+  // Classify by the explicit provider setting only; a localhost URL alone
+  // (e.g. FreeLLMAPI proxy) is NOT enough to call something "local".
+  return "cloud";
 }
 
 function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null } = {}) {

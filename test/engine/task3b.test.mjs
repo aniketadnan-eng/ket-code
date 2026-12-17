@@ -31,6 +31,7 @@ const LOCAL_ENTRY = {
   protocol: "openai",
   model: "qwen4-35b-a3b",
   apiKey: "",
+  local: true,
 };
 const CLOUD_ENTRY = {
   id: "cloud",

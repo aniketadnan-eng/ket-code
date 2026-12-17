@@ -78,6 +78,7 @@ class Keystore {
       apiKeyEnc: entry.apiKey ? this.encrypt(String(entry.apiKey)) : (prev?.apiKeyEnc ?? ""),
       toolMode: ["auto", "native", "text"].includes(entry.toolMode) ? entry.toolMode : "auto",
       supportsTools: entry.supportsTools ?? prev?.supportsTools ?? null,
+      local: entry.local === true ? true : (entry.local === false ? false : (prev?.local ?? null)),
       createdAt: prev?.createdAt ?? Date.now(),
     };
     const i = this.store.entries.findIndex((x) => x.id === id);

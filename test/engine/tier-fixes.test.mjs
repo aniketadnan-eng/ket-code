@@ -52,7 +52,7 @@ describe("Fix 4: accurate tier labels", () => {
     const adapters = createLiveAdapters({
       entries: [
         { id: "one", url: "https://api.example.com/v1", protocol: "openai", model: "cloud-1", apiKey: "k" },
-        { id: "two", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "qwen4-35b-a3b", apiKey: "" },
+        { id: "two", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "qwen4-35b-a3b", apiKey: "", local: true },
       ],
       settings: {},
     });

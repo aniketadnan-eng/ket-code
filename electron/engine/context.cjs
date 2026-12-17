@@ -13,20 +13,9 @@ const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool
 function isLocalContextHost(entry) {
   if (entry && entry.local === true) return true;
   if (entry && entry.local === false) return false;
-  const raw = String(entry?.url || "").trim();
-  if (!raw) return false;
-  try {
-    const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
-    let host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0" || host.endsWith(".local")) return true;
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-    if (!m) return false;
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-  } catch {
-    return false;
-  }
+  // Classify by the explicit provider setting only; a localhost URL alone
+  // (e.g. FreeLLMAPI proxy) is NOT enough to treat it as local context.
+  return false;
 }
 
 /** Per-provider context window in tokens: entry.contextTokens wins, else local 131072 / cloud conservative default. */
