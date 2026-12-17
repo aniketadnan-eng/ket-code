@@ -15,5 +15,6 @@ export default defineConfig({
       "**/*-backup/**",
       "**/ketcode-backups/**",
     ],
+    setupFiles: ["./test/setup-git.cjs"],
   },
 });
