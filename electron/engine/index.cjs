@@ -434,12 +434,15 @@ async function runTurn(opts = {}) {
     logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
     newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
     emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
-    // Cloud must NOT repeat writes/commands already executed by the local worker:
-    // hand it the existing tool calls + results and disable tools so it only finishes.
+    // Cloud must NOT repeat writes/commands already executed by the local worker.
+    // Only when the local worker actually ran tools do we hand over that history and
+    // disable tools so cloud just finishes the answer; otherwise (e.g. offline local)
+    // cloud runs normally with its own tools.
     const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
+    const ranTools = localToolHistory.length > 0;
     tier1 = await runCoreLoop({
       userText: effectiveUserText,
-      history: [...(Array.isArray(history) ? history : []), ...localToolHistory],
+      history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
       mode,
       projectDir,
       fullAccess,
@@ -453,7 +456,7 @@ async function runTurn(opts = {}) {
       skillsCatalog,
       skillBodies,
       eventLog,
-      disableTools: true,
+      disableTools: ranTools,
     });
   }
 
