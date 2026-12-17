@@ -114,7 +114,19 @@ async function runTurn(opts = {}) {
           const configuredModel = e.model ?? (typeof e.tier === "object" ? e.tier.model : undefined) ?? null;
           const event = { kind: "tier", tier, model: configuredModel };
           if (e.responseModel) event.responseModel = e.responseModel;
+          if (e.fallbackFrom) event.fallbackFrom = e.fallbackFrom;
           logEvent(event);
+          // Mirror tier transitions (including fallbacks) into the new event log.
+          try {
+            newLog("tier", {
+              tier,
+              model: configuredModel,
+              ...(e.responseModel ? { responseModel: e.responseModel } : {}),
+              ...(e.fallbackFrom ? { fallbackFrom: e.fallbackFrom } : {}),
+            });
+          } catch {
+            /* never break a turn */
+          }
         }
         if (e.tool && e.tool.state === "done") {
           const r = e.tool.result || {};
@@ -381,6 +393,8 @@ async function runTurn(opts = {}) {
     if (activeTier === "cloud" && typeof callLocal === "function") {
       activeTier = "local";
       fallbackFrom = "cloud";
+      logEvent({ kind: "fallback", from: "cloud", to: "local", reason: String(err?.message || "error") });
+      newLog("fallback", { fallbackFrom: "cloud", from: "cloud", to: "local", reason: String(err?.message || "error") });
       emit({
         tier: "local",
         fallbackFrom: "cloud",
@@ -411,6 +425,7 @@ async function runTurn(opts = {}) {
   // Fallback: if the chosen local worker returned nothing (e.g. unreachable), try cloud.
   if (
     activeTier === "local" &&
+    !signal?.aborted &&
     typeof callModel === "function" &&
     !(tier1?.text || "").trim() &&
     !(tier1?.toolCalls?.length) &&
@@ -418,6 +433,8 @@ async function runTurn(opts = {}) {
   ) {
     activeTier = "cloud";
     fallbackFrom = "local";
+    logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
+    newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
     emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
     tier1 = await runCoreLoop({
       userText: effectiveUserText,
