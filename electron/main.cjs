@@ -39,6 +39,7 @@ function initStores(dir) {
   const { SessionStore } = require("./sessions.cjs");
   const { RoutineStore } = require("./routine.cjs");
   const { AlertStore } = require("./alerts.cjs");
+  const { CronStore } = require("./cron.cjs");
   const { StudyStore } = getStudy();
   const { SafeState } = require("./safestate.cjs");
   const { NotificationQueue, withQuietRetry } = require("./notify.cjs");
@@ -54,6 +55,7 @@ function initStores(dir) {
   const sessions = new SessionStore(dir);
   const routine = new RoutineStore(dir);
   const alerts = new AlertStore(dir, { settings });
+  const cron = new CronStore(dir);
   const memory = new Memory(dir);
   const selfimprove = new SelfImprove({ appPath: app.getAppPath(), userData: dir, rendererVersion: app.getVersion() });
   const usage = new UsageStore(dir);
@@ -84,7 +86,7 @@ function initStores(dir) {
     dedupeMs: (nCfg.dedupeSec ?? 60) * 1000,
     log: (e) => { try { ketlog.logEvent(dir, e); } catch { /* logging must never break delivery */ } },
   });
-  return { dir, settings, keystore, sessions, routine, alerts, memory, selfimprove, usage, checkpoints, webConsult, webPool, selfreview, study, safe, notify, withQuietRetry, ketlog };
+  return { dir, settings, keystore, sessions, routine, alerts, cron, memory, selfimprove, usage, checkpoints, webConsult, webPool, selfreview, study, safe, notify, withQuietRetry, ketlog };
 }
 
 /** One hidden, persistent-session browser window for driving the web AI chats. */
@@ -733,6 +735,27 @@ else {
       if (s.total >= 2) stores.notify.flushSuppressed((sum) => deliverCardNow({ kind: "summary", title: "Ket kept it quiet", body: `Held back ${sum.total} duplicate notification${sum.total > 1 ? "s" : ""} so you are not spammed${sum.rows?.length ? ":\n" + sum.rows.slice(-3).map((r) => `• ${r.title} (x${r.count + 1})`).join("\n") : ""}.`, atMs: Date.now() }));
     }); }, 5000).unref();
     setInterval(() => { bg("session purge", () => stores.sessions.purgeExpired()); }, 60000).unref();
+    // Nightly self-review job: writes one short suggestion note; it never edits code.
+    // A missed night fires once on the next tick (run_once policy).
+    const { ensureNightlySelfReview, nextNightlyAt } = require("./cron.cjs");
+    try { ensureNightlySelfReview(stores.cron, { hour: 3 }); } catch { /* best effort */ }
+    const tickCron = () => bg("cron tick", () => {
+      const fired = stores.cron.tick();
+      for (const f of fired) {
+        const job = f?.job;
+        if (!job?.id) continue;
+        try { stores.cron.reschedule(job.id, nextNightlyAt(Date.now(), 3)); } catch { /* next tick retries */ }
+        if (job.payload?.kind !== "nightly_self_review") continue;
+        Promise.resolve(stores.selfreview.runNightly({
+          pool: stores.webPool,
+          onNote: (m) => { try { stores.ketlog.logEvent(stores.dir, { kind: "selfreview:nightly-note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
+        })).then((r) => {
+          try { stores.ketlog.logEvent(stores.dir, { kind: r?.ok ? "selfreview:nightly-ok" : "selfreview:nightly-failed", text: String(r?.error ?? r?.id ?? "note").slice(0, 300) }); } catch { /* log only */ }
+        }).catch(() => { /* next night */ });
+      }
+    });
+    tickCron();
+    setInterval(tickCron, 60000).unref();
     setInterval(() => { bg("routine tick", () => tickTaskAlerts()); }, 5000).unref();
 
     // V5.14.3 Phase 3: safe-state snapshot at boot (once a day) — the one-click
@@ -1146,6 +1169,8 @@ function registerIpc() {
   ipcMain.handle("webpool:signIn", (_e, { id }) => { const r = stores.webPool.signInRequested(id); stores.webConsult.showForLogin(id); return r; });
   // V5.14.4: self review — Ket sends itself to a web AI for a review + tweaks
   ipcMain.handle("selfreview:status", () => stores.selfreview.status());
+  ipcMain.handle("selfreview:notes", () => stores.selfreview.notes());
+  ipcMain.handle("selfreview:noteDelete", (_e, { id } = {}) => ({ ok: stores.selfreview.deleteNote(id) }));
   ipcMain.handle("selfreview:run", async (_e, { service, focus } = {}) => {
     const r = await stores.selfreview.run({
       pool: stores.webPool, serviceId: service ?? null, focus: String(focus ?? ""),

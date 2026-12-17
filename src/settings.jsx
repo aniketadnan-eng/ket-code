@@ -18,6 +18,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [selfReviewBusy, setSelfReviewBusy] = useState(false); // V5.14.4: web-AI self review
   const [selfReviewId, setSelfReviewId] = useState(null);
   const [selfReviewInfo, setSelfReviewInfo] = useState("");
+  const [selfReviewNotes, setSelfReviewNotes] = useState([]);
   const [limitMin, setLimitMin] = useState(null); // V5.14.12: the minutes box writes on blur, not on every key
   const [profile, setProfile] = useState(null);
   const [profileDraft, setProfileDraft] = useState("");
@@ -34,6 +35,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
     window.ketcode.app.info().then(setAppInfo);
     window.ketcode.plugins.list().then(setPlugins);
     window.ketcode.safestate?.list?.().then(setSnapshots);
+    window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []));
     const loadVoices = () => setVoices(voiceLib.listVoices());
     loadVoices();
     window.speechSynthesis?.addEventListener?.("voiceschanged", loadVoices);
@@ -305,6 +307,25 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             }}>Apply {selfReviewId ? selfReviewId : ""}</button>
           </Row>
           {selfReviewInfo && <div className="meta" data-testid="selfReviewInfo" style={{ whiteSpace: "pre-wrap" }}>{selfReviewInfo}</div>}
+          <Row label="Nightly suggestion notes" hint="Short notes from the nightly review (3 AM). Ket never edits code here — delete a note when you are done.">
+            <button className="btn" onClick={() => window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []))}>Refresh</button>
+          </Row>
+          {selfReviewNotes.length > 0 ? (
+            <div className="snap-list">
+              {selfReviewNotes.map((n) => (
+                <div key={n.id} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
+                  <div style={{ flex: 1, whiteSpace: "pre-wrap" }}>
+                    <div className="meta">{new Date(n.at).toLocaleString()}{n.service ? ` · ${n.service}` : ""}</div>
+                    <div>{n.text}</div>
+                  </div>
+                  <button className="btn" onClick={async () => {
+                    const r = await window.ketcode.selfreview.deleteNote(n.id);
+                    if (r?.ok) setSelfReviewNotes((list) => list.filter((x) => x.id !== n.id));
+                  }}>Delete</button>
+                </div>
+              ))}
+            </div>
+          ) : <div className="meta" style={{ marginTop: 8 }}>No nightly notes yet.</div>}
         </div>
         <div className="card">
           <h3>Data (all local)</h3>

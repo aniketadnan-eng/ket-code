@@ -172,6 +172,13 @@ function listAppFiles(appPath) {
 }
 
 /** Writes the outbound zip of Ket's own source (the artifact of what was sent). */
+function serviceName(id) {
+  if (id === "zai") return "Z.ai (web)";
+  if (id === "chatgpt") return "ChatGPT (web)";
+  if (id === "gemini") return "Gemini (web)";
+  return id || "";
+}
+
 function packageSelf(appPath, outDir, { now = Date.now } = {}) {
   const files = listAppFiles(appPath);
   const manifest = [
@@ -259,6 +266,35 @@ function buildReviewPrompt({ sources, omitted = [], focus = "", fileCount, zipBy
   return lines.join("\n");
 }
 
+/** Short suggestion note: drop fenced code blocks (never code) and cap the length. */
+function sanitizeNoteText(text, maxChars = 1600) {
+  const cleaned = String(text ?? "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+}
+
+/** Prompt for the nightly review: suggestions only, no file edits, no code blocks. */
+function buildNightlyPrompt({ sources, omitted = [], focus = "", fileCount, zipBytes, zipAttached = false }) {
+  const lines = [
+    "Hi! Please do a short nightly review of my app below.",
+    "",
+    "Give me up to 5 short suggestions in plain words.",
+    "Do not edit any files. Do not send changed files or code blocks.",
+    "Just tell me what is worth a look and why.",
+  ];
+  if (zipAttached) lines.push("", "I attached the source as a zip too; the files below are complete on their own.");
+  if (focus) lines.push("", `What I'd most like you to look at: ${String(focus).trim()}`);
+  lines.push("", `Here are ${sources.length} files (of ${fileCount} in the app, ${Math.round(zipBytes / 1024)} KB zipped):`);
+  for (const s of sources) lines.push("", `--- ${s.rel} (${s.lines} lines) ---`, s.text);
+  if (omitted.length) lines.push("", `(not pasted: ${omitted.join(", ")})`);
+  lines.push("", "Reply with the short suggestion note only. Thank you!");
+  return lines.join("\n");
+}
+
 // ---- the small-tweak guard (a review tweaks, it never rewrites) ---------------------------
 function assertSmallTweak(currentTexts, parsed, { maxFiles = 12, maxLinesPerFile = 400, maxTotalLines = 800, maxRatio = 0.6, smallFileLines = 25 } = {}) {
   const known = new Set(Object.keys(currentTexts));
@@ -301,6 +337,83 @@ class SelfReview {
     this.workRoot = path.join(dataDir, "selfreview", "work");
     this.rollbackDir = path.join(dataDir, "selfreview", "rollback");
     this.jobsDir = path.join(dataDir, "selfreview", "jobs");
+    this.notesDir = path.join(dataDir, "selfreview", "notes");
+  }
+
+  /** Nightly self-review: writes a short suggestion note the user can delete. It NEVER edits code. */
+  async runNightly({
+    pool = null, serviceId = null, serviceOrder = ["zai", "chatgpt", "gemini"], focus = "", onNote = () => {},
+    timeoutMs = 600000, loginWaitMs = 300000, maxChars = 150000, maxAnswerChars = 100000,
+    sendZip = true, now = this.now, maxNoteChars = 1600,
+  } = {}) {
+    const t0 = now();
+    try {
+      if (!pool) return { ok: false, error: "Web pool unavailable in this build." };
+      if (pool.constructor?.name !== "WebPool" && typeof pool.askCode !== "function" && typeof pool.askText !== "function") {
+        return { ok: false, error: "Web pool unavailable in this build." };
+      }
+      const pack = packageSelf(this.appPath, this.outDir, { now });
+      const { parts, omitted } = inlineSources(pack.files, this.appPath, { focus });
+      if (!parts.length) return { ok: false, error: "No readable source files found to review." };
+      const zipName = path.basename(pack.zip);
+      const zipAttachable = sendZip !== false && pack.bytes <= 6 * 1024 * 1024;
+      const zipFile = zipAttachable ? { name: zipName, mime: "application/zip", b64: fs.readFileSync(pack.zip).toString("base64") } : null;
+      const prompt = buildNightlyPrompt({ sources: parts, omitted, focus, fileCount: pack.files.length, zipBytes: pack.bytes, zipAttached: Boolean(zipFile) });
+      const ask = typeof pool.askCode === "function" ? pool.askCode.bind(pool) : pool.askText.bind(pool);
+      const askOpts = { visible: false, timeoutMs, loginWaitMs, maxChars, maxAnswerChars, attachments: zipFile ? [zipFile] : [] };
+      const eligible = (id) => (typeof pool.isEligible === "function" ? pool.isEligible(id, "code") : true);
+      let r = null;
+      let lastFail = null;
+      if (serviceId) {
+        r = await ask(prompt, { ...askOpts, prefer: serviceId });
+      } else {
+        for (const svcId of (Array.isArray(serviceOrder) && serviceOrder.length ? serviceOrder : ["zai", "chatgpt", "gemini"])) {
+          if (!eligible(svcId)) continue;
+          const attempt = await ask(prompt, { ...askOpts, prefer: svcId });
+          if (attempt && attempt.ok) { r = attempt; break; }
+          lastFail = attempt;
+          if (attempt?.needsLogin || attempt?.captcha) onNote(`${svcId} needs you (sign-in / CAPTCHA) — skipped the nightly note.`);
+        }
+      }
+      if (!r || !r.ok) {
+        return { ok: false, error: lastFail?.reason || r?.reason || "no web AI answered the nightly review", service: r?.service ?? lastFail?.service ?? null };
+      }
+      const text = sanitizeNoteText(r.answer ?? r.text ?? "", maxNoteChars);
+      if (!text) return { ok: false, error: "the web AI sent an empty note" };
+      const id = `n-${t0.toString(36)}`;
+      const note = { id, at: t0, service: r.service ?? serviceName(serviceId) ?? "web AI", text };
+      writeJsonAtomic(path.join(this.notesDir, `${id}.json`), note);
+      onNote(`Nightly suggestion note saved (${text.length} chars) — nothing was edited.`);
+      return { ok: true, id, note, service: note.service };
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) };
+    }
+  }
+
+  /** All nightly suggestion notes, newest first. */
+  notes() {
+    const out = [];
+    try {
+      for (const f of fs.readdirSync(this.notesDir).filter((x) => x.endsWith(".json"))) {
+        const n = readJson(path.join(this.notesDir, f), null);
+        if (n && n.id) out.push({ id: n.id, at: n.at, service: n.service ?? "", text: String(n.text ?? "") });
+      }
+    } catch { /* no notes yet */ }
+    return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  }
+
+  /** Deletes one nightly note. */
+  deleteNote(id) {
+    const safeId = String(id ?? "").trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(safeId)) return false;
+    const file = path.join(this.notesDir, `${safeId}.json`);
+    try {
+      if (!fs.existsSync(file)) return false;
+      fs.unlinkSync(file);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   jobFile(id) { return path.join(this.jobsDir, `${id}.json`); }

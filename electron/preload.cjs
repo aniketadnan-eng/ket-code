@@ -170,6 +170,8 @@ contextBridge.exposeInMainWorld("ketcode", {
     run: (service, focus) => ipcRenderer.invoke("selfreview:run", { service, focus }),
     apply: (id) => ipcRenderer.invoke("selfreview:apply", { id }),
     rollback: (id) => ipcRenderer.invoke("selfreview:rollback", { id }),
+    notes: () => ipcRenderer.invoke("selfreview:notes"),
+    deleteNote: (id) => ipcRenderer.invoke("selfreview:noteDelete", { id }),
   },
   webgen: {
     diff: (stagingDir, projectDir) => ipcRenderer.invoke("webgen:diff", { stagingDir, projectDir }),
