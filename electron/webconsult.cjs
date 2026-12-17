@@ -1485,7 +1485,7 @@ class WebConsult {
       // PATCH 22: a saved ChatGPT chat is resumed (same conversation all session long)
       const resumeActive = Boolean(resumeUrl) && svc.id === "chatgpt";
       this.ketLog("RESUME active=" + resumeActive + " url=" + (resumeActive ? resumeUrl : "none"));
-      let wasSame = false; try { wasSame = resumeActive && Boolean(this.win) && sameChatPage(this.win.webContents.getURL(), resumeUrl); } catch { /* window gone */ } const win = await this.ensureWindow(svc.url, resumeActive ? resumeUrl : ""); if (wasSame) { this.ketLog("RELOAD resumed chat, same page"); await loadWithTimeout(win, resumeUrl); }
+      const win = await this.ensureWindow(svc.url, resumeActive ? resumeUrl : "");
       const wc = win.webContents;
       // V5.14: keep newlines (a flattened code spec destroys fenced files); only strip \r
       // V5.14.12: a cut prompt says so, inside the budget (the marker never pushes it over maxChars)
