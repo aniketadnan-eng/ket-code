@@ -107,8 +107,30 @@ const ENGINE_TOOL_DEFS = [
         entry: { type: "string", description: "Profile entry text (for add/update)" },
         index: { type: "integer", description: "0-based entry index (for update/delete)" },
         match: { type: "string", description: "Text to match an entry (for update/delete)" },
+        confirm_sensitive: { type: "boolean", description: "Set true only after the user agrees to save a sensitive personal entry" },
       },
       required: ["action"],
+    },
+  },
+  {
+    name: "memory_write",
+    description: "Save a durable fact about the user, their projects or preferences to long-term memory. Never store keys, passwords, tokens or file contents. Ask the user before saving sensitive personal things (health, money, IDs), then call again with confirm_sensitive: true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: { type: "string", description: "Short topic/key" },
+        value: { type: "string", description: "The fact to remember" },
+        confirm_sensitive: { type: "boolean", description: "Set true only after the user agrees to save a sensitive personal fact" },
+      },
+      required: ["key", "value"],
+    },
+  },
+  {
+    name: "memory_read",
+    description: "Read saved long-term facts. Omit key to list all remembered facts.",
+    inputSchema: {
+      type: "object",
+      properties: { key: { type: "string", description: "Optional key to read" } },
     },
   },
   {

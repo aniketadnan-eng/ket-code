@@ -8,8 +8,8 @@
  * unless `fullAccess` is explicitly `true`.
  */
 
-const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files", "task_plan", "load_skill", "search_chats", "web_consult", "spawn_subagents", "spawn_subagent"]);
-const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile"]);
+const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files", "task_plan", "load_skill", "search_chats", "memory_read", "web_consult", "spawn_subagents", "spawn_subagent"]);
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [
   /\brm\s+(-[rf]+\s+|\/)/i,

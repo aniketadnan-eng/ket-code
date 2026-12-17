@@ -269,11 +269,40 @@ async function runTurn(opts = {}) {
       const dir = opts.dataDir || ctx?.dataDir || dataDir || null;
       const action = String(args?.action || "view").toLowerCase();
       if (action === "view" || action === "list") return memory.readProfile({ dataDir: dir });
-      if (action === "add") return memory.addProfileEntry(args?.entry, { dataDir: dir });
-      if (action === "update") return memory.updateProfileEntry(args?.index ?? args?.match, args?.entry, { dataDir: dir });
+      const confirmSensitive = args?.confirm_sensitive === true;
+      if (action === "add") return memory.addProfileEntry(args?.entry, { dataDir: dir, confirmSensitive });
+      if (action === "update") return memory.updateProfileEntry(args?.index ?? args?.match, args?.entry, { dataDir: dir, confirmSensitive });
       if (action === "delete") return memory.deleteProfileEntry(args?.index ?? args?.match, { dataDir: dir });
       if (action === "clear") return memory.clearProfile({ dataDir: dir });
       return { ok: false, error: `Unknown memory_profile action: ${action}` };
+    },
+    memory_write: async (args) => {
+      const memory = require("./memory.cjs");
+      const key = String(args?.key ?? "").trim();
+      const value = String(args?.value ?? "").trim();
+      if (!key || !value) return { ok: false, error: "key and value are required" };
+      const safety = memory.validateMemoryContent(`${key}: ${value}`);
+      if (!safety.ok) return safety;
+      if (memory.detectSensitivePersonal(`${key}: ${value}`) && args?.confirm_sensitive !== true) {
+        return memory.sensitiveConfirmation(value);
+      }
+      const store = ctx?.memory;
+      if (!store || typeof store.write !== "function") return { ok: false, error: "Memory store is not available" };
+      try {
+        const res = await store.write(key, value);
+        return res && typeof res === "object" ? res : { ok: true, key };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
+    memory_read: (args) => {
+      const store = ctx?.memory;
+      if (!store || typeof store.read !== "function") return { ok: false, error: "Memory store is not available" };
+      try {
+        return { ok: true, text: store.read(args?.key) };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
     },
     search_chats: (args) =>
       require("./memory.cjs").searchChats(args?.query, {

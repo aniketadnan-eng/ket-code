@@ -74,7 +74,20 @@ const TOOL_SCHEMAS = {
       entry: { type: "string" },
       index: { type: "integer" },
       match: { type: "string" },
+      confirm_sensitive: { type: "boolean" },
     },
+  },
+  memory_write: {
+    required: ["key", "value"],
+    properties: {
+      key: { type: "string" },
+      value: { type: "string" },
+      confirm_sensitive: { type: "boolean" },
+    },
+  },
+  memory_read: {
+    required: [],
+    properties: { key: { type: "string" } },
   },
   search_chats: {
     required: ["query"],
