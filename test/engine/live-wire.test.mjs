@@ -358,7 +358,7 @@ describe("Live wire: coding turn in a temp git repo with checkpoint + rollback",
         expect(JSON.stringify(c.body.messages)).toContain("Update app.js so val is 2");
       }
 
-      expect(events.some((e) => e.tier === "local" && e.model === "m-a")).toBe(true);
+      expect(events.some((e) => e.tier === "cloud" && e.model === "m-a")).toBe(true);
       expect(events.some((e) => e.tool && e.tool.name === "edit_file" && e.tool.state === "done" && e.tool.result.ok === true)).toBe(true);
       const diffEvt = events.find((e) => e.diff);
       expect(diffEvt).toBeTruthy();
