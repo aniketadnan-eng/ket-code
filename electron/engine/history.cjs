@@ -169,8 +169,9 @@ function toolHistoryFromTools(tools) {
   return [{ role: "assistant", text: "", toolCalls: calls }, ...results];
 }
 
-function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false } = {}) {
-  const msgs = (Array.isArray(sessionMsgs) ? sessionMsgs : []).slice(-30);
+function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, keepRecent = 30 } = {}) {
+  const limit = Number.isFinite(keepRecent) && keepRecent > 0 ? Math.floor(keepRecent) : 30;
+  const msgs = (Array.isArray(sessionMsgs) ? sessionMsgs : []).slice(-limit);
   if (!includeToolMessages) {
     return msgs
       .filter((m) => m && m.r !== "tool")

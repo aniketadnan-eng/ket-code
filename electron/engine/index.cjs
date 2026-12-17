@@ -57,7 +57,8 @@ function summarizeToolArgs(args) {
 async function runTurn(opts = {}) {
   const userText = String(opts.userText ?? opts.prompt ?? opts.message ?? opts.userMessage ?? "");
   const {
-    history = [],
+    history: rawHistory = [],
+    convSummary = "",
     mode = "ask",
     entries = [],
     settings,
@@ -238,6 +239,9 @@ async function runTurn(opts = {}) {
   }));
 
   // Tier 0: Intent Gate
+  // Per-chat summary: loaded on reopen and kept through compaction as a pinned system message.
+  const history = require("./memory.cjs").withSummary(rawHistory, convSummary);
+
   const route = await classifyIntent({
     userText: effectiveUserText,
     hasHistory: history.length > 0 || selectedSkills.length > 0,

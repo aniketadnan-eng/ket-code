@@ -301,7 +301,11 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // providers.cjs drops them defensively too.
   const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
   const history = useV2
-    ? require("./engine/history.cjs").buildHistoryFromSession(session?.msgs ?? [], { includeToolMessages: true })
+    ? require("./engine/memory.cjs").buildHistoryFromSessionWithSummary(session?.msgs ?? [], {
+        summary: session?.summary ?? "",
+        includeToolMessages: true,
+        keepRecent: 24,
+      })
     : (session?.msgs ?? []).slice(-30)
         .filter((m) => m.r !== "tool")
         .filter((m) => m.r !== "b" || String(m.text ?? "").trim().length > 0)
@@ -350,7 +354,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     }
     if (chatSession.updated) { try { stores.sessions.setChatUrl(sessionId, chatSession.updated); } catch { /* best effort */ } } // PATCH 22
     try { stores.sessions.flush(); } catch { /* crash-safe: persist pending session writes */ }
-    try { require("./summarize.cjs").maybeSummarize({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ }
+    try { require("./engine/memory.cjs").updateChatSummaryInBackground({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ }
   }
 }
 
