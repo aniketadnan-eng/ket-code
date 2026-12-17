@@ -31,11 +31,24 @@ class Keystore {
     this.file = path.join(dir, "models.json");
     this.safe = safe;
     this.store = this.load();
+    this.migrateLocal();
   }
   load() {
     const s = readJson(this.file, { entries: [] });
     if (!s || !Array.isArray(s.entries)) return { entries: [] };
     return { entries: s.entries };
+  }
+  /** Migrate legacy entries (no explicit `local`) so qwen stays local and
+   *  localhost proxies (FreeLLMAPI) stay cloud, without manual file edits. */
+  migrateLocal() {
+    let changed = false;
+    for (const e of this.store.entries) {
+      if (!e || e.local === true || e.local === false) continue;
+      const local = isLegacyLocal(e);
+      e.local = local ? true : false;
+      changed = true;
+    }
+    if (changed) this.persist();
   }
   persist() { writeJsonAtomic(this.file, this.store); }
   get encryptionAvailable() { return !!this.safe?.isEncryptionAvailable(); }
@@ -97,4 +110,20 @@ class Keystore {
   }
 }
 
-module.exports = { Keystore, PROTOCOLS, TYPES, memorySafe };
+function isLegacyLocal(entry) {
+  if (!entry) return false;
+  try {
+    const raw = String(entry.url || "").trim();
+    if (raw) {
+      const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
+      if (String(u.port) === "8080") return true;
+    }
+  } catch {}
+  const name = String(entry.name || "").toLowerCase();
+  if (name === "qwen" || name.includes("qwen")) return true;
+  const model = String(entry.model || "").toLowerCase();
+  if (model.includes("swift-qwen") || model.includes("qwen4")) return true;
+  return false;
+}
+
+module.exports = { Keystore, PROTOCOLS, TYPES, memorySafe, isLegacyLocal };

@@ -106,3 +106,13 @@ describe("Fix 4: accurate tier labels", () => {
     expect(events.some((e) => e.tier === "frontier" && e.model === "gemini")).toBe(true);
   });
 });
+
+describe("Legacy saved entries (no explicit local field)", () => {
+  it("qwen (port 8080) is local; FreeLLMAPI (localhost proxy) is cloud", () => {
+    const { tierForEntry } = require("../../electron/engine/adapters.cjs");
+    const qwen = { name: "qwen", url: "http://127.0.0.1:8080//v1", model: "swift-qwen4-35b-a3b-gsq-rco-iq3_xxs", local: null };
+    const free = { name: "FreeLLMAPI", url: "http://127.0.0.1:31415/v1/chat/completions", model: "auto:faster", local: undefined };
+    expect(tierForEntry(qwen)).toBe("local");
+    expect(tierForEntry(free)).toBe("cloud");
+  });
+});

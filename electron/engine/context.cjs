@@ -11,10 +11,21 @@ const CHARS_PER_TOKEN = 4;
 const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool schemas
 
 function isLocalContextHost(entry) {
-  if (entry && entry.local === true) return true;
-  if (entry && entry.local === false) return false;
-  // Classify by the explicit provider setting only; a localhost URL alone
-  // (e.g. FreeLLMAPI proxy) is NOT enough to treat it as local context.
+  if (!entry) return false;
+  if (entry.local === true) return true;
+  if (entry.local === false) return false;
+  // Legacy entries: infer (must match adapters.isLocalEntry).
+  try {
+    const raw = String(entry.url || "").trim();
+    if (raw) {
+      const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
+      if (String(u.port) === "8080") return true;
+    }
+  } catch {}
+  const name = String(entry.name || "").toLowerCase();
+  if (name === "qwen" || name.includes("qwen")) return true;
+  const model = String(entry.model || "").toLowerCase();
+  if (model.includes("swift-qwen") || model.includes("qwen4")) return true;
   return false;
 }
 
