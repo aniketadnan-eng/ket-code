@@ -338,14 +338,30 @@ function parseTextToolCalls(text) {
 /** djb2 hash of a string (text-loop guard). */
 function hashText(t) { let h = 5381; for (let i = 0; i < t.length; i += 1) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return h; }
 
+// V5.15: health-aware fallback — remember which models failed recently so the walk
+// skips them instantly (no stall wait), and re-probes them after the cooldown expires.
+const HEALTH = new Map(); // entryId -> { failUntil } (ms epoch); fail = skip until then
+const HEALTH_COOLDOWN_MS = 60_000; // a dead model is retried after 60s
+function healthNote(entryId, ok) {
+  if (ok) HEALTH.set(entryId, {});
+  else HEALTH.set(entryId, { failUntil: Date.now() + HEALTH_COOLDOWN_MS });
+}
+function healthSkip(entryId) { const h = HEALTH.get(entryId); return Boolean(h && h.failUntil && Date.now() < h.failUntil); }
+
 async function callWithFallbacks({ entries, primaryId, cfg, onEvent, signal, timeoutMs, usage, dailyCap, stallMs }) {
   const order = [primaryId, ...(entries.filter((e) => e.id !== primaryId).map((e) => e.id))];
+  // only apply health-skips when a healthy model remains in the walk (never dead-end a turn)
+  const healthyRemaining = order.filter((id) => !healthSkip(id)).length > 1;
   let lastErr;
   // V5.14.6: the walk covers up to 8 models (was 3) — a rate-limited pool must not run
   // out of fallbacks after three tries.
   for (let i = 0; i < Math.min(order.length, 8); i += 1) {
     const entry = entries.find((e) => e.id === order[i]);
     if (!entry) continue;
+    if (healthyRemaining && healthSkip(entry.id)) {
+      onEvent?.({ stage: "Skipping", note: `${entry.name}: known-down, retrying after cooldown` });
+      continue;
+    }
     if (usage && usage.isCapped(entry.id, dailyCap)) {
       onEvent?.({ stage: "Skipping", note: `${entry.name}: daily cap reached (${dailyCap} requests) — trying the next model` });
       continue;
@@ -371,12 +387,15 @@ async function callWithFallbacks({ entries, primaryId, cfg, onEvent, signal, tim
           providers.completeWithFallback({ ...cfg, url: entry.url, protocol: entry.protocol, model: entry.model, apiKey: entry.apiKey }, (ev) => { inner.bump(); onEvent?.(ev); }, { signal: inner.signal, timeoutMs }), onEvent, signal, stallMs);
         // "the model said problem": an empty/garbage reply counts as a failure -> next model
         if (res.empty && !(res.toolCalls ?? []).length) {
+          healthNote(entry.id, false);
           lastErr = new Error(`${entry.name}: returned an empty reply`);
           onEvent?.({ stage: "Skipping", note: `${entry.name}: empty reply — trying the next model` });
           break;
         }
+        healthNote(entry.id, true);
         return res;
       } catch (e) {
+        healthNote(entry.id, false);
         lastErr = e;
         // ONLY the caller's own signal counts as "the user pressed Stop". A watchdog
         // abort (provider went quiet) must fall through and be retried / walked around.

@@ -182,6 +182,9 @@ contextBridge.exposeInMainWorld("ketcode", {
   webimage: {
     get: (id) => ipcRenderer.invoke("webimage:get", { id }),
   },
+  skills: {
+    list: () => ipcRenderer.invoke("skills:list"),
+  },
   plugins: {
     list: () => ipcRenderer.invoke("plugins:list"),
     mcpStart: (name) => ipcRenderer.invoke("mcp:start", name),

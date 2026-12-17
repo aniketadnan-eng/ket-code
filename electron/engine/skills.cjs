@@ -22,6 +22,29 @@ const MAX_CATALOG_SKILLS = 30;
 const MAX_CATALOG_CHARS = 6000;
 const MAX_CATALOG_DESC = 200;
 const VALID_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const DEFAULT_BUNDLED_SKILLS_DIR = path.join(__dirname, "..", "bundled-skills");
+
+/** Hermes skills name Hermes tools. Ket maps them to its own tools when it loads a skill. */
+const KET_TOOL_MAP = [
+  "--- Ket tool map (skills come from Hermes; use Ket tool names instead) ---",
+  "- terminal / shell / execute_code -> run_command",
+  "- patch / Edit -> edit_file (exact unique old_string -> new_string)",
+  "- read_file / Read -> read_file; write_file / Write -> write_file",
+  "- search_files / Grep / Glob -> grep or list_dir",
+  "- delegate_task / subagent -> spawn_subagents",
+  "- web_search / web_extract -> web_consult",
+  "- memory -> memory_write, memory_read, memory_profile",
+  "- session_search -> search_chats",
+  "- todo -> task_plan",
+  "- browser_exec, cronjob, vision_analyze, image_generate, text_to_speech, send_message: not available in Ket. Use the closest Ket tool or tell the user what you cannot do.",
+].join("\n");
+
+function withKetToolMap(body) {
+  const text = String(body ?? "");
+  if (!text) return KET_TOOL_MAP;
+  if (text.includes("--- Ket tool map")) return text;
+  return text + "\n\n" + KET_TOOL_MAP;
+}
 
 function normalizeNewlines(text) {
   return String(text ?? "")
@@ -85,6 +108,24 @@ function parseFrontmatter(raw) {
   return { hasFrontmatter: true, data, body };
 }
 
+/** Pull tag words out of the raw frontmatter (top-level `tags` or nested tags such as metadata.hermes.tags). */
+function extractTags(raw) {
+  const lines = normalizeNewlines(raw).split("\n");
+  if (!lines.length || lines[0].trim() !== "---") return [];
+  const tags = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i].trim() === "---") break;
+    const m = /^\s*tags\s*:\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    const rawVal = m[1].trim().replace(/^\[|\]$/g, "");
+    for (const part of rawVal.split(",")) {
+      const tag = unquote(part).trim();
+      if (tag && !tags.includes(tag)) tags.push(tag);
+    }
+  }
+  return tags.slice(0, 20);
+}
+
 /**
  * Parse one SKILL.md document. Never throws.
  * Returns { ok: true, skill } or { ok: false, error }.
@@ -113,6 +154,7 @@ function parseSkill(raw, { folderName = "", dir = "", file = "", source = "perso
       name,
       description,
       body: parsed.body,
+      tags: extractTags(raw),
       dir,
       file,
       source,
@@ -147,24 +189,34 @@ function listHelperFiles(dir) {
 }
 
 function scanRoot(rootDir, source, byName, warn) {
+  scanCategory(rootDir, source, byName, warn, "", 0);
+}
+
+function scanCategory(dir, source, byName, warn, category, depth) {
   let entries;
   try {
-    entries = fs.readdirSync(rootDir, { withFileTypes: true });
+    entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
     return;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const d of entries) {
     if (!d.isDirectory()) continue;
-    const folder = path.join(rootDir, d.name);
+    const folder = path.join(dir, d.name);
     const file = path.join(folder, SKILL_FILE);
     let raw;
+    let readFailed = false;
     try {
       raw = fs.readFileSync(file, "utf8");
     } catch (err) {
-      if (err && err.code !== "ENOENT") {
+      readFailed = true;
+      if (err && err.code !== "ENOENT" && err.code !== "EISDIR") {
         warn(`[skills] skip ${file}: ${err.message || err}`);
       }
+    }
+    if (readFailed) {
+      // Category folder: skills/<category>/<skill>/SKILL.md (one extra level).
+      if (depth < 1) scanCategory(folder, source, byName, warn, category || d.name, depth + 1);
       continue;
     }
     const parsed = parseSkill(raw, { folderName: d.name, dir: folder, file, source });
@@ -172,15 +224,66 @@ function scanRoot(rootDir, source, byName, warn) {
       warn(`[skills] skip ${file}: ${parsed.error}`);
       continue;
     }
-    byName.set(parsed.skill.name, { ...parsed.skill, helperFiles: listHelperFiles(folder) });
+    byName.set(parsed.skill.name, {
+      ...parsed.skill,
+      category: category || "",
+      helperFiles: listHelperFiles(folder),
+    });
   }
+}
+
+/** Turn the skills settings directory into a real folder path. Empty = ~/.ketcode/skills. */
+function resolveSkillsDir(directory, homeDir = os.homedir()) {
+  const raw = String(directory ?? "").trim();
+  if (!raw) return path.join(homeDir || "", ".ketcode", "skills");
+  if (raw === "~") return homeDir || "";
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(homeDir || "", raw.slice(2));
+  return path.resolve(raw);
+}
+
+/** Copy the bundled skills into the personal skills folder. Never overwrites a skill the user has. */
+function ensureBundledSkills({ skillsDir, sourceDir = DEFAULT_BUNDLED_SKILLS_DIR, onWarning } = {}) {
+  const warn = typeof onWarning === "function" ? onWarning : () => {};
+  const copied = [];
+  const skipped = [];
+  if (!skillsDir) return { copied, skipped };
+  let entries;
+  try {
+    entries = fs.readdirSync(sourceDir, { withFileTypes: true });
+  } catch {
+    return { copied, skipped };
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  try {
+    fs.mkdirSync(skillsDir, { recursive: true });
+  } catch (err) {
+    warn(`[skills] cannot create ${skillsDir}: ${err.message || err}`);
+    return { copied, skipped };
+  }
+  for (const d of entries) {
+    if (!d.isDirectory()) continue;
+    const src = path.join(sourceDir, d.name);
+    if (!fs.existsSync(path.join(src, SKILL_FILE))) continue;
+    const dest = path.join(skillsDir, d.name);
+    if (fs.existsSync(dest)) {
+      skipped.push(d.name);
+      continue;
+    }
+    try {
+      fs.cpSync(src, dest, { recursive: true });
+      copied.push(d.name);
+    } catch (err) {
+      warn(`[skills] cannot copy ${d.name}: ${err.message || err}`);
+    }
+  }
+  return { copied, skipped };
 }
 
 /**
  * Load all skills from personal and workspace folders. Never throws.
  * Workspace skills override personal skills on name clash.
  */
-function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), onWarning } = {}) {
+function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), skillsDir = "", onWarning } = {}) {
   const warn =
     typeof onWarning === "function"
       ? onWarning
@@ -193,7 +296,9 @@ function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), onWarnin
         };
   const workspace = workspaceDir || projectDir || "";
   const byName = new Map();
-  if (homeDir) scanRoot(path.join(homeDir, ".ketcode", "skills"), "personal", byName, warn);
+  if (skillsDir || homeDir) {
+    scanRoot(skillsDir ? resolveSkillsDir(skillsDir, homeDir) : path.join(homeDir, ".ketcode", "skills"), "personal", byName, warn);
+  }
   if (workspace) scanRoot(path.join(workspace, ".ketcode", "skills"), "workspace", byName, warn);
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -259,7 +364,7 @@ function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD } = {
   const out = [];
   for (const skill of Array.isArray(skills) ? skills : []) {
     if (!skill || !skill.name) continue;
-    const skillTokens = tokenize(`${skill.name} ${skill.description || ""}`);
+    const skillTokens = tokenize(`${skill.name} ${skill.description || ""} ${(skill.tags || []).join(" ")}`);
     const matched = [];
     for (const tok of skillTokens) {
       if (userTokens.has(tok)) matched.push(tok);
@@ -293,12 +398,18 @@ function buildSkillLoadResult(skill) {
     description: skill.description,
     body: truncateText(rawBody, MAX_BODY_CHARS),
     truncated: rawBody.length > MAX_BODY_CHARS,
+    toolMap: KET_TOOL_MAP,
     helperFiles: Array.isArray(skill.helperFiles) ? skill.helperFiles.slice() : [],
   };
 }
 
 module.exports = {
   SKILL_FILE,
+  KET_TOOL_MAP,
+  withKetToolMap,
+  DEFAULT_BUNDLED_SKILLS_DIR,
+  resolveSkillsDir,
+  ensureBundledSkills,
   MAX_NAME_CHARS,
   MAX_DESCRIPTION_CHARS,
   MAX_BODY_CHARS,

@@ -41,64 +41,33 @@ export function TaskList({ state, running, collapsed, onPause, onResume, onStop,
     );
   }
 
+  // Hermes-style: compact note with inline progress, not a full bar
+  const runningNow = live.some((w) => w.status === "running");
+  
   return (
-    <div className="taskcard docked" data-testid="tasklist">
+    <div className="taskcard compact-note" data-testid="tasklist">
       <div className="tl-head">
         <span className={`tl-dot tl-${status}`} aria-hidden="true" />
-        <div className="tl-goal" title={state.goal || "Current task"}>{state.goal || "Current task"}</div>
-        <span className={`tl-badge tl-b-${status}`}>{statusLabel(state)}</span>
+        <span className="tl-goal-short" title={state.goal || "Current task"}>
+          {state.goal ? (state.goal.length > 50 ? state.goal.slice(0, 48) + "…" : state.goal) : "Task"}
+        </span>
+        <span className="tl-inline-progress">{p.verified}/{p.total}</span>
         <button className="tl-btn" title="Collapse" onClick={onCollapse}>▴</button>
       </div>
-
-      <div className="tl-progress" title={`${p.verified} of ${p.total} steps verified`}>
-        <div className="tl-bar"><i style={{ width: `${p.pct}%` }} /></div>
-        <span className="tl-count">{p.label}</span>
-      </div>
-
-      {state.note ? <div className="tl-note">{state.note}</div> : null}
-
-      {live.length > 0 ? (
-        <div className="tl-workers" title="Workers running right now">
-          {live.map((w) => (
-            <span key={w.id} className="tl-worker"><i className="tl-spin" />{w.title}</span>
-          ))}
+      
+      {/* Single-line workers indicator */}
+      {runningNow ? (
+        <div className="tl-live-note">
+          {live.slice(0, 3).map((w) => <span key={w.id} className="tl-spin">⚙</span>)}
+          {live.length > 3 ? <span>+{live.length - 3}</span> : null}
         </div>
       ) : null}
-
-      <div className="tl-body">
-        {groups(state).map((g) => (
-          <div key={g.phase} className="tl-group">
-            <div className="tl-phase">{g.phase}</div>
-            {g.steps.map((s) => (
-              <div key={s.id} className="tl-row-wrap">
-                <button
-                  className={`tl-row tl-s-${s.status}`}
-                  onClick={() => setOpenStep(openStep === s.id ? null : s.id)}
-                  aria-expanded={openStep === s.id}
-                >
-                  <span className={`tl-glyph${s.status === "running" ? " spin" : ""}`}>{glyph(s.status)}</span>
-                  <span className="tl-title">{s.title || "Untitled step"}</span>
-                  {Array.isArray(s.files) && s.files.length ? <span className="tl-files-n">{s.files.length}</span> : null}
-                </button>
-                {openStep === s.id && (
-                  <div className="tl-detail">
-                    {s.note ? <div className="tl-err">{s.note}</div> : null}
-                    {Array.isArray(s.files) && s.files.length
-                      ? <div className="tl-pills">{s.files.map((f) => <Pill key={f} file={f} />)}</div>
-                      : <div className="tl-dim">No files recorded for this step.</div>}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-
+      
+      {/* Compact actions */}
       <div className="tl-actions">
-        {canResume(state) && onResume ? <button className="btn tl-act" onClick={onResume}>▶ Resume</button> : null}
-        {running && onPause ? <button className="btn tl-act" onClick={onPause}>⏸ Pause</button> : null}
-        {running && onStop ? <button className="btn tl-act" onClick={onStop}>■ Stop</button> : null}
-        {!running && !canResume(state) ? <span className="tl-dim">Idle</span> : null}
+        {canResume(state) && onResume ? <button className="btn-sm" onClick={onResume}>▶</button> : null}
+        {running && onPause ? <button className="btn-sm" onClick={onPause}>⏸</button> : null}
+        {running && onStop ? <button className="btn-sm" onClick={onStop}>■</button> : null}
       </div>
     </div>
   );

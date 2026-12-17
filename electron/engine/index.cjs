@@ -13,6 +13,8 @@ const { appendEvent } = require("../eventlog.cjs");
 const { createEventLog } = require("./event-log.cjs");
 const {
   loadSkills,
+  resolveSkillsDir,
+  withKetToolMap,
   buildSkillCatalog,
   buildSkillLoadResult,
   matchSkills,
@@ -198,9 +200,16 @@ async function runTurn(opts = {}) {
   const alwaysAllowed = s?.alwaysAllowed || [];
   const effectiveContextTokens = contextTokens ?? contextTokensFor(entries?.[0] || null);
   const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
+  const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
   const skills = Array.isArray(opts.skills)
     ? opts.skills
-    : loadSkills({ workspaceDir: projectDir, homeDir });
+    : skillsCfg.enabled === false
+      ? []
+      : loadSkills({
+          workspaceDir: projectDir,
+          homeDir,
+          skillsDir: skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "",
+        });
   const skillsCatalog = buildSkillCatalog(skills);
   const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
 
@@ -217,9 +226,11 @@ async function runTurn(opts = {}) {
     effectiveUserText = slash.text;
     selectSkill(slash.matched, "slash");
   }
-  for (const match of matchSkills(effectiveUserText, skills)) {
-    if (selectedSkills.length >= MAX_TURN_SKILLS) break;
-    selectSkill(match.skill, "router");
+  if (skillsCfg.autoLoad !== false) {
+    for (const match of matchSkills(effectiveUserText, skills)) {
+      if (selectedSkills.length >= MAX_TURN_SKILLS) break;
+      selectSkill(match.skill, "router");
+    }
   }
   for (const sel of selectedSkills) {
     logEvent({ kind: "skill", skill: sel.skill.name, reason: sel.reason });
@@ -236,7 +247,7 @@ async function runTurn(opts = {}) {
   }
   const skillBodies = selectedSkills.map(({ skill }) => ({
     name: skill.name,
-    body: buildSkillLoadResult(skill).body,
+    body: withKetToolMap(buildSkillLoadResult(skill).body),
   }));
 
   // Tier 0: Intent Gate

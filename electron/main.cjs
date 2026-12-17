@@ -719,6 +719,19 @@ else {
     fs.mkdirSync(dir, { recursive: true });
     stores = initStores(dir);
 
+    // Seed bundled skills into the personal skills folder once. Never overwrites user edits.
+    try {
+      const skCfg = stores.settings.get().skills ?? {};
+      if (skCfg.enabled !== false) {
+        const os = require("node:os");
+        const skMod = require("./engine/skills.cjs");
+        const seeded = skMod.ensureBundledSkills({ skillsDir: skMod.resolveSkillsDir(skCfg.directory, os.homedir()) });
+        if (seeded.copied.length) {
+          stores.ketlog.logEvent(stores.dir, { kind: "skills:seeded", text: seeded.copied.join(", ").slice(0, 300) });
+        }
+      }
+    } catch { /* skills are optional */ }
+
     // renderer override from self-improvement (if healthy)
     const active = stores.selfimprove.activeRenderer();
     state.rendererDir = active.dir;
@@ -1204,6 +1217,28 @@ function registerIpc() {
       const files = walk(root, { maxFiles: 400 }).map((f) => path.relative(root, f).replace(/\\/g, "/")).slice(0, 300);
       return { ok: true, files };
     } catch (e) { return { ok: false, files: [], error: e.message }; }
+  });
+
+  ipcMain.handle("skills:list", () => {
+    try {
+      const skCfg = stores.settings.get().skills ?? {};
+      if (skCfg.enabled === false) return [];
+      const os = require("node:os");
+      const { loadSkills, resolveSkillsDir } = require("./engine/skills.cjs");
+      const homeDir = os.homedir();
+      const projectDir = stores.settings.get().projects.current || app.getAppPath();
+      return loadSkills({
+        workspaceDir: projectDir,
+        homeDir,
+        skillsDir: resolveSkillsDir(skCfg.directory, homeDir),
+      }).map((x) => ({
+        name: x.name,
+        description: x.description,
+        category: x.category || "",
+        source: x.source,
+        tags: x.tags || [],
+      }));
+    } catch { return []; }
   });
 
   // misc

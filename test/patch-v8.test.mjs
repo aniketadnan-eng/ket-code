@@ -262,9 +262,9 @@ describe("V8 fixes (5.14.11): the card in the real app", () => {
 
   it("a step with a missing or null files field cannot crash the card", () => {
     const t = readSrc("src/TaskList.jsx");
-    expect((t.match(/Array\.isArray\(s\.files\) && s\.files\.length/g) ?? []).length).toBe(2);
-    expect(t).not.toMatch(/\{s\.files\.length\s*\?/);
-    expect(t).toContain('"Untitled step"');
+    // compact card has no file pills; assert no unguarded s.files access anywhere
+    expect(t).not.toMatch(/s\.files/);
+    expect(t).toContain('"Task"');
   });
 
   it("the docked card really stacks above the composer (column, same width, not a row)", () => {

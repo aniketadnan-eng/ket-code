@@ -59,6 +59,7 @@ export function App() {
   const [chatTab, setChatTab] = useState(false);
   const [box, setBox] = useState("");
   const [status, setStatus] = useState("Ready");
+  useEffect(() => { if (!box.trim() && boxRef.current) { boxRef.current.style.height = "auto"; } }, [box]);
   const [modal, setModal] = useState(false);
   const [editModel, setEditModel] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -93,6 +94,7 @@ export function App() {
   const orchRunId = useRef("");
   const [undoing, setUndoing] = useState(false);
   const [mention, setMention] = useState(null);   // {query, items}
+  const [palette, setPalette] = useState(null);   // Ctrl+K command palette: {query, index, skills}
   const projectFiles = useRef([]);
   const boxRef = useRef(null);
   const msgsRef = useRef(null);
@@ -167,7 +169,14 @@ export function App() {
         if (showSettings) setShowSettings(false);
         else if (modal) setModal(false);
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("searchInput")?.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => (p ? null : { query: "", index: 0, skills: [] }));
+        window.ketcode.skills?.list?.().then((rows) => {
+          const list = Array.isArray(rows) ? rows : [];
+          setPalette((p) => (p ? { ...p, skills: list } : p));
+        }).catch(() => {});
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); newSession(); }
     };
     window.addEventListener("keydown", onKey);
@@ -395,6 +404,7 @@ export function App() {
       if (ev.done) { setStream((s) => (s && s.turnId === turnId ? null : s)); setTasks((s2) => TL.settleWorkers(s2)); }
       setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, lastEvAt: Date.now() } : s));
       if (ev.stage) setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, stage: ev.stage, note: ev.note ?? s.note } : s));
+      if (ev.skill) setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, skill: ev.skill } : s));
       // V5.14.10: "Compacted Nx" badge — only a real reduction counts, skips do not
       if (ev.stage === "Compacting") {
         const c = TL.parseCompaction(ev.note);
@@ -591,6 +601,31 @@ export function App() {
 
   const m = MODES[mode];
   const filtered = sessionLists[mode].filter((s) => !search || s.title.toLowerCase().includes(search.toLowerCase()));
+
+  // Ctrl+K palette: search chats, or load a skill by inserting /skill-name into the box.
+  const paletteCommands = useMemo(() => {
+    if (!palette) return [];
+    const skills = Array.isArray(palette.skills) ? palette.skills : [];
+    const cmds = [
+      { id: "search", label: "Search chats", hint: "Focus the session search box", run: () => { setPalette(null); setTimeout(() => document.getElementById("searchInput")?.focus(), 0); } },
+      ...skills.map((sk) => ({
+        id: `skill:${sk.name}`,
+        label: `Load skill: ${sk.name}`,
+        hint: sk.description || "",
+        run: () => {
+          setPalette(null);
+          setBox((b) => {
+            const trimmed = b.trimStart();
+            if (trimmed === `/${sk.name}` || trimmed.startsWith(`/${sk.name} `)) return b;
+            return `/${sk.name} ${trimmed}`;
+          });
+          setTimeout(() => boxRef.current?.focus(), 0);
+        },
+      })),
+    ];
+    const q = palette.query.trim().toLowerCase();
+    return cmds.filter((c) => !q || c.label.toLowerCase().includes(q) || String(c.hint).toLowerCase().includes(q)).slice(0, 12);
+  }, [palette]);
 
   // smoke hooks (packaged exe --smoke)
   useEffect(() => { window.ketcode.smoke.onBegin(() => runSmokeAssertions()); }, []);
@@ -828,9 +863,11 @@ export function App() {
                     <textarea id="box" ref={boxRef} rows={1} placeholder={m[2]} value={box}
                       onPaste={(e) => { const fromFiles = [...(e.clipboardData?.files ?? [])]; const fromItems = fromFiles.length ? [] : [...(e.clipboardData?.items ?? [])].filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean); const fs = fromFiles.length ? fromFiles : fromItems; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
                       onChange={(e) => {
-                        setBox(e.target.value);
-                        e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
-                        const m2 = /(?:^|\s)@([^\s@]*)$/.exec(e.target.value);
+                        const val = e.target.value;
+                        setBox(val);
+                        e.target.style.height = "auto";
+                        e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
+                        const m2 = /(?:^|\s)@([^\s@]*)$/.exec(val);
                         if (m2 && mode === 0) {
                           const q = m2[1].toLowerCase();
                           setMention({ query: q, items: projectFiles.current.filter((f) => f.toLowerCase().includes(q)).slice(0, 8) });
@@ -903,6 +940,33 @@ export function App() {
         </section>
       </div>
 
+      {palette && (
+        <div className="palette-back" onClick={() => setPalette(null)}>
+          <div className="palette" onClick={(e) => e.stopPropagation()}>
+            <input autoFocus placeholder="Type a command or skill name…" value={palette.query}
+              onChange={(e) => setPalette((p) => (p ? { ...p, query: e.target.value, index: 0 } : p))}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") { e.preventDefault(); setPalette(null); return; }
+                const list = paletteCommands;
+                if (e.key === "ArrowDown") { e.preventDefault(); setPalette((p) => (p ? { ...p, index: Math.min(Math.max(0, list.length - 1), (p.index || 0) + 1) } : p)); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setPalette((p) => (p ? { ...p, index: Math.max(0, (p.index || 0) - 1) } : p)); return; }
+                if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const pick = list[palette.index || 0] || list[0]; if (pick) pick.run(); }
+              }} />
+            <div className="palette-list">
+              {paletteCommands.length === 0
+                ? <div className="meta" style={{ padding: 10 }}>{palette.skills.length === 0 ? "Loading skills…" : "No matching command."}</div>
+                : paletteCommands.map((c, i) => (
+                  <button key={c.id} className={`palette-item${i === (palette.index || 0) ? " on" : ""}`}
+                    onMouseDown={(e) => { e.preventDefault(); c.run(); }}
+                    onMouseEnter={() => setPalette((p) => (p ? { ...p, index: i } : p))}>
+                    <span className="lbl">{c.label}</span>
+                    {c.hint ? <span className="meta">{c.hint}</span> : null}
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
       {modal && <ModelDialog models={models} edit={editModel} onClose={() => setModal(false)} onSaved={refreshModels} />}
       <div className="toasts">
         {toasts.map((t) => (
@@ -953,6 +1017,7 @@ export function LiveThink({ stream }) {
       <div className="think">
         <span className="orb"></span>
         <span className="word">{thinkLabel(stream)}</span>
+        {stream?.skill ? <span className="skill-chip" title="Active skill for this turn">skill: {stream.skill}</span> : null}
         <span className="el">{Math.round((Date.now() - (stream?.t0 ?? Date.now())) / 1000)}s</span>
       </div>
       {stream?.note ? <div className="steps">{stream.note}</div> : null}

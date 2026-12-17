@@ -81,6 +81,12 @@ const DEFAULTS_SPEC = {
     workApps: S("strArr", []),
   },
   window: { closeToTray: S("bool", true), startAtLogin: S("bool", false) },
+  // Hermes-style SKILL.md skills: enabled, custom folder (empty = ~/.ketcode/skills), keyword auto-load
+  skills: {
+    enabled: S("bool", true),
+    directory: S("str", ""),
+    autoLoad: S("bool", true),
+  },
   agents: {
     enabled: S("bool", true),
     

@@ -12,6 +12,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [routineCfg, setRoutineCfg] = useState(null);
   const [appInfo, setAppInfo] = useState(null);
   const [plugins, setPlugins] = useState([]);
+  const [skillsList, setSkillsList] = useState([]);
   const [voices, setVoices] = useState([]);
   const [voiceBusy, setVoiceBusy] = useState(null);   // the STT model download progress
   const [snapshots, setSnapshots] = useState([]);     // V5.14.3: safe-state snapshots
@@ -34,6 +35,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
     window.ketcode.routine.configGet().then(setRoutineCfg);
     window.ketcode.app.info().then(setAppInfo);
     window.ketcode.plugins.list().then(setPlugins);
+    window.ketcode.skills?.list?.().then((s) => setSkillsList(Array.isArray(s) ? s : []));
     window.ketcode.safestate?.list?.().then(setSnapshots);
     window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []));
     const loadVoices = () => setVoices(voiceLib.listVoices());
@@ -124,6 +126,33 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
                 if (raw !== null && raw !== "" && Number.isFinite(v) && v >= 0) patchKey("pipeline.turnTimeoutMs", minutesToMs(v));
               }} />
           </Row>
+        </div>
+      )}
+
+      {page === "Agent" && settings && (
+        <div className="card">
+          <h3>Skills</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Hermes-style SKILL.md instruction packs. Personal skills live in the skills folder; workspace skills in &lt;project&gt;/.ketcode/skills override them. Skills are instructions only — they never change code or permissions.</div>
+          <Row label="Enable skills" hint="Show the skill catalog and allow load_skill and /skill-name">
+            <Switch on={settings.skills?.enabled !== false} onChange={(v) => patchKey("skills.enabled", v)} />
+          </Row>
+          <Row label="Auto-load by keywords" hint="Load up to 2 skills when your message matches their keywords. Off = only /skill-name or load_skill.">
+            <Switch on={settings.skills?.autoLoad !== false} onChange={(v) => patchKey("skills.autoLoad", v)} />
+          </Row>
+          <Row label="Skills folder" hint="Empty = ~/.ketcode/skills">
+            <input type="text" defaultValue={settings.skills?.directory ?? ""} style={{ minWidth: 260 }}
+              onBlur={(e) => { if ((e.target.value ?? "") !== (settings.skills?.directory ?? "")) patchKey("skills.directory", e.target.value.trim()); }} />
+          </Row>
+          {skillsList.length === 0 ? <div className="meta">No skills loaded.</div> : (
+            <div className="snap-list">
+              {skillsList.map((sk) => (
+                <div key={sk.name} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
+                  <span className="nm">/{sk.name}</span>
+                  <span className="meta" style={{ flex: 1 }}>{sk.description}{sk.category ? ` · ${sk.category}` : ""}{sk.source === "workspace" ? " · workspace" : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
