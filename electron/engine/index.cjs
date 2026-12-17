@@ -408,6 +408,36 @@ async function runTurn(opts = {}) {
     }
   }
 
+  // Fallback: if the chosen local worker returned nothing (e.g. unreachable), try cloud.
+  if (
+    activeTier === "local" &&
+    typeof callModel === "function" &&
+    !(tier1?.text || "").trim() &&
+    !(tier1?.toolCalls?.length) &&
+    !(tier1?.toolResults?.length)
+  ) {
+    activeTier = "cloud";
+    fallbackFrom = "local";
+    emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
+    tier1 = await runCoreLoop({
+      userText: effectiveUserText,
+      history,
+      mode,
+      projectDir,
+      fullAccess,
+      gateway,
+      callModel,
+      onEvent: emit,
+      signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      contextTokens: effectiveContextTokens,
+      skillsCatalog,
+      skillBodies,
+      eventLog,
+    });
+  }
+
   if (
     activeTier === "cloud" &&
     roleDecision.backgroundReview &&

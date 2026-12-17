@@ -654,7 +654,7 @@ async function runSmoke() {
     try { session = stores.sessions.create({ mode: 0, title: "smoke" }); } catch (e) { failures.push("session: " + e.message); }
     if (session) {
       try {
-        const r = await runChatTurn({ sender: { send: () => {} } }, { sessionId: session.id, text: "hi", modelId });
+        const r = await runChatTurn({ sender: { send: () => {} } }, { sessionId: session.id, text: "Reply with the single word: pong", modelId });
         const reply = String(r && r.text ? r.text : "").trim();
         if (!reply) failures.push("empty reply");
         else process.stdout.write("SMOKE REPLY: " + reply.slice(0, 200) + "\n");
