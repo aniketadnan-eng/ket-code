@@ -57,6 +57,25 @@ describe("renderer session isolation", () => {
     expect(live.get("chat-1")).toBeUndefined();
   });
 
+  it("a new turn's seeded list replaces the chat's old copy (second message keeps its user bubble)", () => {
+    const live = createLiveSessions();
+    const turn1 = { id: "chat-1", title: "One", msgs: [{ r: "u", text: "first" }, { r: "b", text: "" }] };
+    live.set(turn1);
+    live.patch("chat-1", (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: "answer one" } : m)));
+    // turn 2 starts: seeded = [u1, b1, u2, b2]
+    const seeded2 = [...live.get("chat-1").msgs, { r: "u", text: "second" }, { r: "b", text: "" }];
+    live.set({ id: "chat-1", title: "One", msgs: seeded2 });
+    live.patch("chat-1", (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: "answer two" } : m)));
+    const msgs = live.get("chat-1").msgs;
+    expect(msgs.map((m) => m.r)).toEqual(["u", "b", "u", "b"]);
+    expect(msgs.map((m) => m.text)).toEqual(["first", "answer one", "second", "answer two"]);
+    // Map-style set(id, session) also stores under the chat id
+    const other = { id: "chat-2", msgs: [{ r: "u", text: "x" }] };
+    live.set("chat-2", other);
+    expect(live.get("chat-2")).toEqual(other);
+    expect(live.get("chat-1").msgs).toHaveLength(4);
+  });
+
   it("queued messages stay with their own chat and drain only when that chat is open and idle", () => {
     const queue = [{ text: "queued for one", sessionId: "chat-1" }];
     const busy = { "chat-1": { sessionId: "chat-1", turnId: "t1", t0: 1, lastEvAt: Date.now() } };

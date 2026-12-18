@@ -40,9 +40,15 @@ export function createLiveSessions() {
   return {
     get: (id) => map.get(id),
     has: (id) => map.has(id),
-    set(session) {
-      if (session && session.id) map.set(session.id, session);
-      return session;
+    // Accepts set(session) or set(sessionId, session) so both Map-style and
+    // object-style callers store the copy under the right chat.
+    set(sessionOrId, maybeSession) {
+      if (typeof sessionOrId === "string") {
+        if (maybeSession && typeof maybeSession === "object") map.set(sessionOrId, maybeSession);
+        return maybeSession;
+      }
+      if (sessionOrId && sessionOrId.id) map.set(sessionOrId.id, sessionOrId);
+      return sessionOrId;
     },
     delete: (id) => map.delete(id),
     patch(sessionId, fn, fallback = null) {

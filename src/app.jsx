@@ -460,7 +460,7 @@ export function App() {
     const threadMode = thread.mode ?? mode;
     // Keep this chat's live copy so background events keep updating it while another chat is open.
     const liveThread = { id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages };
-    liveRef.current.set(thread.id, liveThread);
+    liveRef.current.set(liveThread);
     setCur({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages });
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
     window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(threadMode)).catch(() => {});
@@ -565,7 +565,7 @@ export function App() {
         finalMsgs = finalMsgs.map((m, i) => (i === finalMsgs.length - 1 && m.r === "b" ? { ...m, toolReceipt: receipt || undefined, toolReceipts: receipts, toolHistory } : m));
       }
       const savedThread = { ...liveNow, id: thread.id, title: liveNow.title ?? thread.title, mode: threadMode, msgs: finalMsgs, allowCloudImages: liveNow.allowCloudImages ?? allowCloudImages };
-      liveRef.current.set(thread.id, savedThread);
+      liveRef.current.set(savedThread);
       setCur((live) => (live?.id === thread.id ? { ...live, msgs: finalMsgs } : live));
       window.ketcode.sessions.save(savedThread).then(() => {
         if (liveRef.current.get(thread.id) === savedThread) liveRef.current.delete(thread.id);
