@@ -656,7 +656,10 @@ function isQuestionEcho(answer, question) {
   const newTokens = a.length - covered;
   const maxNew = Math.max(1, Math.floor(a.length * 0.12));
   const notMuchLonger = a.length <= q.length * 1.6 + 3;
-  return coverage >= 0.8 && newTokens <= maxNew && notMuchLonger;
+  // A real answer may reuse question words in a different order or form; an echo keeps
+  // the question's word sequence, optionally with a little chrome before or after it.
+  const repeatsQuestion = a.join(" ").includes(q.join(" "));
+  return repeatsQuestion && coverage >= 0.8 && newTokens <= maxNew && notMuchLonger;
 }
 
 // PATCH 27 - ChatGPT attachment chip counter and file-input selector.

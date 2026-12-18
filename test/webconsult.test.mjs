@@ -311,6 +311,44 @@ describe("webconsult: echoed answer fails and retries once", () => {
   });
 });
 
+// ---- real answers that reuse question words must NOT count as an echo ----------------
+describe("webconsult: real answers that reuse question words are not echoes", () => {
+  const echo = (a, q) => req("webconsult.cjs").isQuestionEcho(a, q);
+
+  it("does not count a short correct answer that reuses question words as an echo", () => {
+    const q = "Is the parser returning the wrong value for a nested object argument?";
+    const a = "The parser returns the wrong value for a nested object argument.";
+    expect(echo(a, q)).toBe(false);
+  });
+
+  it("does not count a code reply that quotes the question first and then adds a long fix as an echo", () => {
+    const q = "Why does parseToolArgs fail on a nested object argument?";
+    const a = [
+      `> ${q}`,
+      "",
+      "```js",
+      "function parseToolArgs(raw, schema) {",
+      "  const out = { ...raw };",
+      "  for (const [key, val] of Object.entries(out)) {",
+      "    const type = schema?.properties?.[key]?.type;",
+      "    if (typeof val === 'string' && (type === 'object' || type === 'array')) {",
+      "      try { out[key] = JSON.parse(val); } catch { out[key] = val; }",
+      "    }",
+      "  }",
+      "  return out;",
+      "}",
+      "```",
+    ].join("\n");
+    expect(echo(a, q)).toBe(false);
+  });
+
+  it("does not count a one-line 'yes, because X' answer as an echo", () => {
+    const q = "Should we move the repair step before JSON.parse?";
+    const a = "Yes, because JSON.parse fails when repairJson runs first.";
+    expect(echo(a, q)).toBe(false);
+  });
+});
+
 // ---- recipe upgrade on disk --------------------------------------------------------------
 describe("webconsult: stale stored recipes are upgraded", () => {
   it("replaces a v1 (old-DOM) z.ai recipe with the shipped v2 one", () => {
