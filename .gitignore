@@ -11,3 +11,4 @@ tmp-ket-gauntlet/
 code_review.zip
 .zenflow/
 .env
+.ketcode/cache/
