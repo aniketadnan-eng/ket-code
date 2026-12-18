@@ -65,6 +65,7 @@ class SessionStore {
   save(session) {
     const prev = this.data[session.id];
     const now = Date.now();
+    const allowCloudImages = session.allowCloudImages !== undefined ? session.allowCloudImages === true : prev?.allowCloudImages === true;
     const s = {
       id: session.id,
       mode: session.mode ?? prev?.mode ?? 0,
@@ -74,6 +75,7 @@ class SessionStore {
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
       msgs: (session.msgs ?? prev?.msgs ?? []).slice(-MAX_MESSAGES).map(clampMsg),
+      ...(allowCloudImages ? { allowCloudImages: true } : {}),
       ...((session.summary ?? prev?.summary) != null ? { summary: session.summary ?? prev?.summary, summaryUpTo: session.summaryUpTo ?? prev?.summaryUpTo ?? 0 } : {}),
       ...((session.chatUrl ?? prev?.chatUrl) != null ? { chatUrl: session.chatUrl ?? prev?.chatUrl } : {}),
     };

@@ -66,6 +66,7 @@ export function App() {
   const [settings, setSettings] = useState(null);
   const [permMode, setPermMode] = useState("ask");
   const [routeMode, setRouteMode] = useState("auto");   // auto | web | self (the route buttons)
+  const [allowCloudImages, setAllowCloudImages] = useState(false);   // per chat: let a cloud model read attached images
   const [voiceBusy, setVoiceBusy] = useState(null);      // "downloading" | pct when fetching the STT model
   const [stream, setStream] = useState(null);        // {sessionId, stage, note, t0}
   const [queuedMsgs, setQueuedMsgs] = useState([]);
@@ -208,14 +209,15 @@ export function App() {
   const showStudy = study && !cur && !chatTab && !boardOn;
   const showBoard = study && !boardOn ? false : boardOn;
 
-  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); refreshSessions(i); }
-  function newSession() { setCur(null); setChatTab(true); setShowSettings(false); boxRef.current?.focus(); }
+  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); setAllowCloudImages(false); refreshSessions(i); }
+  function newSession() { setCur(null); setChatTab(true); setShowSettings(false); setAllowCloudImages(false); boxRef.current?.focus(); }
   async function openSession(id) {
     const s = await window.ketcode.sessions.get(id);
     if (s) {
       // drop ghost rows (empty bot bubbles from interrupted turns)
       const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || m.stopped));
       setCur({ ...s, msgs });
+      setAllowCloudImages(s.allowCloudImages === true);
       setChatTab(false);
     }
   }
@@ -406,7 +408,7 @@ export function App() {
     const botMsg = { r: "b", text: "", tools: [], userText: text, media: [] };
     const seeded = [...baseMsgs, userMsg, botMsg];
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
-    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode, msgs: seeded }).then(() => refreshSessions(mode)).catch(() => {});
+    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(mode)).catch(() => {});
     patchMsg(thread.id, (msgs) => [...(msgs ?? []), userMsg, botMsg]);
     setStream({ sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
     setCompacts({ n: 0, saved: 0, pct: 0 });
@@ -480,7 +482,7 @@ export function App() {
     try {
       const turnResult = await window.ketcode.chat.send({
         sessionId: thread.id, mode, text: text || (files.length ? `Please look at my attached file(s) — ${files.map((f) => f.name).join(", ")}` : ""),
-        modelId: activeModel?.id, permMode, routeMode,
+        modelId: activeModel?.id, permMode, routeMode, allowCloudImages,
         files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
@@ -866,6 +868,13 @@ export function App() {
                         </span>
                       ))}
                     </div>
+                  ) : null}
+                  {attachFiles.some((f) => /^image\//.test(f.mime)) ? (
+                    <label className="allow-cloud-images" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, margin: "4px 0" }}>
+                      <input id="allowCloudImages" type="checkbox" checked={allowCloudImages}
+                        onChange={(e) => { const v = e.target.checked; setAllowCloudImages(v); if (cur?.id) window.ketcode.sessions.save({ id: cur.id, allowCloudImages: v }).catch(() => {}); }} />
+                      Allow cloud model to read images in this chat
+                    </label>
                   ) : null}
                   <div className="row1">
                     <input ref={fileInputRef} id="attachInput" type="file" multiple accept="image/*,application/pdf,text/plain,.md,.csv,.json,.js,.cjs,.py,.html,.css" style={{ display: "none" }}

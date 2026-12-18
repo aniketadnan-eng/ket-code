@@ -254,7 +254,7 @@ function agentContext() {
   };
 }
 
-async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, permMode, routeMode, images, files }) {
+async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, permMode, routeMode, images, files, allowCloudImages }) {
   // V5.14.5: REAL attachments (a pasted screenshot / PDF / note, up to 4, 8 MB each).
   // PDFs get their text extracted locally as well — a text-only path still works, and
   // local models get the content even when the web upload is refused. A copy of every
@@ -297,6 +297,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   }
   if (!entries.length) throw new Error('No model configured — click "+ New" under the box to add one.');
   const session = stores.sessions.get(sessionId);
+  const cloudImagesAllowed = typeof allowCloudImages === "boolean" ? allowCloudImages : session?.allowCloudImages === true;
   // A failed/stopped turn leaves an EMPTY bot message in the session. Many providers —
   // free API proxies especially — reject {"role":"assistant","content":""} with a 400,
   // so ONE poisoned empty reply silently kills EVERY later message in the session
@@ -330,7 +331,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     const ctx = agentContext();
     const adaptersMod = useV2 ? require("./engine/adapters.cjs") : null;
     const adapters = useV2
-      ? adaptersMod.createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal })
+      ? adaptersMod.createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal, allowCloudImages: cloudImagesAllowed })
       : {};
     // Read the real local context window (llama.cpp / PolyStrata /props or /v1/models).
     const probedContextTokens = useV2 ? await adaptersMod.probeContextTokens(entries[0]).catch(() => null) : null;

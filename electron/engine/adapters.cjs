@@ -72,6 +72,15 @@ function tierForEntry(entry) {
   return isLocalEntry(entry) ? "local" : "cloud";
 }
 
+/** True when an entry may receive images. Local entries are vision-capable by default;
+ *  a cloud entry must be marked supportsVision: true AND the chat must allow cloud images. */
+function supportsVision(entry, { allowCloudImages = false } = {}) {
+  if (!entry) return false;
+  if (entry.supportsVision === false) return false;
+  if (isLocalEntry(entry)) return entry.supportsVision !== false;
+  return entry.supportsVision === true && allowCloudImages === true;
+}
+
 function positiveInt(v) {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
@@ -151,7 +160,7 @@ async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeout
   return null;
 }
 
-function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null } = {}) {
+function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null, allowCloudImages = false } = {}) {
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   let checkpointTaken = false;
@@ -246,9 +255,20 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       );
     }
 
-    const pool = (Array.isArray(entries) ? entries : []).filter((e) => e && e.url && e.model);
-    if (pool.length === 0) {
+    const configuredPool = (Array.isArray(entries) ? entries : []).filter((e) => e && e.url && e.model);
+    if (configuredPool.length === 0) {
       return { text: "Error: No model is configured — add one under the model picker.", toolCalls: [], error: true };
+    }
+    const hasImages = fullMessages.some((m) => (m.images?.length ?? 0) > 0);
+    const pool = hasImages
+      ? configuredPool.filter((e) => supportsVision(e, { allowCloudImages }))
+      : configuredPool;
+    if (pool.length === 0) {
+      return {
+        text: "Error: No vision-capable model is available for this image. Pick a local model (marked vision-capable), or allow this cloud model to read images for this chat.",
+        toolCalls: [],
+        error: true,
+      };
     }
 
     const toolDefs = Array.isArray(tools) && tools.length ? tools : undefined;
@@ -523,7 +543,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
 }
 
 module.exports = {
-  createLiveAdapters, isLocalHost, isLocalEntry, tierForEntry,
+  createLiveAdapters, isLocalHost, isLocalEntry, tierForEntry, supportsVision,
   probeContextTokens, extractContextTokens,
   DEFAULT_MAX_TOKENS,
 };

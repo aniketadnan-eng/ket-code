@@ -91,6 +91,7 @@ class Keystore {
       apiKeyEnc: entry.apiKey ? this.encrypt(String(entry.apiKey)) : (prev?.apiKeyEnc ?? ""),
       toolMode: ["auto", "native", "text"].includes(entry.toolMode) ? entry.toolMode : "auto",
       supportsTools: entry.supportsTools ?? prev?.supportsTools ?? null,
+      supportsVision: entry.supportsVision ?? prev?.supportsVision ?? null,
       local: entry.local === true ? true : (entry.local === false ? false : (prev?.local ?? null)),
       createdAt: prev?.createdAt ?? Date.now(),
     };
