@@ -472,6 +472,7 @@ async function runTurn(opts = {}) {
   const postToolHook = makeToolHook("PostToolUse");
 
   const customHandlers = {
+    computer_use: (args) => require("../computer-use.cjs").runComputerUse(args || {}, {}),
     memory_profile: (args) => {
       const memory = require("./memory.cjs");
       const dir = opts.dataDir || ctx?.dataDir || dataDir || null;

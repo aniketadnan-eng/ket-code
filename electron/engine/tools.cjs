@@ -183,6 +183,31 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "computer_use",
+    description:
+      "Control the Windows desktop: open apps, write text in them, press keys or click, then read the screen to see the response. Actions: list_windows; open_app {app} (for example \"notepad\" or \"chrome\"); focus_window {pid|window}; type_text {text}; press_key {key} (for example \"Enter\", \"Tab\", \"Ctrl+A\", \"Ctrl+V\"); click {x,y}; wait {ms}; read_text {pid|window} (reads the active window or the window you name); screenshot (saves a PNG and returns its path). Workflow to send a message in an app: open_app, then type_text, then press_key Enter, then wait, then read_text or screenshot to see the reply. pid/window from open_app or list_windows are optional on later calls; omit them to use the active window.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "list_windows | open_app | focus_window | type_text | press_key | click | wait | read_text | screenshot" },
+        app: { type: "string", description: "App name or full exe path for open_app (e.g. notepad, calc, chrome)" },
+        args: { description: "Optional arguments for the app (array of strings or one string)" },
+        window: { type: "string", description: "Window title (or part of it) to target" },
+        pid: { type: "integer", description: "Process id of the target window" },
+        text: { type: "string", description: "Text to type (type_text)" },
+        key: { type: "string", description: "Key or chord for press_key (e.g. Enter, Tab, Escape, Ctrl+A)" },
+        x: { type: "integer", description: "Screen x for click" },
+        y: { type: "integer", description: "Screen y for click" },
+        clicks: { type: "integer", description: "Click count (default 1)" },
+        button: { type: "string", description: "left | right | middle (default left)" },
+        ms: { type: "integer", description: "Milliseconds for wait (default 500)" },
+        wait_ms: { type: "integer", description: "For open_app: how long to wait for the window to appear" },
+        select_all: { type: "boolean", description: "For read_text: select all before reading (default true)" },
+      },
+      required: ["action"],
+    },
+  },
+  {
     name: "spawn_subagents",
     description: "Run up to 4 child agents on independent sub-tasks in parallel. Each agent has { title, prompt, tier?, agent? } where tier is 'coder' (default: reads/writes code) or 'planner' (planning only), and agent optionally names a plugin/Claude agent role (see Available sub-agent roles).",
     inputSchema: {

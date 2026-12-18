@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld("ketcode", {
     profileGet: () => ipcRenderer.invoke("memory:profileGet"),
     profileSave: (text) => ipcRenderer.invoke("memory:profileSave", text),
     profileDelete: (payload) => ipcRenderer.invoke("memory:profileDelete", payload),
+    facts: () => ipcRenderer.invoke("memory:facts"),
+    forget: (key) => ipcRenderer.invoke("memory:forget", key),
   },
   // V5.14.10: the autonomous task ledger (read only) for the Task List card
   tasks: {

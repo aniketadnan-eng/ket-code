@@ -990,6 +990,19 @@ function registerIpc() {
     if (payload && payload.match) return m.deleteProfileEntry(payload.match, { dataDir: stores.dir });
     return m.clearProfile({ dataDir: stores.dir });
   });
+  // Long-term facts saved by the agent with memory_write (memory.json): view and forget them.
+  ipcMain.handle("memory:facts", () => {
+    try {
+      const data = stores.memory?.data && typeof stores.memory.data === "object" ? stores.memory.data : {};
+      return Object.entries(data)
+        .map(([key, v]) => ({ key, value: String(v?.value ?? ""), ts: Number(v?.ts) || 0 }))
+        .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    } catch { return []; }
+  });
+  ipcMain.handle("memory:forget", (_e, key) => {
+    try { stores.memory.delete(String(key ?? "")); return { ok: true }; }
+    catch (err) { return { ok: false, error: String(err?.message ?? err) }; }
+  });
   ipcMain.handle("snapshot:capture", async (_e, { turnId, fileRels }) => {
     const { captureSnapshot } = require("./snapshot.cjs");
     return captureSnapshot(stores.settings.get().projects.current || app.getAppPath(), turnId, fileRels);

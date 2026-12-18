@@ -29,13 +29,17 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [limitMin, setLimitMin] = useState(null); // V5.14.12: the minutes box writes on blur, not on every key
   const [profile, setProfile] = useState(null);
   const [profileDraft, setProfileDraft] = useState("");
+  const [facts, setFacts] = useState([]);      // long-term facts saved by the agent (memory_write)
 
   async function loadProfile() {
     const r = await window.ketcode.memory?.profileGet?.();
     if (r) { setProfile(r); setProfileDraft(r.text ?? ""); }
   }
   useEffect(() => {
-    if (page === "Memory") loadProfile();
+    if (page === "Memory") {
+      loadProfile();
+      window.ketcode.memory?.facts?.().then((f) => setFacts(Array.isArray(f) ? f : [])).catch(() => {});
+    }
   }, [page]);
   useEffect(() => {
     window.ketcode.routine.configGet().then(setRoutineCfg);
@@ -389,6 +393,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       )}
 
       {page === "Memory" && (
+        <>
         <div className="card">
           <h3>Shared profile</h3>
           <div className="meta" style={{ marginBottom: 10 }}>One profile shared by Ket Code, Study, Routine and Talk. It may change how Ket talks and helps, never its code or permissions. Cap: {profile?.cap ?? 2000} characters. Never store keys, passwords or file contents.</div>
@@ -408,6 +413,28 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             </div>
           ) : <div className="meta" style={{ marginTop: 8 }}>No profile entries yet.</div>}
         </div>
+        <div className="card">
+          <h3>Long-term memory</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Facts Ket saved with memory_write. Every new chat reads them, so replies adapt to you. Delete anything you do not want it to remember.</div>
+          {facts.length === 0 ? <div className="meta">No saved facts yet.</div> : (
+            <div className="factlist">
+              {facts.map((f) => (
+                <div key={f.key} className="factrow">
+                  <div className="fact-main">
+                    <span className="fact-key mono">{f.key}</span>
+                    <span className="fact-val">{f.value}</span>
+                  </div>
+                  <button className="btn btn-sm2" onClick={async () => {
+                    const r = await window.ketcode.memory.forget(f.key);
+                    if (r?.ok) { setFacts((list) => list.filter((x) => x.key !== f.key)); toast?.("Forgotten"); }
+                    else toast?.(r?.error || "Could not forget");
+                  }}>Forget</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        </>
       )}
 
       {page === "Plugins" && (

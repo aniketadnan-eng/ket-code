@@ -664,7 +664,7 @@ function createToolGateway({
       const available = [
         "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "run_command",
         "task_plan", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
-        "web_consult", "plan_task", "spawn_subagents",
+        "web_consult", "plan_task", "computer_use", "spawn_subagents",
         ...Object.keys(customHandlers || {}),
       ];
       result = { ok: false, error: `Unknown tool: ${toolName}. Use one of: ${[...new Set(available)].join(", ")}` };

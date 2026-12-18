@@ -117,6 +117,28 @@ const TOOL_SCHEMAS = {
       context: { type: "string" },
     },
   },
+  computer_use: {
+    required: ["action"],
+    properties: {
+      action: { type: "string" },
+      app: { type: "string" },
+      args: {},
+      window: { type: "string" },
+      pid: { type: "integer" },
+      text: { type: "string" },
+      key: { type: "string" },
+      keys: { type: "string" },
+      sendkeys: { type: "string" },
+      x: { type: "integer" },
+      y: { type: "integer" },
+      clicks: { type: "integer" },
+      button: { type: "string" },
+      path: { type: "string" },
+      ms: { type: "integer" },
+      wait_ms: { type: "integer" },
+      select_all: { type: "boolean" },
+    },
+  },
   spawn_subagents: {
     required: ["agents"],
     properties: {
