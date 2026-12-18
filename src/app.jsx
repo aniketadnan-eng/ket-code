@@ -384,6 +384,14 @@ export function App() {
   const offBySessionRef = useRef(new Map());   // sessionId -> event unsubscribe
   const turnBySessionRef = useRef(new Map());  // sessionId -> active turnId
   const batchersRef = useRef(new Map());       // sesionId -> token batcher
+  // Flush buffered tokens now. The reply must be fully in the message list before
+  // a turn saves or clears its stream, or the last chunk is lost from the saved chat.
+  function flushBatcherFor(sessionId) {
+    const b = sessionId ? batchersRef.current.get(sessionId) : null;
+    if (!b) return;
+    try { b.flush(); } catch { /* already flushed */ }
+    batchersRef.current.delete(sessionId);
+  }
   // V5.14.8: run the whole loop from the composer. The strip shows the plan and the stage.
   async function runLoop() {
     const goal = box.trim();
@@ -551,6 +559,8 @@ export function App() {
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
       if (!isActiveTurn()) return;
+      // Apply any token chunk still waiting in the batcher BEFORE reading the final list.
+      flushBatcherFor(thread.id);
       const liveNow = liveRef.current.get(thread.id) || liveThread;
       let finalMsgs = liveNow.msgs ?? seeded;
       const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "edit_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
@@ -579,8 +589,7 @@ export function App() {
         if (curIdRef.current === thread.id) setStatus("Error");
       }
     } finally {
-      const ourBatcher = batchersRef.current.get(thread.id);
-      if (ourBatcher) { try { ourBatcher.flush(); } catch { /* already flushed */ } batchersRef.current.delete(thread.id); }
+      flushBatcherFor(thread.id);
       if (offBySessionRef.current.get(thread.id) === off) { try { off(); } catch { /* already off */ } offBySessionRef.current.delete(thread.id); }
       if (turnBySessionRef.current.get(thread.id) === turnId) {
         turnBySessionRef.current.delete(thread.id);
@@ -603,8 +612,7 @@ export function App() {
     const sid = cur?.id ?? null;
     const s = sid ? streamsRef.current[sid] ?? null : null;
     if (s) {
-      const b = batchersRef.current.get(sid);
-      if (b) { try { b.flush(); } catch { /* already flushed */ } batchersRef.current.delete(sid); }
+      flushBatcherFor(sid);
       await window.ketcode.chat.stop(sid);
       patchMsg(sid, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
       const live = liveRef.current.get(sid);
