@@ -738,12 +738,13 @@ export function App() {
             <div className="sb-title">Ket Code</div>
             <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
           </div>
-          <button className="btn-new" id="new" onClick={newSession}>+ New</button>
+          <button className="btn-new" id="new" onClick={newSession}><span className="btn-new-ic">＋</span>New chat</button>
           <label className="search">
-            <span>⌕</span>
-            <input id="searchInput" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <span className="search-ic">⌕</span>
+            <input id="searchInput" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)} />
             <kbd>Ctrl K</kbd>
           </label>
+          <div className="sb-label"><span>Recents</span><span className="sb-count">{filtered.length}</span></div>
           <div className="sessions" id="sessions">
             {filtered.map((s) => (
               <div key={s.id} className={`sess${cur?.id === s.id ? " on" : ""}`} onClick={() => openSession(s.id)}>
@@ -754,7 +755,7 @@ export function App() {
             ))}
             {filtered.length === 0 && <div className="empty">No sessions yet</div>}
           </div>
-          <div className="viewall">View all</div>
+          <div className="sb-label sb-label-suite"><span>Workspace</span></div>
           <div className="modes" id="modes">
             {MODES.map((mm, i) => (
               <button key={mm[0]} className={`mode${i === mode ? " on" : ""}`} data-i={i} onClick={() => switchMode(i)}>
@@ -764,7 +765,7 @@ export function App() {
             ))}
           </div>
           <div className="sb-foot">
-            <button title="Settings" id="gear" onClick={() => setShowSettings(true)}>⚙</button>
+            <button className="foot-btn" title="Settings" id="gear" onClick={() => setShowSettings(true)}><span className="foot-ic">⚙</span><span>Settings</span></button>
             <button id="rollbackBtn" title="Rollback to Safe Version — restore Ket's last verified working state in one click"
               onClick={async () => {
                 const r = await window.ketcode.safestate.rollback();
@@ -776,16 +777,16 @@ export function App() {
                   toastRefs.current[rid].label = "Restart now";
                   setTimeout(() => { setToasts((prev) => prev.filter((t) => t.id !== rid)); delete toastRefs.current[rid]; }, 12000);
                 } else pushToast(r.error ?? "No safe version saved yet");
-              }}>⭅</button>
-            <span>Local · private</span>
+              }}>⟲</button>
+            <span className="sb-privacy"><i className="privacy-dot" />Local · private</span>
           </div>
         </aside>
 
         <section className="main">
           <header className="topbar">
             <button className="icon-btn reopen" id="reopen" title="Show sidebar" onClick={() => setCollapsed(false)}>❯</button>
-            <h1 id="title">{cur ? cur.title : routine ? "Ket Routine" : "New session"}</h1>
-            {settings?.fullAccess === true ? <button className="fa-badge" title="Full access is ON: no approval cards. Click to open Settings." onClick={() => setShowSettings(true)}>FULL ACCESS</button> : null}
+            <div className="tb-title"><h1 id="title">{cur ? cur.title : routine ? "Ket Routine" : "New session"}</h1></div>
+            {settings?.fullAccess === true ? <button className="fa-badge" title="Full access is ON: no approval cards. Click to open Settings." onClick={() => setShowSettings(true)}><span className="fa-dot" />Full access</button> : null}
             {mode === 0 && (
               <button id="tasksBtn" className={`icon-btn${showTasks && !TL.isEmpty(tasks) ? " on" : ""}`} title="Task list — goal, steps and progress"
                 onClick={() => setShowTasks((v) => !v)}>☰</button>
@@ -997,8 +998,6 @@ export function App() {
                       </div>
                     ) : null}
                     <button className={`mic${recording ? " rec" : ""}`} id="mic" title={voiceBusy ? `Voice model ${voiceBusy}` : recording ? "Stop and transcribe" : "Voice input"} onClick={toggleMic}>{voiceBusy ? voiceBusy : recording ? "■" : "🎙"}</button>
-                    <button className="orch-run" id="orchRun" disabled={!box.trim() || (orch && orch.status === "running")}
-                      title="Run the loop: plan, sub-agent, review, web advice, apply, verify-or-rollback" onClick={runLoop}>Loop</button>
                     {stream
                       ? <button className="send stop" id="stop" onClick={stop}>Stop</button>
                       : <button className="send" id="send" disabled={!box.trim() && !attachFiles.length} onClick={() => send()}>Send</button>}
@@ -1040,9 +1039,11 @@ export function App() {
                                 {models.map((mm) => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
                               </>}
                         </select>
-                        <button className="add" id="addModel" onClick={() => { setEditModel(null); setModal(true); }}>+ New</button>
-                        {models.length > 0 && <button className="add" onClick={() => { setEditModel(activeModel); setModal(true); }} title="Edit the selected model">Edit</button>}
+                        <button className="add" id="addModel" title="Add a model" onClick={() => { setEditModel(null); setModal(true); }}>+ Model</button>
+                        {models.length > 0 && <button className="add add-icon" onClick={() => { setEditModel(activeModel); setModal(true); }} title="Edit the selected model">Edit</button>}
                       </div>
+                      <button className="orch-run" id="orchRun" disabled={!box.trim() || (orch && orch.status === "running")}
+                        title="Run the loop: plan, sub-agent, review, web advice, apply, verify-or-rollback" onClick={runLoop}>Loop</button>
                     </div>
                   </div>
                 </div>

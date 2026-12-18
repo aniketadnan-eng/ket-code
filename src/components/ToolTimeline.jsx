@@ -27,36 +27,20 @@ export function ToolTimeline({ tools = [], renderTool, forceOpen = false }) {
 
   const hasFail = tools.some((t) => t.state === "done" && t.result?.ok === false);
   const running = tools.some((t) => t.state === "running");
-  const dotColor = running ? "#4f8cff" : hasFail ? "#ef4444" : "#10b981";
+  const dotClass = running ? "tt-dot running" : hasFail ? "tt-dot failed" : "tt-dot done";
 
   return (
-    <div style={{ margin: "6px 0", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, background: "rgba(255,255,255,0.02)" }}>
-      <button
-        type="button"
-        onClick={() => setOpenState((v) => !v)}
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "6px 10px",
-          background: "transparent",
-          border: "none",
-          color: "#cbd5e1",
-          fontSize: 12,
-          cursor: "pointer",
-          textAlign: "left",
-        }}
-      >
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span style={{ width: 7, height: 7, borderRadius: "50%", background: dotColor }} />
-          <span>{summarizeTools(tools)}</span>
+    <div className="tool-timeline">
+      <button type="button" className="tt-head" onClick={() => setOpenState((v) => !v)}>
+        <span className="tt-left">
+          <span className={dotClass} />
+          <span className="tt-sum">{summarizeTools(tools)}</span>
         </span>
-        <span style={{ opacity: 0.6, fontSize: 11 }}>{open ? "Hide" : "Details"}</span>
+        <span className="tt-toggle">{open ? "Hide" : "Details"}</span>
       </button>
       {open ? (
-        <div style={{ padding: "4px 8px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
-          {tools.map((t, i) => (renderTool ? renderTool(t, i) : <div key={i} style={{ fontSize: 11 }}>{t.name}</div>))}
+        <div className="tt-body">
+          {tools.map((t, i) => (renderTool ? renderTool(t, i) : <div key={i} className="tt-item">{t.name}</div>))}
         </div>
       ) : null}
     </div>

@@ -1,5 +1,4 @@
-// KetCode V5 — Janitor-style model dialog (4 fields + collapsed Advanced, sticky footer,
-// max-height 90vh so Save is never cut off). Also the compact models list used by Settings.
+// KetCode V5 — model dialog (simple 4 fields + Advanced) and the grouped Models settings page.
 import React, { useEffect, useState } from "react";
 
 const PRESETS = [
@@ -14,10 +13,10 @@ const ROLES = [
 
 // Engine v2 task tiers: one saved model per job.
 const TIER_DEFS = [
-  ["chat", "Chat (final reply)", "Sends the answer to you. Leave on composer pick to use the model selected in the chat box."],
-  ["planner", "Planner", "Smart cloud model that reasons and writes the plan for big tasks and Plan mode."],
-  ["coder", "Coder / Subagent", "Cloud model that reads, writes and runs tools. Parallel sub-agents use it too."],
-  ["local", "Local core", "Small local model: images, summaries, review, and quiet fallback when cloud fails or is slow."],
+  ["chat", "Chat", "Answers you in plain talk. Tools are still available if you ask for work.", "Reply"],
+  ["planner", "Planner", "Reasons and writes the plan for big tasks and Plan mode.", "Plan"],
+  ["coder", "Coder / Subagent", "Reads, writes and runs tools. Parallel helpers use it too.", "Build"],
+  ["local", "Local core", "Sees images, writes summaries, reviews edits, and takes over when cloud fails.", "Local"],
 ];
 
 export function ModelDialog({ edit, onClose, onSaved }) {
@@ -73,7 +72,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
     <div className="scrim on" id="scrim">
       <div className="modal">
         <h2>{edit ? "Edit model" : "Add a model"}</h2>
-        <div className="hint">Name it, paste the URL and key, pick a model. That's all.</div>
+        <div className="hint">Name it, paste the URL and key, pick a model.</div>
         <div className="mbody">
           <div className="chips" id="chips">
             {PRESETS.map((p, i) => (
@@ -114,18 +113,9 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   );
 }
 
-/** Settings > Models: compact list, fallback order (drag to reorder), per-role models. */
 function Switch({ on, onChange }) {
   return <button className={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}><i /></button>;
 }
-
-const ROLE_DEFS = [
-  ["free:decider", "gemini-3.1-flash-lite-preview", "Decider — tiny + fast, runs every turn. Big headroom: Gemini 3.1 Flash Lite (10.8M left)"],
-  ["free:chat", "gemini-3.6-flash", "Chat — final replies, best quality with headroom: Gemini 3.6 Flash (9.4M left)"],
-  ["free:instructor", "gemini-3-flash-preview", "Instructor — plans for task turns: Gemini 3 Flash Preview (7.7M left)"],
-  ["free:coder", "north-mini-code", "Coder — purpose-built, untouched pool: North Mini Code (1.6M left)"],
-  ["free:search", "gemini-3.5-flash-lite", "Search — cheap lookups: Gemini 3.5 Flash Lite (4.8M left)"],
-];
 
 export function ModelsPage({ models, onModels, toast }) {
   const [settings, setSettings] = useState(null);
@@ -140,7 +130,6 @@ export function ModelsPage({ models, onModels, toast }) {
     const i = order.indexOf(id);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= order.length) {
-      // not in list yet: append first
       order.push(id);
     } else {
       [order[i], order[j]] = [order[j], order[i]];
@@ -159,22 +148,15 @@ export function ModelsPage({ models, onModels, toast }) {
     setSettings({ ...settings, pipeline: { ...settings.pipeline, roles } });
     await window.ketcode.settings.set({ pipeline: { roles } });
   }
+  async function patchSettings(patch) {
+    const next = await window.ketcode.settings.set(patch);
+    setSettings(next ?? (await window.ketcode.settings.get()));
+  }
 
   if (!settings) return null;
   const fallback = settings.models.fallbackOrder ?? [];
 
-  // Role entries: one saved model per role, named free:<role> (Aniket's setup: ONE router
-  // entry serves many models, so roles are separate entries with different model ids).
-  const ROLE_DEFS = [
-    ["free:decider", "gemini-3.1-flash-lite-preview", "Decider — tiny + fast, runs every turn. Big headroom: Gemini 3.1 Flash Lite (10.8M left)"],
-    ["free:chat", "gemini-3.6-flash", "Chat — final replies, best quality with headroom: Gemini 3.6 Flash (9.4M left)"],
-    ["free:instructor", "gemini-3-flash-preview", "Instructor — plans for task turns: Gemini 3 Flash Preview (7.7M left)"],
-    ["free:coder", "north-mini-code", "Coder — purpose-built, untouched pool: North Mini Code (1.6M left)"],
-    ["free:search", "gemini-3.5-flash-lite", "Search — cheap lookups: Gemini 3.5 Flash Lite (4.8M left)"],
-  ];
-
   async function applyRouting() {
-    // 1) exact free:<role> names win; 2) else regex over saved names
     const byName = new Map(models.map((m) => [m.name, m]));
     const roles = { ...(settings.pipeline.roles ?? {}) };
     const applied = [];
@@ -214,53 +196,64 @@ export function ModelsPage({ models, onModels, toast }) {
     const ia = fallback.indexOf(a.id), ib = fallback.indexOf(b.id);
     return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
   });
+  const roleLabel = (role, id) => {
+    if (!id) return role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "coder" ? "same as Chat" : "auto (local on :8080)";
+    return (models.find((m) => m.id === id) || { name: "(missing model)" }).name;
+  };
 
   return (
     <>
-      <div className="card">
-        <h3 style={{ display: "flex", justifyContent: "space-between" }}>Routing
-          <button className="btn" onClick={applyRouting}>Apply routing (existing entries)</button>
-        </h3>
-        <div className="meta" style={{ marginBottom: 8 }}>
-          One entry per role, all pointing at your router (FreeLLMAPI / NanoGPT), each with a different model id. Roles: <b>Decider</b> = tiny + fast (runs every turn) · <b>Chat</b> = best quality with headroom · <b>Instructor</b> = plans task turns · <b>Coder</b> = code specialist · <b>Search</b> = cheap lookups. <b>Swarm</b> splits tasks across these models in parallel — workers only see their own brief, so tokens stay low.
-        </div>
-        <div className="setrow">
-          <div><div className="lbl">Copy URL + key from</div><div className="hint2">your existing router entry</div></div>
-          <select value={roleSource} onChange={(e) => setRoleSource(e.target.value)} style={{ width: 200 }}>
-            <option value="">— pick source —</option>
-            {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-        </div>
-        {roleDefs && roleDefs.map((d, i) => (
-          <div key={d.name} className="setrow" style={{ alignItems: "flex-start" }}>
-            <div style={{ flex: 1 }}>
-              <div className="lbl mono" style={{ color: "var(--teal)" }}>{d.name}</div>
-              <div className="hint2">{ROLE_DEFS[i][2]}</div>
-            </div>
-            <input type="text" value={d.model} onChange={(e) => setRoleDefs(roleDefs.map((x, j) => (j === i ? { ...x, model: e.target.value } : x)))} style={{ width: 280 }} />
+      <div className="card set-lead">
+        <div className="card-head">
+          <div>
+            <h3>Role models</h3>
+            <p className="card-sub">Pick one saved model for each job. Chat answers you. Planner plans. Coder runs tools and helpers. Local handles images, summaries and fallback.</p>
           </div>
-        ))}
-        <div className="meta" style={{ marginTop: 4 }}>Model ids are prefilled from this month's quota plan — if your router names them differently, copy the exact id from “Fetch models” on the source entry.</div>
-        <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
-          <button className="btn primary" onClick={setupRoles}>Create entries & set roles</button>
-          <button className="btn" onClick={applyRouting}>Apply routing (existing entries)</button>
         </div>
-        {routeMsg ? <div className="meta" style={{ marginTop: 8, color: "var(--teal)" }}>{routeMsg}</div> : null}
-        <div className="setrow" style={{ marginTop: 8 }}>
-          <div><div className="lbl">Swarm mode</div><div className="hint2">Split tasks across worker models in parallel (tasks only)</div></div>
-          <Switch on={settings.pipeline.swarm === true} onChange={(v) => { setSettings({ ...settings, pipeline: { ...settings.pipeline, swarm: v } }); window.ketcode.settings.set({ pipeline: { swarm: v } }); }} />
+        <div className="role-grid">
+          {TIER_DEFS.map(([role, label, hint, tag]) => (
+            <div className={`role-card${settings.pipeline.roles?.[role] ? " set" : ""}`} key={role}>
+              <div className="role-top">
+                <span className="role-name">{label}</span>
+                <span className="role-tag">{tag}</span>
+              </div>
+              <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
+                <option value="">{roleLabel(role, "")}</option>
+                {models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.model ? ` — ${m.model}` : ""}</option>)}
+              </select>
+              <div className="role-hint">{hint}</div>
+            </div>
+          ))}
         </div>
-        <div className="setrow">
-          <div><div className="lbl">Daily cap per model</div><div className="hint2">Requests per model per day; 0 = unlimited. A capped model is skipped automatically.</div></div>
-          <input type="number" min={0} max={100000} value={settings.models.dailyCap ?? 0}
-            onChange={(e) => setSettings({ ...settings, models: { ...settings.models, dailyCap: Number(e.target.value) } })}
-            onBlur={(e) => window.ketcode.settings.set({ models: { dailyCap: Number(e.target.value) } })} />
+        <div className="setrow" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
+          <div><div className="lbl">Pipeline rounds</div><div className="hint2">Tool rounds per message (default 3)</div></div>
+          <input type="number" min={1} max={10} value={settings.pipeline.rounds} onChange={(e) => setSettings({ ...settings, pipeline: { ...settings.pipeline, rounds: Number(e.target.value) } })} onBlur={(e) => window.ketcode.settings.set({ pipeline: { rounds: Number(e.target.value) } })} />
         </div>
+        <details className="adv">
+          <summary>Legacy roles (old engine)</summary>
+          <div className="meta" style={{ margin: "8px 0 10px" }}>Used only by the old built-in engine when a model's Type is “Manual (per role)”. Leave on “same as Chat” if unsure.</div>
+          <div className="roles">
+            {ROLES.map(([role, label]) => (
+              <div className="f" key={role}>
+                <label>{label}</label>
+                <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
+                  <option value="">same as Chat</option>
+                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </details>
       </div>
+
       <div className="card">
-        <h3 style={{ display: "flex", justifyContent: "space-between" }}>Saved models
+        <div className="card-head">
+          <div>
+            <h3>Saved models</h3>
+            <p className="card-sub">Order = fallback. If one is rate-limited or down, Ket tries the next before showing an error.</p>
+          </div>
           <button className="btn primary" onClick={() => setDialog({ edit: null })}>+ New model</button>
-        </h3>
+        </div>
         <div className="mlist">
           {ordered.length === 0 ? <div className="empty">No models yet. Add one — a local router or any OpenAI-compatible URL.</div> : ordered.map((m) => (
             <div key={m.id} className="mrow2" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", m.id)}
@@ -276,53 +269,65 @@ export function ModelsPage({ models, onModels, toast }) {
               }}>
               <span className="dragbtn" title="Drag to reorder the fallback list">⠿</span>
               <span className="nm">{m.name}</span>
+              <span className={`mkind ${m.local ? "local" : "cloud"}`}>{m.local ? "Local" : "Cloud"}</span>
               <span className="url">{m.url}{m.model ? ` · ${m.model}` : ""} · {m.protocol}</span>
-              <button className="btn" onClick={() => move(m.id, -1)} title="Earlier in fallback">↑</button>
-              <button className="btn" onClick={() => move(m.id, 1)} title="Later in fallback">↓</button>
-              <button className="btn" onClick={() => setDialog({ edit: m })}>Edit</button>
-              <button className="danger-btn" onClick={() => remove(m.id)}>Delete</button>
-            </div>
-          ))}
-        </div>
-        <div className="hint2 meta" style={{ marginTop: 8 }}>Order = fallback: if a model is rate-limited or down, Ket tries the next one before showing an error.</div>
-      </div>
-      <div className="card">
-        <h3>Task models</h3>
-        <div className="meta" style={{ marginBottom: 10 }}>Pick one model per job. Chat replies. Planner reasons and makes the plan. Coder reads, writes and runs tools (also parallel sub-agents). Local sees images, writes summaries, reviews edits, and takes over quietly when cloud fails. Local calls run one at a time.</div>
-        <div className="roles">
-          {TIER_DEFS.map(([role, label, hint]) => (
-            <div className="f" key={role}>
-              <label>{label}</label>
-              <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
-                <option value="">
-                  {role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "coder" ? "same as Chat" : "auto (local on :8080)"}
-                </option>
-                {models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.model ? ` — ${m.model}` : ""}</option>)}
-              </select>
-              <div className="hint2" style={{ marginTop: 4 }}>{hint}</div>
-            </div>
-          ))}
-        </div>
-        <details style={{ marginTop: 10 }}>
-          <summary>Legacy roles (old engine)</summary>
-          <div className="meta" style={{ margin: "8px 0 10px" }}>Used only by the old built-in engine when a model's Type is “Manual (per role)”. Leave on “same as Chat” if unsure.</div>
-          <div className="roles">
-            {ROLES.map(([role, label]) => (
-              <div className="f" key={role}>
-                <label>{label}</label>
-                <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
-                  <option value="">same as Chat</option>
-                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
+              <div className="mrow-actions">
+                <button className="btn btn-sm2" onClick={() => move(m.id, -1)} title="Earlier in fallback">↑</button>
+                <button className="btn btn-sm2" onClick={() => move(m.id, 1)} title="Later in fallback">↓</button>
+                <button className="btn btn-sm2" onClick={() => setDialog({ edit: m })}>Edit</button>
+                <button className="danger-btn btn-sm2" onClick={() => remove(m.id)}>Delete</button>
               </div>
-            ))}
-          </div>
-        </details>
-        <div className="setrow" style={{ marginTop: 10 }}>
-          <div><div className="lbl">Pipeline rounds</div><div className="hint2">Tool rounds per message (default 3)</div></div>
-          <input type="number" min={1} max={10} value={settings.pipeline.rounds} onChange={(e) => setSettings({ ...settings, pipeline: { ...settings.pipeline, rounds: Number(e.target.value) } })} onBlur={(e) => window.ketcode.settings.set({ pipeline: { rounds: Number(e.target.value) } })} />
+            </div>
+          ))}
         </div>
       </div>
+
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <h3>Limits & routing</h3>
+            <p className="card-sub">Keep usage under control and choose how helpers split tasks.</p>
+          </div>
+        </div>
+        <div className="setrow">
+          <div><div className="lbl">Daily cap per model</div><div className="hint2">Requests per model per day; 0 = unlimited. A capped model is skipped automatically.</div></div>
+          <input type="number" min={0} max={100000} value={settings.models.dailyCap ?? 0}
+            onChange={(e) => setSettings({ ...settings, models: { ...settings.models, dailyCap: Number(e.target.value) } })}
+            onBlur={(e) => window.ketcode.settings.set({ models: { dailyCap: Number(e.target.value) } })} />
+        </div>
+        <div className="setrow">
+          <div><div className="lbl">Swarm mode</div><div className="hint2">Split tasks across worker models in parallel (tasks only).</div></div>
+          <Switch on={settings.pipeline.swarm === true} onChange={(v) => { setSettings({ ...settings, pipeline: { ...settings.pipeline, swarm: v } }); window.ketcode.settings.set({ pipeline: { swarm: v } }); }} />
+        </div>
+        <details className="adv">
+          <summary>Free-router presets (legacy: free:decider … free:search)</summary>
+          <div className="meta" style={{ margin: "8px 0" }}>
+            One entry per legacy role, all pointing at your router (FreeLLMAPI / NanoGPT), each with a different model id.
+            <b> Decider</b> = tiny + fast · <b>Chat</b> = best quality · <b>Instructor</b> = plans · <b>Coder</b> = code · <b>Search</b> = lookups.
+          </div>
+          <div className="setrow">
+            <div><div className="lbl">Copy URL + key from</div><div className="hint2">your existing router entry</div></div>
+            <select value={roleSource} onChange={(e) => setRoleSource(e.target.value)} style={{ width: 200 }}>
+              <option value="">— pick source —</option>
+              {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </div>
+          {roleDefs && roleDefs.map((d, i) => (
+            <div key={d.name} className="setrow" style={{ alignItems: "flex-start" }}>
+              <div style={{ flex: 1 }}>
+                <div className="lbl mono" style={{ color: "var(--teal)" }}>{d.name}</div>
+              </div>
+              <input type="text" value={d.model} onChange={(e) => setRoleDefs(roleDefs.map((x, j) => (j === i ? { ...x, model: e.target.value } : x)))} style={{ width: 280 }} />
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button className="btn primary" onClick={setupRoles}>Create entries & set roles</button>
+            <button className="btn" onClick={applyRouting}>Apply routing (existing entries)</button>
+          </div>
+          {routeMsg ? <div className="meta" style={{ marginTop: 8, color: "var(--teal)" }}>{routeMsg}</div> : null}
+        </details>
+      </div>
+
       {dialog ? <ModelDialog models={models} edit={dialog.edit} onClose={() => setDialog(null)} onSaved={() => { onModels(); setDialog(null); }} /> : null}
     </>
   );

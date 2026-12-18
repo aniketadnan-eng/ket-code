@@ -1,9 +1,9 @@
 import React from "react";
 
 const TIER_STYLES = {
-  local: { bg: "rgba(16, 185, 129, 0.14)", border: "#10b981", color: "#34d399", label: "Local" },
-  cloud: { bg: "rgba(79, 140, 255, 0.14)", border: "#4f8cff", color: "#7aa8ff", label: "Free Cloud" },
-  frontier: { bg: "rgba(139, 92, 246, 0.14)", border: "#8b5cf6", color: "#a78bfa", label: "Frontier" },
+  local: { bg: "rgba(143, 184, 160, 0.12)", border: "#4e8c6d", color: "#a5c9b3", label: "Local" },
+  cloud: { bg: "rgba(217, 119, 87, 0.12)", border: "#b8613f", color: "#eb9b7d", label: "Free Cloud" },
+  frontier: { bg: "rgba(167, 139, 250, 0.12)", border: "#7c5cd6", color: "#b9a5f5", label: "Frontier" },
 };
 
 export function TierPill({ tier }) {
@@ -20,7 +20,7 @@ export function TierPill({ tier }) {
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        padding: "2px 8px",
+        padding: "2px 9px",
         borderRadius: 999,
         fontSize: 11,
         fontWeight: 600,

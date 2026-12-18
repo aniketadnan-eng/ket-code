@@ -5,7 +5,13 @@ import { ModelsPage } from "./models.jsx";
 import voiceLib from "./voice.js";
 import { TURN_PRESETS, msToMinutes, minutesToMs } from "./tasklist.mjs";
 
-const PAGES = ["Models", "Agent", "Routine", "Alerts", "Voice", "Privacy", "Memory", "Data", "Plugins", "About"];
+const NAV_GROUPS = [
+  { label: "Models", pages: ["Models"] },
+  { label: "Assistant", pages: ["Agent", "Memory", "Voice", "Plugins"] },
+  { label: "Workspace", pages: ["Routine", "Alerts"] },
+  { label: "System", pages: ["Privacy", "Data", "About"] },
+];
+const PAGES = NAV_GROUPS.flatMap((g) => g.pages);
 
 export function SettingsPanel({ settings, onSettings, models, onModels, onClose, toast }) {
   const [page, setPage] = useState("Models");
@@ -76,13 +82,32 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
 
   return (
     <div className="settings">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ margin: 0 }}>Settings</h2>
-        <button className="btn" onClick={onClose}>Close</button>
-      </div>
-      <div className="spages">
-        {PAGES.map((p) => <button key={p} className={page === p ? "on" : ""} onClick={() => setPage(p)}>{p}</button>)}
-      </div>
+      <aside className="set-nav">
+        <div className="set-nav-head">
+          <h2>Settings</h2>
+          <span>Ket Code</span>
+        </div>
+        <nav className="set-nav-list">
+          {NAV_GROUPS.map((g) => (
+            <div className="set-group" key={g.label}>
+              <div className="set-glabel">{g.label}</div>
+              {g.pages.map((p) => (
+                <button key={p} className={page === p ? "on" : ""} onClick={() => setPage(p)}>{p}</button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <button className="btn set-close" onClick={onClose}>Close</button>
+      </aside>
+      <div className="set-main">
+        <div className="set-main-head">
+          <div>
+            <h1>{page}</h1>
+            <p>Changes save as you go.</p>
+          </div>
+          <button className="btn set-close-top" onClick={onClose}>Close</button>
+        </div>
+        <div className="set-content">
 
       {page === "Models" && <ModelsPage models={models} onModels={onModels} toast={toast} />}
 
@@ -412,6 +437,8 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
           <div className="meta" style={{ marginTop: 12 }}>Clean-room KetCode product. Apache-2.0. Electron, React, esbuild, vitest — MIT (see NOTICE). Mascot: Aniket's original artwork.</div>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }
