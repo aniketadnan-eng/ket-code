@@ -353,6 +353,58 @@ describe("tier fallback, extra tools, per-session memory counter", () => {
       fs.rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it("recalls memory_write facts and the shared profile in the next turn", async () => {
+    const { Memory } = require("../../electron/tools.cjs");
+    const ws = tmpDir("learn-ws");
+    write(path.join(ws, "memory-profile.md"), "# Ket profile\n- Prefers short replies\n");
+    const memory = new Memory(ws);
+    const ctx = { dataDir: ws, memory, memTurns: new Map() };
+    const readSys = (params) =>
+      [params.systemPrompt || "", ...(params.messages || []).filter((m) => m.role === "system").map((m) => m.text ?? m.content ?? "")].join("\n");
+    try {
+      // Turn 1: the model saves a durable fact with memory_write.
+      let step = 0;
+      await runTurn({
+        userText: "fix app.js",
+        mode: "auto",
+        sessionId: "learn",
+        dataDir: ws,
+        ctx,
+        settings: { projects: { current: ws } },
+        homeDir: ws,
+        callModel: async () => {
+          step += 1;
+          if (step === 1) return { text: "", toolCalls: [{ id: "m1", name: "memory_write", args: { key: "editor", value: "Neovim" } }] };
+          return { text: "saved", toolCalls: [] };
+        },
+        onEvent: () => {},
+      });
+      expect(JSON.parse(fs.readFileSync(path.join(ws, "memory.json"), "utf8")).editor.value).toBe("Neovim");
+
+      // Turn 2 (new chat): the saved fact and the profile are both in the system prompt.
+      let sys = "";
+      const res = await runTurn({
+        userText: "hello there",
+        mode: "auto",
+        sessionId: "learn-2",
+        dataDir: ws,
+        ctx,
+        settings: { projects: { current: ws } },
+        homeDir: ws,
+        callModel: async (params) => {
+          sys = readSys(params);
+          return { text: "ok", toolCalls: [] };
+        },
+        onEvent: () => {},
+      });
+      expect(res.ok).toBe(true);
+      expect(sys).toContain("editor: Neovim");
+      expect(sys).toContain("Prefers short replies");
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("instructions and hooks reach subagents and tools", () => {

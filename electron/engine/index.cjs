@@ -177,7 +177,19 @@ async function runTurn(opts = {}) {
     rawEmit(e);
   };
   const modelLabel = entries?.[0]?.model || "default";
-  const profileBlock = require("./memory.cjs").loadProfileBlock(dataDir);
+  // User profile (memory-profile.md) + saved long-term facts (memory_write -> memory.json).
+  // Both must reach the system prompt, or a fact saved in one chat is never recalled in the next.
+  const profileBlock = (() => {
+    let block = require("./memory.cjs").loadProfileBlock(dataDir);
+    try {
+      const mem = ctx && typeof ctx === "object" ? ctx.memory : null;
+      const raw = mem && typeof mem.read === "function" ? String(mem.read() || "").trim() : "";
+      if (raw) {
+        block += `\n\n--- Long-term memory (saved by memory_write; may be stale — verify before trusting) ---\n${raw.slice(0, 4000)}`;
+      }
+    } catch { /* memory is optional */ }
+    return block;
+  })();
   const turnStartedAt = Date.now();
   newLog("turn_start", { mode, model: modelLabel });
   const finishTurn = (result) => {
