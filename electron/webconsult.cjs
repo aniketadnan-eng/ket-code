@@ -1047,7 +1047,7 @@ class WebConsult {
     const samePage = resumeUrl ? sameChatPage(cur, target) : (cur && (cur === startUrl || cur.split("#")[0] === startUrl));
     if (typeof this.win.ketGhost === "function") { try { this.win.ketGhost(); } catch { /* gone */ } }
     if (!samePage) await loadWithTimeout(this.win, target);
-    if (typeof this.win.ketGhost === "function") {
+    if (typeof this.win.ketGhost === "function" && process.env.KET_WEB_CONSULT_DEBUG === "1") {
       try {
         const vis = await this.win.webContents.executeJavaScript("document.visibilityState + ' focus=' + document.hasFocus()");
         require("fs").appendFileSync(require("path").join(require("electron").app.getPath("userData"), "ket-vis.log"), new Date().toISOString() + " " + startUrl + " -> " + vis + "\n");
