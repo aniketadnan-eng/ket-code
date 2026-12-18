@@ -15,8 +15,16 @@ import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { TierPill } from "./components/TierPill.jsx";
 import { ToolTimeline } from "./components/ToolTimeline.jsx";
 import { DiffCard } from "./components/DiffCard.jsx";
-import { enqueueMessage, dequeueMessage } from "./message-queue.mjs";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
+import {
+  streamFor,
+  setStreamIn,
+  isStreamStuck,
+  shouldQueueForSession,
+  createLiveSessions,
+  pickQueuedForSession,
+  filterApprovalsForSession,
+} from "./session-state.mjs";
 
 const MODES = [
   ["Ket Code", "⌨", "What should Ket Code build?", [
@@ -68,15 +76,28 @@ export function App() {
   const [routeMode, setRouteMode] = useState("auto");   // auto | web | self (the route buttons)
   const [allowCloudImages, setAllowCloudImages] = useState(false);   // per chat: let a cloud model read attached images
   const [voiceBusy, setVoiceBusy] = useState(null);      // "downloading" | pct when fetching the STT model
-  const [stream, setStream] = useState(null);        // {sessionId, stage, note, t0}
-  const [queuedMsgs, setQueuedMsgs] = useState([]);
+  // V5.16: one stream per session. Switching chats never shows another chat's orb
+  // and never stops or steals that chat's turn.
+  const [streams, setStreams] = useState({});        // sessionId -> {sessionId, turnId, stage, note, t0}
+  const streamsRef = useRef({});
+  useEffect(() => { streamsRef.current = streams; }, [streams]);
+  const curIdRef = useRef(null);
+  curIdRef.current = cur?.id ?? null;
+  const stream = streamFor(streams, cur?.id);
+  const setSessionStream = useCallback((sessionId, value) => {
+    setStreams((prev) => {
+      const next = setStreamIn(prev, sessionId, value);
+      streamsRef.current = next;
+      return next;
+    });
+  }, []);
+  const [queuedMsgs, setQueuedMsgs] = useState([]); // [{ text, sessionId }] — queued per chat
   useEffect(() => {
-    if (!stream && queuedMsgs.length > 0) {
-      const { next, rest } = dequeueMessage(queuedMsgs);
-      setQueuedMsgs(rest);
-      if (next) send(next);
-    }
-  }, [stream, queuedMsgs]);
+    const { next, rest } = pickQueuedForSession(queuedMsgs, cur?.id, streams);
+    if (!next) return;
+    setQueuedMsgs(rest);
+    send(next.text);
+  }, [streams, cur, queuedMsgs]);
   const [toasts, setToasts] = useState([]);
   const [approvals, setApprovals] = useState({});    // id -> {name,args,tool,state}
   const [alertsCount, setAlertsCount] = useState(0);
@@ -113,6 +134,7 @@ export function App() {
   const nearBottomRef = useRef(true);
   const [, forceTick] = useState(0);
   const toastRefs = useRef({});
+  const liveRef = useRef(createLiveSessions());   // sessionId -> latest session object (background turns + saves)
 
   const refreshModels = useCallback(async () => {
     try {
@@ -209,9 +231,20 @@ export function App() {
   const showStudy = study && !cur && !chatTab && !boardOn;
   const showBoard = study && !boardOn ? false : boardOn;
 
-  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); setAllowCloudImages(false); refreshSessions(i); }
-  function newSession() { setCur(null); setChatTab(true); setShowSettings(false); setAllowCloudImages(false); boxRef.current?.focus(); }
+  function syncStatusFor(id, text = "") {
+    setStatus(streamsRef.current[id] ? "Thinking…" : (text || "Ready"));
+  }
+  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); setAllowCloudImages(false); setStatus("Ready"); refreshSessions(i); }
+  function newSession() { setCur(null); setChatTab(true); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); boxRef.current?.focus(); }
   async function openSession(id) {
+    const live = liveRef.current.get(id);
+    if (live) {
+      setCur({ ...live, msgs: [...(live.msgs ?? [])] });
+      setAllowCloudImages(live.allowCloudImages === true);
+      setChatTab(false);
+      syncStatusFor(id);
+      return;
+    }
     const s = await window.ketcode.sessions.get(id);
     if (s) {
       // drop ghost rows (empty bot bubbles from interrupted turns)
@@ -219,6 +252,7 @@ export function App() {
       setCur({ ...s, msgs });
       setAllowCloudImages(s.allowCloudImages === true);
       setChatTab(false);
+      syncStatusFor(id);
     }
   }
   function deleteSession(id) {
@@ -227,6 +261,17 @@ export function App() {
     if (idx < 0) return;
     setSessionLists((prev) => { const n = [...prev]; n[mode] = n[mode].filter((s) => s.id !== id); return n; });
     if (cur?.id === id) setCur(null);
+    // A running turn in the deleted chat must stop and never save the chat back.
+    if (turnBySessionRef.current.has(id)) {
+      try { window.ketcode.chat.stop(id); } catch { /* already gone */ }
+      turnBySessionRef.current.delete(id);
+      const offS = offBySessionRef.current.get(id);
+      if (offS) { try { offS(); } catch { /* already off */ } offBySessionRef.current.delete(id); }
+      const b = batchersRef.current.get(id);
+      if (b) { try { b.cancel(); } catch { /* ignore */ } batchersRef.current.delete(id); }
+      setSessionStream(id, null);
+    }
+    liveRef.current.delete(id);
     window.ketcode.sessions.delete(id);
     const toastId = `t-${Date.now()}`;
     toastRefs.current[toastId] = () => {
@@ -248,8 +293,12 @@ export function App() {
   }
 
   // ---- chat ----
-  function patchMsg(sessionId, fn) {
-    setCur((prev) => (prev && prev.id === sessionId ? { ...prev, msgs: fn(prev.msgs) } : prev));
+  // Every event updates the session's live copy even when another chat is on screen,
+  // so a turn that finishes in the background is saved and appears when you return.
+  function patchMsg(sessionId, fn, fallback = null) {
+    const next = liveRef.current.patch(sessionId, fn, fallback);
+    if (!next) return;
+    setCur((curPrev) => (curPrev && curPrev.id === sessionId ? { ...curPrev, msgs: next.msgs } : curPrev));
   }
   // PATCH 34: web streaming (replace mode). A module-scoped timestamp throttles the
   // re-render to about one every 120 ms; the final event is always applied.
@@ -332,8 +381,9 @@ export function App() {
   }
   function removeFile(i) { setAttachFiles((prev) => prev.filter((_, j) => j !== i)); }
 
-  const offRef = useRef(null); // the previous turn's event listener ? detached before a new send
-  const activeTurnRef = useRef(""); // id of the newest send; stale sends must not clear its stream
+  const offBySessionRef = useRef(new Map());   // sessionId -> event unsubscribe
+  const turnBySessionRef = useRef(new Map());  // sessionId -> active turnId
+  const batchersRef = useRef(new Map());       // sesionId -> token batcher
   // V5.14.8: run the whole loop from the composer. The strip shows the plan and the stage.
   async function runLoop() {
     const goal = box.trim();
@@ -366,19 +416,23 @@ export function App() {
 
   async function send(textOverride, opts = {}) {
     const text = (textOverride ?? box).trim();
-    // unstick a hung previous turn (a dead escalate/consult must never block the composer
+    const curSessionId = cur?.id ?? null;
+    const curStream = curSessionId ? streamsRef.current[curSessionId] ?? null : null;
+    // unstick a hung previous turn in THIS chat (a dead escalate/consult must never block the composer
     // forever — Enter doing NOTHING is the "no messages come from my models" symptom).
     // Idle > 90 s with no events = the turn is stuck: abort it and send the new message.
-    const streamStuck = Boolean(stream && Date.now() - (stream.lastEvAt ?? stream.t0 ?? 0) > 90000);
+    const streamStuck = isStreamStuck(curStream);
     if (streamStuck) {
-      try { await window.ketcode.chat.stop(stream.sessionId); } catch { /* already gone */ }
-      setStream(null);
+      try { await window.ketcode.chat.stop(curStream.sessionId); } catch { /* already gone */ }
+      setSessionStream(curStream.sessionId, null);
+      turnBySessionRef.current.delete(curStream.sessionId);
       setStatus("Ready");
     }
-    if (stream && !streamStuck) {
+    const busyHere = shouldQueueForSession(streamsRef.current, curSessionId);
+    if (busyHere) {
       if (text) {
         setQueuedMsgs((q) => {
-          const nextQ = enqueueMessage(q, text);
+          const nextQ = [...q, { text, sessionId: curSessionId }];
           setStatus(`Queued (${nextQ.length})`);
           return nextQ;
         });
@@ -389,35 +443,43 @@ export function App() {
     if (!text && !attachFiles.length) return;
     const files = attachFiles;
     if (!text && !files.length) return;
-    if (offRef.current) { try { offRef.current(); } catch { /* already off */ } offRef.current = null; }
     setBox(""); setAttachFiles([]); setStatus(files.length ? "Uploading to the web AI…" : "Thinking…");
     nearBottomRef.current = true;
     let thread = cur;
-    let baseMsgs = [];
     if (!thread) {
-      thread = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: files.length ? (files[0].name || "Files") : text.slice(0, 40), mode, msgs: [] };
-      setCur(thread);
+      thread = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: files.length ? (files[0].name || "Files") : text.slice(0, 40), mode, msgs: [], allowCloudImages };
       setChatTab(false);
-    } else {
-      baseMsgs = thread.msgs ?? [];
     }
+    const baseMsgs = thread.msgs ?? [];
     const turnId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    activeTurnRef.current = turnId;
-    const isActiveTurn = () => activeTurnRef.current === turnId;
+    turnBySessionRef.current.set(thread.id, turnId);
+    const isActiveTurn = () => turnBySessionRef.current.get(thread.id) === turnId;
     const userMsg = { r: "u", text, files: files.map((f) => ({ name: f.name, mime: f.mime, size: f.size })) };
     const botMsg = { r: "b", text: "", tools: [], userText: text, media: [] };
     const seeded = [...baseMsgs, userMsg, botMsg];
+    const threadMode = thread.mode ?? mode;
+    // Keep this chat's live copy so background events keep updating it while another chat is open.
+    const liveThread = { id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages };
+    liveRef.current.set(thread.id, liveThread);
+    setCur({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages });
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
-    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(mode)).catch(() => {});
-    patchMsg(thread.id, (msgs) => [...(msgs ?? []), userMsg, botMsg]);
-    setStream({ sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
+    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(threadMode)).catch(() => {});
+    setSessionStream(thread.id, { sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
     setCompacts({ n: 0, saved: 0, pct: 0 });
+    const prevOff = offBySessionRef.current.get(thread.id);
+    if (prevOff) { try { prevOff(); } catch { /* already off */ } offBySessionRef.current.delete(thread.id); }
+    const touchStream = (fn) => {
+      const s0 = streamsRef.current[thread.id];
+      if (!s0 || s0.turnId !== turnId) return;
+      const next = fn(s0);
+      if (next) setSessionStream(thread.id, next);
+    };
     const off = window.ketcode.chat.onEvent(thread.id, (ev) => {
       if (!isActiveTurn()) return;
-      if (ev.done) { setStream((s) => (s && s.turnId === turnId ? null : s)); setTasks((s2) => TL.settleWorkers(s2)); }
-      setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, lastEvAt: Date.now() } : s));
-      if (ev.stage) setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, stage: ev.stage, note: ev.note ?? s.note } : s));
-      if (ev.skill) setStream((s) => (s && s.sessionId === thread.id && s.turnId === turnId ? { ...s, skill: ev.skill } : s));
+      if (ev.done) { setSessionStream(thread.id, null); setTasks((s2) => TL.settleWorkers(s2)); }
+      touchStream((s) => ({ ...s, lastEvAt: Date.now() }));
+      if (ev.stage) touchStream((s) => ({ ...s, stage: ev.stage, note: ev.note ?? s.note }));
+      if (ev.skill) touchStream((s) => ({ ...s, skill: ev.skill }));
       // V5.14.10: "Compacted Nx" badge — only a real reduction counts, skips do not
       if (ev.stage === "Compacting") {
         const c = TL.parseCompaction(ev.note);
@@ -425,16 +487,18 @@ export function App() {
       }
       const tokenText = ev.token ?? ev.textDelta;
       if (tokenText) {
-        if (!tokenBatcherRef.current) {
-          tokenBatcherRef.current = createTokenBatcher({
+        let batcher = batchersRef.current.get(thread.id);
+        if (!batcher) {
+          batcher = createTokenBatcher({
             intervalMs: 40,
             onFlush: (chunk) =>
               patchMsg(thread.id, (msgs) =>
                 msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, text: m.text + chunk } : m))
-              ),
+              , liveThread),
           });
+          batchersRef.current.set(thread.id, batcher);
         }
-        tokenBatcherRef.current.push(tokenText);
+        batcher.push(tokenText);
       }
       if (ev.webStream) {
         const now = Date.now();
@@ -451,11 +515,11 @@ export function App() {
             }
             const base = typeof m.webStreamBase === "number" ? m.webStreamBase : m.text.length;
             return { ...m, webStreamBase: base, text: m.text.slice(0, base) + header + ev.webStream.full };
-          }));
+          }), liveThread);
         }
       }
-      if (ev.reasoning) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, think: (m.think ?? "") + ev.reasoning } : m)));
-      if (ev.media) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, media: [...(m.media ?? []), ...ev.media] } : m)));
+      if (ev.reasoning) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, think: (m.think ?? "") + ev.reasoning } : m)), liveThread);
+      if (ev.media) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, media: [...(m.media ?? []), ...ev.media] } : m)), liveThread);
       if (ev.autonomous || ev.subagent || (ev.tool && ev.tool.name === "task_plan")) setTasks((s2) => TL.applyEvent(s2, ev));
       if (ev.tool) patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
         if (i !== msgs.length - 1) return mm;
@@ -463,10 +527,10 @@ export function App() {
         const j = tools.findIndex((t) => t.id === ev.tool.id || (t.name === ev.tool.name && t.state === "asked" && ev.tool.state !== "asked"));
         const next = j >= 0 ? tools.map((t, k) => (k === j ? { ...t, ...ev.tool } : t)) : [...tools, ev.tool];
         return { ...mm, tools: next };
-      }));
-      if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: typeof ev.tier === "string" ? { id: ev.tier, model: ev.model } : ev.tier } : m)));
-      if (ev.diff) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, diff: ev.diff } : m)));
-      if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)));
+      }), liveThread);
+      if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: typeof ev.tier === "string" ? { id: ev.tier, model: ev.model } : ev.tier } : m)), liveThread);
+      if (ev.diff) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, diff: ev.diff } : m)), liveThread);
+      if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)), liveThread);
       if (ev.subagent) patchMsg(thread.id, (msgs) => msgs.map((m, i) => {
         if (i !== msgs.length - 1) return m;
         const list = m.agents ?? [];
@@ -475,48 +539,56 @@ export function App() {
         const stepped = a.state === "running" && a.note !== "started" ? 1 : 0;
         const row = { id: a.id, role: a.role, task: a.task, state: a.state, note: a.note, steps: (j >= 0 ? (list[j].steps ?? 0) : 0) + stepped };
         return { ...m, agents: j >= 0 ? list.map((x, k) => (k === j ? row : x)) : [...list, row] };
-      }));
-      if (ev.done) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 && m.agents ? { ...m, agents: m.agents.map((x) => (x.state === "running" ? { ...x, state: "done" } : x)) } : m)));
+      }), liveThread);
+      if (ev.done) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 && m.agents ? { ...m, agents: m.agents.map((x) => (x.state === "running" ? { ...x, state: "done" } : x)) } : m)), liveThread);
     });
-    offRef.current = off;
+    offBySessionRef.current.set(thread.id, off);
     try {
       const turnResult = await window.ketcode.chat.send({
-        sessionId: thread.id, mode, text: text || (files.length ? `Please look at my attached file(s) — ${files.map((f) => f.name).join(", ")}` : ""),
+        sessionId: thread.id, mode: threadMode, text: text || (files.length ? `Please look at my attached file(s) — ${files.map((f) => f.name).join(", ")}` : ""),
         modelId: activeModel?.id, permMode, routeMode, allowCloudImages,
         files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
       if (!isActiveTurn()) return;
+      const liveNow = liveRef.current.get(thread.id) || liveThread;
+      let finalMsgs = liveNow.msgs ?? seeded;
       const mutated = (turnResult?.toolResults ?? []).some((t) => ["write_file", "edit_file", "run_command", "clean_laptop"].includes(t.name) && t.result && t.result.ok !== false);
       setCanUndo(mutated && turnResult?.ok !== false);
-      setStatus("Ready");
-      setCur((live) => {
-        if (live?.id === thread.id) {
-          // V5.14.13: keep the turn's tool receipt on the assistant message, so a later turn
-          // still knows which tools really ran (the bubble itself stays clean).
-          const receipt = typeof turnResult?.toolReceipt === "string" ? turnResult.toolReceipt : "";
-          const receipts = Array.isArray(turnResult?.toolReceipts) && turnResult.toolReceipts.length ? turnResult.toolReceipts : undefined;
-          const toolHistory = Array.isArray(turnResult?.toolHistory) && turnResult.toolHistory.length ? turnResult.toolHistory : undefined;
-          const msgs = receipt || receipts || toolHistory
-            ? (live.msgs ?? []).map((m, i) => (i === (live.msgs ?? []).length - 1 && m.r === "b" ? { ...m, toolReceipt: receipt || undefined, toolReceipts: receipts, toolHistory } : m))
-            : live.msgs;
-          window.ketcode.sessions.save({ id: live.id, title: live.title, mode, msgs }).then(() => refreshSessions(mode));
-          const last = msgs?.[msgs.length - 1];
-          if (settings?.voice?.speakReplies && last?.r === "b" && last.text && !last.error) voice.speak(last.text, settings.voice);
-          return msgs === live.msgs ? live : { ...live, msgs };
-        }
-        return live;
-      });
+      if (curIdRef.current === thread.id) setStatus("Ready");
+      // V5.14.13: keep the turn's tool receipt on the assistant message, so a later turn
+      // still knows which tools really ran (the bubble itself stays clean).
+      const receipt = typeof turnResult?.toolReceipt === "string" ? turnResult.toolReceipt : "";
+      const receipts = Array.isArray(turnResult?.toolReceipts) && turnResult.toolReceipts.length ? turnResult.toolReceipts : undefined;
+      const toolHistory = Array.isArray(turnResult?.toolHistory) && turnResult.toolHistory.length ? turnResult.toolHistory : undefined;
+      if (receipt || receipts || toolHistory) {
+        finalMsgs = finalMsgs.map((m, i) => (i === finalMsgs.length - 1 && m.r === "b" ? { ...m, toolReceipt: receipt || undefined, toolReceipts: receipts, toolHistory } : m));
+      }
+      const savedThread = { ...liveNow, id: thread.id, title: liveNow.title ?? thread.title, mode: threadMode, msgs: finalMsgs, allowCloudImages: liveNow.allowCloudImages ?? allowCloudImages };
+      liveRef.current.set(thread.id, savedThread);
+      setCur((live) => (live?.id === thread.id ? { ...live, msgs: finalMsgs } : live));
+      window.ketcode.sessions.save(savedThread).then(() => {
+        if (liveRef.current.get(thread.id) === savedThread) liveRef.current.delete(thread.id);
+        refreshSessions(threadMode);
+      }).catch(() => {});
+      const last = finalMsgs?.[finalMsgs.length - 1];
+      if (curIdRef.current === thread.id && settings?.voice?.speakReplies && last?.r === "b" && last.text && !last.error) voice.speak(last.text, settings.voice);
     } catch (e) {
       if (isActiveTurn()) {
-        patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: e.message } : m)));
-        setStatus("Error");
+        patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: e.message } : m)), liveThread);
+        if (curIdRef.current === thread.id) setStatus("Error");
       }
     } finally {
-      off();
-      setStream((s) => (s && s.turnId === turnId ? null : s));
-      if (isActiveTurn()) setApprovals({});
-      if (opts.refocus !== false) boxRef.current?.focus();
+      const ourBatcher = batchersRef.current.get(thread.id);
+      if (ourBatcher) { try { ourBatcher.flush(); } catch { /* already flushed */ } batchersRef.current.delete(thread.id); }
+      if (offBySessionRef.current.get(thread.id) === off) { try { off(); } catch { /* already off */ } offBySessionRef.current.delete(thread.id); }
+      if (turnBySessionRef.current.get(thread.id) === turnId) {
+        turnBySessionRef.current.delete(thread.id);
+        setSessionStream(thread.id, null);
+        if (curIdRef.current === thread.id) setStatus((st) => (st === "Error" || st === "Stopped" ? st : "Ready"));
+        setApprovals({});
+      }
+      if (opts.refocus !== false && curIdRef.current === thread.id) boxRef.current?.focus();
     }
   }
   // V5.14.10: Pause = stop the running turn and KEEP the plan (Resume picks it up again).
@@ -528,17 +600,22 @@ export function App() {
     await stop();
   }
   async function stop() {
-    tokenBatcherRef.current?.flush();
-    if (stream) {
-      await window.ketcode.chat.stop(stream.sessionId);
-      patchMsg(stream.sessionId, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
+    const sid = cur?.id ?? null;
+    const s = sid ? streamsRef.current[sid] ?? null : null;
+    if (s) {
+      const b = batchersRef.current.get(sid);
+      if (b) { try { b.flush(); } catch { /* already flushed */ } batchersRef.current.delete(sid); }
+      await window.ketcode.chat.stop(sid);
+      patchMsg(sid, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
+      const live = liveRef.current.get(sid);
+      if (live) window.ketcode.sessions.save({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs, allowCloudImages: live.allowCloudImages }).then(() => refreshSessions(live.mode ?? mode)).catch(() => {});
+      turnBySessionRef.current.delete(sid);
+      const offS = offBySessionRef.current.get(sid);
+      if (offS) { try { offS(); } catch { /* already off */ } offBySessionRef.current.delete(sid); }
+      setSessionStream(sid, null);
     }
     voice.stopSpeaking();
-    activeTurnRef.current = "";
-    setStream(null); // clear immediately — the turn may take a moment to settle
     setStatus("Stopped");
-    // persist whatever is on screen right now
-    setCur((live) => { if (live) window.ketcode.sessions.save({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs }).catch(() => {}); return live; });
   }
   function retry(msgIndex) {
     if (!cur) return;
@@ -770,7 +847,7 @@ export function App() {
                           {visible.map((x, idx) => {
                             const i = startIndex + idx;
                             return (
-                              <Message key={i} msg={x} i={i} onRetry={retry} approvals={approvals} onApprove={onApprove}
+                              <Message key={i} msg={x} i={i} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
                                 onRollback={async () => {
                                   const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
                                   pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));

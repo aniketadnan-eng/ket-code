@@ -20,7 +20,7 @@ function dataDir() {
   return app.getPath("userData");
 }
 
-const state = { window: null, overlay: null, ready: false, consoleErrors: [], quitting: false, lastSeen: Date.now(), startedAt: Date.now() };
+const state = { window: null, overlay: null, ready: false, consoleErrors: [], quitting: false, lastSeen: Date.now(), startedAt: Date.now(), memTurns: new Map() };
 const aborts = new Map();          // sessionId -> AbortController
 const summaryTimers = new Map();   // sessionId -> deferred background-summary timer (local model)
 const approvals = new Map();       // id -> {resolve, timer}
@@ -192,7 +192,7 @@ function hideOverlay() {
 }
 
 // ---------------------------------------------------------------- approvals
-function requestApproval({ name, args, tool, signal }) {
+function requestApproval({ name, args, tool, signal, sessionId = null }) {
   const win = state.window;
   const id = `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   return new Promise((resolve) => {
@@ -201,12 +201,12 @@ function requestApproval({ name, args, tool, signal }) {
     const onAbort = () => { if (approvals.has(id)) { clearTimeout(timer); approvals.delete(id); resolve(false); } };
     signal?.addEventListener("abort", onAbort, { once: true });
     if (!win || win.isDestroyed()) { clearTimeout(timer); approvals.delete(id); resolve(false); return; }
-    win.webContents.send("approval:request", { id, name, args, tool, sessionId: null });
+    win.webContents.send("approval:request", { id, name, args, tool, sessionId });
   });
 }
 
 // ---------------------------------------------------------------- agent turns
-function agentContext() {
+function agentContext(sessionId = null) {
   const { Memory } = require("./tools.cjs");
   return {
     projectDir: stores.settings.get().projects.current || app.getAppPath(),
@@ -217,6 +217,7 @@ function agentContext() {
     alerts: stores.alerts,
     routine: stores.routine,
     memory: stores.memory,
+    memTurns: state.memTurns,
     study: stores.study,       // V5.14.3 Phase 2: the agent can drive the study dashboard
     safe: stores.safe,         // V5.14.3 Phase 3: snapshots on request
     cleaner: (() => { try { return require("./cleaner.cjs"); } catch { return null; } })(),
@@ -251,8 +252,65 @@ function agentContext() {
     },
     fullAccess: stores.settings.get().fullAccess === true,
     setProject: (abs) => stores.settings.set({ projects: { current: abs } }),
-    requestApproval,
+    // Keep approval cards tied to their own chat, so another chat never shows them.
+    requestApproval: (req) => requestApproval({ ...(req || {}), sessionId: req?.sessionId ?? sessionId }),
   };
+}
+
+/**
+ * Plugin MCP tools: start each configured server once (lazy, cached in state.mcp) and
+ * return tool definitions + handlers in the shape Engine v2 accepts as extraTools.
+ * Failures are skipped so a broken server never blocks a chat turn.
+ */
+async function ensurePluginMcpTools() {
+  const plugins = state.plugins?.plugins ?? [];
+  if (!plugins.length) return [];
+  if (!state.mcp) state.mcp = new Map();
+  const { McpClient } = require("./mcp.cjs");
+  const safeName = (v) => String(v).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+  const out = [];
+  for (const p of plugins) {
+    for (const def of Object.values(p.mcpServers || {})) {
+      let client = state.mcp.get(def.name);
+      if (!client) {
+        client = new McpClient({ ...def, timeoutMs: 15000 });
+        try {
+          await Promise.race([
+            (async () => { await client.start(); await client.listTools(); })(),
+            new Promise((_, rej) => { const t = setTimeout(() => rej(new Error("MCP server start timed out")), 5000); if (t.unref) t.unref(); }),
+          ]);
+          state.mcp.set(def.name, client);
+        } catch {
+          try { await client.stop(); } catch { /* already gone */ }
+          continue;
+        }
+      }
+      for (const t of client.tools || []) {
+        const name = `mcp__${safeName(def.name)}__${safeName(t.name)}`;
+        if (out.some((x) => x.name === name)) continue;
+        out.push({
+          name,
+          description: `${t.description || "MCP tool"} (MCP server: ${def.name})`.slice(0, 500),
+          inputSchema: t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} },
+          handler: async (args) => {
+            try {
+              const res = await client.callTool(t.name, args || {});
+              const text = McpClient.textOf(res);
+              return {
+                ok: res.isError !== true,
+                text: text.slice(0, 20000),
+                content: text.slice(0, 20000),
+                ...(res.isError ? { error: text.slice(0, 500) || "MCP tool returned an error" } : {}),
+              };
+            } catch (e) {
+              return { ok: false, error: String(e?.message ?? e) };
+            }
+          },
+        });
+      }
+    }
+  }
+  return out;
 }
 
 async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, permMode, routeMode, images, files, allowCloudImages }) {
@@ -342,7 +400,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   let summaryIsLocal = firstIsLocal;
   try {
     const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
-    const ctx = agentContext();
+    const ctx = agentContext(sessionId);
     const adaptersMod = useV2 ? require("./engine/adapters.cjs") : null;
     const adapters = useV2
       ? adaptersMod.createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal, allowCloudImages: cloudImagesAllowed })
@@ -356,8 +414,12 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     const probedLocalContextTokens = useV2 && localTarget && localTarget !== entries[0]
       ? await adaptersMod.probeContextTokens(localTarget).catch(() => null)
       : null;
+    // Plugin MCP tools (Claude Code .mcp.json layout): start on demand, pass to Engine v2.
+    let extraTools = [];
+    if (useV2) { try { extraTools = await ensurePluginMcpTools(); } catch { extraTools = []; } }
     const result = await engine.runTurn({
       ...adapters,
+      extraTools,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
       entries, primaryId: entries[0].id, sessionId, settings: stores.settings, ctx,
       contextTokens: probedContextTokens || undefined,
@@ -1258,10 +1320,19 @@ function registerIpc() {
       const { loadSkills, resolveSkillsDir } = require("./engine/skills.cjs");
       const homeDir = os.homedir();
       const projectDir = stores.settings.get().projects.current || app.getAppPath();
-      return loadSkills({
+      let pluginState = { plugins: [], commands: new Map() };
+      try {
+        pluginState = require("./plugins.cjs").loadAll({
+          pluginsDir: path.join(stores.dir, "plugins"),
+          disabled: stores.settings.get().plugins?.disabled ?? [],
+        });
+      } catch { /* plugins are optional */ }
+      const extraSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
+      const rows = loadSkills({
         workspaceDir: projectDir,
         homeDir,
         skillsDir: resolveSkillsDir(skCfg.directory, homeDir),
+        extraSkills,
       }).map((x) => ({
         name: x.name,
         description: x.description,
@@ -1269,6 +1340,16 @@ function registerIpc() {
         source: x.source,
         tags: x.tags || [],
       }));
+      const commandMap = new Map(pluginState.commands || []);
+      try {
+        for (const [name, cmd] of require("./plugins.cjs").loadCommands({ projectDir, homeDir })) commandMap.set(name, cmd);
+      } catch { /* commands are optional */ }
+      for (const c of commandMap.values()) {
+        if (c && c.name && !rows.some((r) => r.name === c.name)) {
+          rows.push({ name: c.name, description: c.description || "slash command", category: "command", source: c.source || "command", tags: [] });
+        }
+      }
+      return rows;
     } catch { return []; }
   });
 

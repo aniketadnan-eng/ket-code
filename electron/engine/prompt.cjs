@@ -3,75 +3,79 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { buildContextPromptBlock } = require("./context-files.cjs");
+const { buildWorkspaceBlock } = require("./workspace.cjs");
 
 const MAX_RULE_BYTES = 4096;
+const SYSTEM_TEMPLATE_FILE = path.join(__dirname, "prompts", "system.md");
 
-function readRuleFile(filePath) {
+/** Static base prompt lives in prompts/system.md (same layout idea as Letta/Goose/OpenCode). */
+function loadSystemTemplate() {
   try {
-    if (!filePath || !fs.existsSync(filePath)) return "";
-    const raw = fs.readFileSync(filePath, "utf8");
-    return raw.slice(0, MAX_RULE_BYTES).trim();
+    return fs.readFileSync(SYSTEM_TEMPLATE_FILE, "utf8").replace(/\r\n?/g, "\n").trim();
   } catch {
     return "";
   }
 }
 
-/**
- * System prompt builder for Engine v2.
- * - Instructs targeted tests (`npx vitest run <file>`) instead of full `npm test`.
- * - Auto-loads optional `<projectDir>/KETCODE.md` and `<homedir>/.ketcode/rules.md` (4 KB cap each).
- */
-function buildSystemPrompt({ mode = "ask", projectDir = "", fullAccess = false, homeDir = os.homedir(), skillsCatalog = "", profileBlock = "" } = {}) {
-  const lines = [
+function renderBase({ mode, projectDir, fullAccess }) {
+  const access = fullAccess
+    ? "Full access is ON: you may run commands and access paths as needed."
+    : `Work within projectDir (${projectDir || "."}). Destructive commands require approval.`;
+  const template = loadSystemTemplate();
+  if (template) {
+    return template
+      .replace(/\{\{ACCESS\}\}/g, access)
+      .replace(/\{\{MODE\}\}/g, String(mode || "ask"));
+  }
+  // Fallback when the template file is missing.
+  return [
     "You are Ket — Aniket's personal coding assistant on Windows.",
-    "Use `edit_file` (exact unique `old_string` -> `new_string`) for surgical edits and `write_file` for new files.",
-    "VERIFICATION: After editing code, run targeted tests with `npx vitest run <file>` instead of full `npm test`.",
-    "OS IS WINDOWS: Use PowerShell/cmd or built-in tools; avoid Unix-only commands.",
-    fullAccess
-      ? "Full access is ON: you may run commands and access paths as needed."
-      : `Work within projectDir (${projectDir || "."}). Destructive commands require user approval.`,
+    access,
     `Current mode: ${mode}.`,
-    "Never narrate or claim tool results you did not observe. Be concise and direct.",
-    "",
-    "Gather context first:",
-    "- Read relevant files with `read_file` and locate code with `grep` before changing anything.",
-    "- Batch independent lookups in one turn instead of one at a time.",
-    "- Never invent files, symbols, APIs, or imports; check the project manifest and neighbouring imports.",
-    "",
-    "Make changes through the tools, not the chat:",
-    "- Apply edits with tools, then summarise. Only show code when asked.",
-    "- Match existing style; touch only what the task needs.",
-    "- If an edit fails, re-read the file for exact contents before retrying.",
-    "",
-    "Verify, and know when to stop:",
-    "- Run relevant tests/lint/build and confirm they pass before claiming done.",
-    "- Fix root causes, not symptoms.",
-    "- Track multi-step work; reference code as path:line.",
-    "",
-    "Respect the user's repo: don't commit, push, or rewrite history unless asked, and never read, print, or commit secrets — leave .env and credential files alone unless explicitly asked.",
-    "",
-    "Roles: when the user asks a plain question that needs no tools, answer directly and concisely. When a task needs tools, do the work with tools and report results. Label which model did what when it matters.",
-  ];
-
-  const projectRules = projectDir ? readRuleFile(path.join(projectDir, "KETCODE.md")) : "";
-  if (projectRules) {
-    lines.push(`\n--- Project Rules (KETCODE.md) ---\n${projectRules}`);
-  }
-
-  const userRules = homeDir ? readRuleFile(path.join(homeDir, ".ketcode", "rules.md")) : "";
-  if (userRules) {
-    lines.push(`\n--- User Rules (~/.ketcode/rules.md) ---\n${userRules}`);
-  }
-
-  if (profileBlock) {
-    lines.push(String(profileBlock));
-  }
-
-  if (skillsCatalog) {
-    lines.push(`\n${String(skillsCatalog).trim()}`);
-  }
-
-  return lines.join("\n");
+    "Gather context first: read relevant files with `read_file` and locate code with `grep` before changing anything.",
+    "Never narrate or claim tool results you did not observe. Never read, print, or commit secrets.",
+  ].join("\n");
 }
 
-module.exports = { buildSystemPrompt, MAX_RULE_BYTES };
+/**
+ * System prompt builder for Engine v2.
+ * Layout (static first, dynamic last) follows the OpenHands/Goose prompt split so the
+ * prefix stays stable for prompt caching:
+ *   1. base rules (prompts/system.md)
+ *   2. project context files: KETCODE.md / AGENTS.md / CLAUDE.md, user rules/SOUL, project memory
+ *   3. user profile, skills catalog, workspace snapshot, extra role prompt
+ *   4. environment line (date, folder)
+ */
+function buildSystemPrompt({
+  mode = "ask",
+  projectDir = "",
+  fullAccess = false,
+  homeDir = os.homedir(),
+  skillsCatalog = "",
+  profileBlock = "",
+  extraPrompt = "",
+} = {}) {
+  const parts = [renderBase({ mode, projectDir, fullAccess })];
+
+  const contextBlock = buildContextPromptBlock({ projectDir, homeDir });
+  if (contextBlock) parts.push(contextBlock);
+
+  if (profileBlock) parts.push(String(profileBlock).trim());
+
+  if (skillsCatalog) parts.push(String(skillsCatalog).trim());
+
+  const workspaceBlock = projectDir ? buildWorkspaceBlock(projectDir) : "";
+  if (workspaceBlock) parts.push(workspaceBlock);
+
+  if (extraPrompt) parts.push(String(extraPrompt).trim());
+
+  // Dynamic tail: date and folder change often, so keep them at the end.
+  parts.push(
+    `Environment: Windows, shell is cmd.exe or PowerShell, working folder: ${projectDir || "."}. Date: ${new Date().toISOString().slice(0, 10)}.`
+  );
+
+  return parts.join("\n\n");
+}
+
+module.exports = { buildSystemPrompt, MAX_RULE_BYTES, SYSTEM_TEMPLATE_FILE, loadSystemTemplate };

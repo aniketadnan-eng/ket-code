@@ -31,6 +31,8 @@ async function runSubagents({
   callModel,
   // Optional per-tier router: callFor('coder'|'planner'|'local') -> callModel-like fn or null.
   callFor = null,
+  // Plugin / Claude-style agent roles: [{ name, description, body }]. A task with agent:<name> gets that role prompt.
+  pluginAgents = [],
   onEvent = () => {},
   signal,
   depth = 0,
@@ -54,7 +56,12 @@ async function runSubagents({
       if (t && typeof t === "object") {
         const prompt = String(t.prompt || t.task || t.goal || t.instructions || "").trim();
         if (!prompt) return null;
-        return { title: String(t.title || t.name || `worker-${i + 1}`), prompt, tier: normalizeWorkerTier(t.tier || t.route || t.model_role) };
+        return {
+          title: String(t.title || t.name || `worker-${i + 1}`),
+          prompt,
+          tier: normalizeWorkerTier(t.tier || t.route || t.model_role),
+          agent: String(t.agent || t.subagent || "").trim(),
+        };
       }
       return null;
     })
@@ -70,6 +77,14 @@ async function runSubagents({
   const runWorker = async (item, idx) => {
     const tier = normalizeWorkerTier(item.tier);
     const primary = typeof callFor === "function" ? callFor(tier) || callModel : callModel;
+    // A named plugin agent role prepends its Markdown body to the child system prompt.
+    const wantAgent = String(item.agent || "").toLowerCase();
+    const agentDef = wantAgent
+      ? (Array.isArray(pluginAgents) ? pluginAgents : []).find((a) => a && String(a.name || "").toLowerCase() === wantAgent)
+      : null;
+    const systemPromptExtra = agentDef
+      ? `--- Agent role: ${agentDef.name} ---\n${String(agentDef.body || "").slice(0, 4000)}`
+      : "";
     // Cloud worker failed -> the local core model takes over (calls are serialised by the caller).
     const localFallback = typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
     const childGateway = createToolGateway({
@@ -93,6 +108,7 @@ async function runSubagents({
         onEvent,
         signal,
         depth: depth + 1,
+        systemPromptExtra,
       });
     const noteFallback = () => {
       try {

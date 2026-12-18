@@ -596,6 +596,7 @@ function createToolGateway({
     // 5. Execution
     if (typeof customHandlers[toolName] === "function") {
       const res = await customHandlers[toolName](args, { projectDir, resolvedPath });
+      if (res == null) return { ok: false, error: `Tool '${toolName}' returned no result` };
       if ((toolName === "edit_file" || toolName === "write_file") && res?.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
       }
@@ -630,7 +631,13 @@ function createToolGateway({
     } else if (toolName === "run_command") {
       result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir));
     } else {
-      result = { ok: false, error: `Unknown tool: ${toolName}` };
+      const available = [
+        "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "run_command",
+        "task_plan", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
+        "web_consult", "plan_task", "spawn_subagents",
+        ...Object.keys(customHandlers || {}),
+      ];
+      result = { ok: false, error: `Unknown tool: ${toolName}. Use one of: ${[...new Set(available)].join(", ")}` };
     }
 
     // Persist oversized tool results to disk with a preview instead of sending

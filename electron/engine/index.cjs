@@ -1,6 +1,7 @@
 "use strict";
 
 const os = require("node:os");
+const path = require("node:path");
 const { createToolGateway, LOCAL_READ_CHAR_BUDGET, LOCAL_PERSIST_RESULT_THRESHOLD } = require("./tool-gateway.cjs");
 const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
 const { contextTokensFor, promptBudgetTokens } = require("./context.cjs");
@@ -81,6 +82,7 @@ async function runTurn(opts = {}) {
     images = [],
     maxTokens,
     contextTokens,
+    extraTools = [],
   } = opts;
 
   const rawEmit = typeof onEvent === "function" ? onEvent : () => {};
@@ -260,6 +262,21 @@ async function runTurn(opts = {}) {
   const promptContextTokens = promptBudgetTokens(mainEntry, effectiveContextTokens);
   const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
   const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
+  // Claude Code / ZCode plugin layout from <dataDir>/plugins (skills, commands, hooks, MCP).
+  let pluginState = { plugins: [], commands: new Map(), skills: new Map() };
+  try {
+    const disabled = Array.isArray(s?.plugins?.disabled) ? s.plugins.disabled : [];
+    const pluginsDir = opts.pluginsDir || (dataDir ? path.join(String(dataDir), "plugins") : "");
+    if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled });
+  } catch { /* plugins are optional */ }
+  const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
+  const pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
+  // Claude Code command folders (~/.claude/commands, <project>/.claude/commands) + plugins.
+  const commandMap = new Map(pluginState.commands || []);
+  try {
+    const extraCommands = require("../plugins.cjs").loadCommands({ projectDir, homeDir });
+    for (const [name, cmd] of extraCommands) commandMap.set(name, cmd);
+  } catch { /* commands are optional */ }
   const skills = Array.isArray(opts.skills)
     ? opts.skills
     : skillsCfg.enabled === false
@@ -268,8 +285,18 @@ async function runTurn(opts = {}) {
           workspaceDir: projectDir,
           homeDir,
           skillsDir: skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "",
+          extraSkills: pluginSkills,
         });
-  const skillsCatalog = buildSkillCatalog(skills);
+  const pluginCommands = Array.from(commandMap.values());
+  const commandsCatalog = pluginCommands.length
+    ? `\n--- Available slash commands (the user types /name; expand the matching command when useful) ---\n` +
+      pluginCommands.slice(0, 20).map((c) => `${c.name}: ${c.description || ""}`).join("\n")
+    : "";
+  const agentsCatalog = pluginAgents.length
+    ? `\n--- Available sub-agent roles (spawn_subagents agents[].agent) ---\n` +
+      pluginAgents.slice(0, 20).map((a) => `${a.name}: ${a.description || ""}`).join("\n")
+    : "";
+  const skillsCatalog = buildSkillCatalog(skills) + commandsCatalog + agentsCatalog;
   const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
 
   // Skills: /skillname forces a skill; otherwise router pre-match picks up to 2.
@@ -280,6 +307,17 @@ async function runTurn(opts = {}) {
     if (selectedSkills.some((x) => x.skill.name === skill.name)) return;
     selectedSkills.push({ skill, reason });
   };
+  // Plugin slash command: /name args -> expanded command body (Claude Code compatible).
+  const cmdMatch = /^\s*\/([A-Za-z0-9][A-Za-z0-9._:-]*)(?:[ \t]+|\r?\n|$)/.exec(effectiveUserText);
+  if (cmdMatch && commandMap.has(cmdMatch[1])) {
+    try {
+      const cmd = commandMap.get(cmdMatch[1]);
+      const argsText = effectiveUserText.slice(cmdMatch[0].length).trim();
+      const expanded = require("../plugins.cjs").expandCommand(cmd, argsText);
+      if (expanded) effectiveUserText = expanded;
+      emit({ stage: `command: ${cmd.name}`, note: cmd.description || "plugin command" });
+    } catch { /* command is optional */ }
+  }
   const slash = parseSlashSkill(effectiveUserText, skills);
   if (slash.matched) {
     effectiveUserText = slash.text;
@@ -326,15 +364,47 @@ async function runTurn(opts = {}) {
   }
 
   // Memory nudge (Hermes-style): hidden system note after 10 user turns with no
-  // memory_write. Never emitted as a UI event, never delays the reply.
+  // memory_write. Never emitted as a UI event, never delays the reply. The counter
+  // lives per session when the host provides a Map, so it survives across turns.
   const memState = ctx && typeof ctx === "object" ? ctx : {};
-  const memTurns = (Number(memState._memTurns) || 0) + 1;
+  const turnStore = memState.memTurns && typeof memState.memTurns.get === "function" ? memState.memTurns : null;
+  const prevMemTurns = turnStore ? Number(turnStore.get(sessionId)) || 0 : Number(memState._memTurns) || 0;
+  const memTurns = prevMemTurns + 1;
+  const setMemTurns = (n) => {
+    memState._memTurns = n;
+    if (turnStore) { try { turnStore.set(sessionId, n); } catch { /* ignore */ } }
+  };
   const memNudge = require("./memory.cjs").memoryNudge({ turnsSinceWrite: memTurns, mode });
   if (memNudge) {
-    history = [...history, { role: "system", content: memNudge, text: memNudge, pinned: true, memory: "memory_nudge" }];
-    memState._memTurns = 0;
+    // Wrap hidden notices in system-reminder tags (Letta-style) so small models see them as system text.
+    const note = `<system-reminder>\n${memNudge}\n</system-reminder>`;
+    history = [...history, { role: "system", content: note, text: note, pinned: true, memory: "memory_nudge" }];
+    setMemTurns(0);
   } else {
-    memState._memTurns = memTurns;
+    setMemTurns(memTurns);
+  }
+
+  // Plugin hooks (UserPromptSubmit): user-installed context feeds, capped and best-effort.
+  if (pluginState.plugins && pluginState.plugins.length) {
+    try {
+      const { runPluginHooks } = require("../plugins.cjs");
+      const hookResults = await runPluginHooks({
+        plugins: pluginState.plugins,
+        event: "UserPromptSubmit",
+        context: { hook_event_name: "UserPromptSubmit", prompt: effectiveUserText, cwd: projectDir, session_id: sessionId },
+        timeoutMs: 5000,
+        maxChars: 4000,
+      });
+      const hookText = hookResults
+        .filter((h) => h && h.ok && h.text)
+        .map((h) => `[plugin ${h.plugin}] ${h.text}`)
+        .join("\n")
+        .slice(0, 4000);
+      if (hookText) {
+        const content = `--- Plugin hook context (UserPromptSubmit) ---\n${hookText}`;
+        history = [...history, { role: "system", content, text: content, pinned: true, pluginHook: true }];
+      }
+    } catch { /* hooks are optional context */ }
   }
 
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
@@ -372,7 +442,10 @@ async function runTurn(opts = {}) {
       if (!store || typeof store.write !== "function") return { ok: false, error: "Memory store is not available" };
       try {
         const res = await store.write(key, value);
-        if (res?.ok !== false && ctx && typeof ctx === "object") ctx._memTurns = 0;
+        if (res?.ok !== false && ctx && typeof ctx === "object") {
+          ctx._memTurns = 0;
+          if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
+        }
         return res && typeof res === "object" ? res : { ok: true, key };
       } catch (err) {
         return { ok: false, error: String(err?.message ?? err) };
@@ -443,6 +516,7 @@ async function runTurn(opts = {}) {
         onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
         callModel,
         callFor: callForTier,
+        pluginAgents,
         onEvent: emit,
         signal,
         depth: 0,
@@ -458,11 +532,16 @@ async function runTurn(opts = {}) {
         onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
         callModel,
         callFor: callForTier,
+        pluginAgents,
         onEvent: emit,
         signal,
         depth: 0,
       }),
   };
+  // Host-provided tools (for example MCP tools from plugins): { name, description, inputSchema, handler }.
+  const extraToolList = (Array.isArray(extraTools) ? extraTools : []).filter((t) => t && t.name && typeof t.handler === "function");
+  const extraToolDefs = extraToolList.map(({ handler, ...def }) => def);
+  for (const t of extraToolList) customHandlers[t.name] = t.handler;
 
   // Approval bridge: use ctx.onAsk when provided, else main.cjs's requestApproval card.
   const onAsk =
@@ -557,6 +636,7 @@ async function runTurn(opts = {}) {
       skillBodies,
       profileBlock,
       eventLog,
+      extraTools: extraToolDefs,
     });
   } catch (err) {
     if (activeTier === "cloud" && typeof callLocal === "function") {
@@ -585,6 +665,7 @@ async function runTurn(opts = {}) {
         skillsCatalog,
         skillBodies,
         eventLog,
+        extraTools: extraToolDefs,
       });
     } else {
       throw err;
@@ -627,6 +708,7 @@ async function runTurn(opts = {}) {
       profileBlock,
       eventLog,
       disableTools: ranTools,
+      extraTools: extraToolDefs,
     });
   }
   } else {
@@ -653,6 +735,7 @@ async function runTurn(opts = {}) {
         skillBodies,
         profileBlock,
         eventLog,
+        extraTools: extraToolDefs,
       });
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
@@ -739,8 +822,14 @@ async function runTurn(opts = {}) {
         tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
       }
       // Local returned nothing: try a cloud model, never repeat tools it already ran.
-      const cloudPoolHas = [chatEntry, coderEntry, ...(Array.isArray(entries) ? entries : [])].some((e) => e && !isLocalEntry(e));
-      if (!signal?.aborted && emptyResult(tier1) && cloudPoolHas) {
+      // Pick a real cloud caller (the Chat role can itself be the local model).
+      const cloudCandidate = [coderEntry, chatEntry, ...(Array.isArray(entries) ? entries : [])].find((e) => e && !isLocalEntry(e)) || null;
+      const cloudFallbackFn = cloudCandidate
+        ? makeRoleCaller(cloudCandidate) || (typeof callModel === "function" ? callModel : null)
+        : typeof callModel === "function" && !isLocalEntry(entries?.[0])
+          ? callModel
+          : null;
+      if (!signal?.aborted && emptyResult(tier1) && typeof cloudFallbackFn === "function") {
         const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
         const ranTools = localToolHistory.length > 0;
         activeTier = "cloud";
@@ -755,7 +844,7 @@ async function runTurn(opts = {}) {
           projectDir,
           fullAccess,
           gateway,
-          callModel: firstReplyTimeout(primaryFn, 45000),
+          callModel: firstReplyTimeout(cloudFallbackFn, 45000),
           onEvent: emit,
           signal,
           images,
@@ -766,6 +855,7 @@ async function runTurn(opts = {}) {
           profileBlock,
           eventLog,
           disableTools: ranTools,
+          extraTools: extraToolDefs,
         });
       }
     }
@@ -943,6 +1033,7 @@ async function runTurn(opts = {}) {
       skillBodies,
       profileBlock,
       eventLog,
+      extraTools: extraToolDefs,
     });
     if (rescueTurn.aborted) {
       return finishTurn({
@@ -974,7 +1065,10 @@ async function runTurn(opts = {}) {
     }
   }
 
-  if ((tier1?.toolResults || []).some((t) => t && t.name === "memory_write")) ctx._memTurns = 0;
+  if ((tier1?.toolResults || []).some((t) => t && t.name === "memory_write")) {
+    ctx._memTurns = 0;
+    if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
+  }
   emit({ done: true });
   const finalResult = { ...tier1, tier: activeTier };
   if (fallbackFrom) finalResult.fallbackFrom = fallbackFrom;

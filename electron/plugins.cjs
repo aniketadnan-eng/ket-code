@@ -119,4 +119,99 @@ function expandCommand(cmd, argsText) {
   return body.trim();
 }
 
-module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter };
+/**
+ * Slash commands from Claude Code / Ket folders:
+ *   ~/.claude/commands/*.md, ~/.ketcode/commands/*.md (user)
+ *   <project>/.claude/commands/*.md, <project>/.ketcode/commands/*.md (project wins)
+ * Same frontmatter + $ARGUMENTS format as plugin commands.
+ */
+function loadCommands({ projectDir = "", homeDir = "" } = {}) {
+  const commands = new Map();
+  const roots = [];
+  const home = homeDir || require("node:os").homedir();
+  if (home) {
+    roots.push(path.join(home, ".claude", "commands"));
+    roots.push(path.join(home, ".ketcode", "commands"));
+  }
+  if (projectDir) {
+    roots.push(path.join(projectDir, ".claude", "commands"));
+    roots.push(path.join(projectDir, ".ketcode", "commands"));
+  }
+  for (const dir of roots) {
+    for (const e of listDirSafe(dir)) {
+      if (!e.isFile() || !e.name.endsWith(".md")) continue;
+      try {
+        const file = path.join(dir, e.name);
+        const { meta, body } = parseFrontmatter(fs.readFileSync(file, "utf8"));
+        const name = String(meta.name || e.name.slice(0, -3)).trim();
+        if (!name) continue;
+        commands.set(name, {
+          name,
+          description: meta.description ?? "",
+          body,
+          argumentHint: meta["argument-hint"] ?? "",
+          source: dir.includes(`${path.sep}.ketcode${path.sep}`) ? "ketcode-command" : "claude-command",
+          file,
+        });
+      } catch { /* a broken command file is skipped */ }
+    }
+  }
+  return commands;
+}
+
+/**
+ * Run user-installed plugin hooks for one event (Claude Code compatible stdin JSON).
+ * Hooks are context feeds only: stdout is returned as text, never run as a tool.
+ */
+function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}, timeoutMs = 5000, maxChars = 4000 } = {}) {
+  const want = String(event || "").toLowerCase().replace(/[_-]/g, "");
+  const jobs = [];
+  for (const p of Array.isArray(plugins) ? plugins : []) {
+    for (const h of p.hooks || []) {
+      const ev = String(h.event || "").toLowerCase().replace(/[_-]/g, "");
+      if (ev !== want) continue;
+      if (h.matcher && context.prompt) {
+        try { if (!new RegExp(String(h.matcher), "i").test(String(context.prompt))) continue; }
+        catch { /* bad matcher: run the hook anyway */ }
+      }
+      jobs.push({ plugin: p.id, hook: h });
+    }
+  }
+  if (!jobs.length) return Promise.resolve([]);
+  const { spawn } = require("node:child_process");
+  const runOne = (job) =>
+    new Promise((resolve) => {
+      let out = "";
+      let err = "";
+      let done = false;
+      let child = null;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        try { child?.kill(); } catch { /* already gone */ }
+        resolve({ plugin: job.plugin, event, ok, text: out.trim().slice(0, maxChars), ...(ok ? {} : { error: err.trim().slice(0, 300) || "hook failed" }) });
+      };
+      try {
+        child = spawn(String(job.hook.command), {
+          shell: true,
+          cwd: context.cwd || undefined,
+          env: { ...process.env, ...(job.hook.env || {}) },
+          windowsHide: true,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (e) {
+        err = String(e?.message ?? e);
+        finish(false);
+        return;
+      }
+      const timer = setTimeout(() => finish(false), Math.min(Number(job.hook.timeoutMs) || timeoutMs, 30000));
+      child.stdout.on("data", (d) => { out += d.toString(); if (out.length > maxChars * 2) out = out.slice(0, maxChars * 2); });
+      child.stderr.on("data", (d) => { err += d.toString(); });
+      child.on("error", (e) => { err = String(e?.message ?? e); clearTimeout(timer); finish(false); });
+      child.on("close", (code) => { clearTimeout(timer); finish(code === 0); });
+      try { child.stdin.write(JSON.stringify(context)); child.stdin.end(); } catch { /* hook may not read stdin */ }
+    });
+  return Promise.all(jobs.map(runOne));
+}
+
+module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands };

@@ -260,6 +260,8 @@ async function runCoreLoop({
   profileBlock = "",
   eventLog = null,
   disableTools = false,
+  extraTools = [],
+  systemPromptExtra = "",
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -278,7 +280,7 @@ async function runCoreLoop({
     return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
   }
 
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt: systemPromptExtra });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
@@ -294,7 +296,7 @@ async function runCoreLoop({
     failureStreakTool: null,
     failureStreakCount: 0,
   };
-  const tools = disableTools ? [] : toolDefsForDepth(depth);
+  const tools = disableTools ? [] : toolDefsForDepth(depth, extraTools);
   const messages = [
     ...(history || [])
       .filter((m) => m && (m.role === "user" || m.role === "assistant" || m.role === "tool" || m.role === "system"))
@@ -306,6 +308,7 @@ async function runCoreLoop({
           : {}),
         ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
         ...(Array.isArray(m.toolCalls) && m.toolCalls.length ? { toolCalls: m.toolCalls } : {}),
+        ...(m.pinned ? { pinned: true } : {}),
       })),
     { role: "user", content: userMessageText, text: userMessageText, ...(userImages.length ? { images: userImages } : {}) },
   ];

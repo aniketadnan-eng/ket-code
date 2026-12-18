@@ -184,7 +184,7 @@ const ENGINE_TOOL_DEFS = [
   },
   {
     name: "spawn_subagents",
-    description: "Run up to 4 child agents on independent sub-tasks in parallel. Each agent has { title, prompt, tier? } where tier is 'coder' (default: reads/writes code) or 'planner' (planning only).",
+    description: "Run up to 4 child agents on independent sub-tasks in parallel. Each agent has { title, prompt, tier?, agent? } where tier is 'coder' (default: reads/writes code) or 'planner' (planning only), and agent optionally names a plugin/Claude agent role (see Available sub-agent roles).",
     inputSchema: {
       type: "object",
       properties: {
@@ -200,9 +200,11 @@ const ENGINE_TOOL_DEFS = [
 
 const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent", "plan_task"]);
 
-function toolDefsForDepth(depth = 0) {
-  if (depth >= 1) return ENGINE_TOOL_DEFS.filter((t) => !CHILD_EXCLUDED_TOOLS.has(t.name));
-  return ENGINE_TOOL_DEFS;
+function toolDefsForDepth(depth = 0, extraTools = []) {
+  const base = depth >= 1 ? ENGINE_TOOL_DEFS.filter((t) => !CHILD_EXCLUDED_TOOLS.has(t.name)) : ENGINE_TOOL_DEFS;
+  const extra = (Array.isArray(extraTools) ? extraTools : []).filter((t) => t && t.name && !base.some((b) => b.name === t.name));
+  if (!extra.length) return base;
+  return [...base, ...extra].slice(0, 64);
 }
 
 module.exports = { ENGINE_TOOL_DEFS, toolDefsForDepth, CHILD_EXCLUDED_TOOLS };

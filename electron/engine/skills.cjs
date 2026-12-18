@@ -283,7 +283,7 @@ function ensureBundledSkills({ skillsDir, sourceDir = DEFAULT_BUNDLED_SKILLS_DIR
  * Load all skills from personal and workspace folders. Never throws.
  * Workspace skills override personal skills on name clash.
  */
-function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), skillsDir = "", onWarning } = {}) {
+function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), skillsDir = "", claudeDir = "", extraSkills = [], onWarning } = {}) {
   const warn =
     typeof onWarning === "function"
       ? onWarning
@@ -296,8 +296,28 @@ function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), skillsDi
         };
   const workspace = workspaceDir || projectDir || "";
   const byName = new Map();
+  // Claude Code personal skills (~/.claude/skills) are supported as a read-only source.
+  if (homeDir || claudeDir) {
+    scanRoot(claudeDir || path.join(homeDir || "", ".claude", "skills"), "claude", byName, warn);
+  }
   if (skillsDir || homeDir) {
     scanRoot(skillsDir ? resolveSkillsDir(skillsDir, homeDir) : path.join(homeDir, ".ketcode", "skills"), "personal", byName, warn);
+  }
+  // Plugin skills (Claude Code plugin layout) come next; personal Ket skills win on a clash.
+  for (const sk of Array.isArray(extraSkills) ? extraSkills : []) {
+    if (!sk || !sk.name || !sk.description) continue;
+    const name = String(sk.name).toLowerCase();
+    if (byName.has(name) || !VALID_NAME_RE.test(name) || name.length > MAX_NAME_CHARS) continue;
+    byName.set(name, {
+      name,
+      description: String(sk.description).replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION_CHARS),
+      body: String(sk.body ?? ""),
+      tags: Array.isArray(sk.tags) ? sk.tags : [],
+      dir: sk.dir || "",
+      file: sk.path || "",
+      source: sk.source || "plugin",
+      helperFiles: [],
+    });
   }
   if (workspace) scanRoot(path.join(workspace, ".ketcode", "skills"), "workspace", byName, warn);
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
