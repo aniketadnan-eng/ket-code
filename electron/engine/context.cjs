@@ -9,6 +9,9 @@ const DEFAULT_LOCAL_CONTEXT_TOKENS = 131072;
 const DEFAULT_CLOUD_CONTEXT_TOKENS = 32768;
 const CHARS_PER_TOKEN = 4;
 const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool schemas
+// Local models stay fast only with a lean prompt: cap the working context so old tool
+// results are compacted instead of re-read after every prompt-cache miss (Hermes-style).
+const LOCAL_PROMPT_BUDGET_TOKENS = 20480;
 
 function isLocalContextHost(entry) {
   if (!entry) return false;
@@ -34,6 +37,13 @@ function contextTokensFor(entry) {
   const n = Number(entry?.contextTokens ?? entry?.context_tokens);
   if (Number.isFinite(n) && n > 0) return Math.floor(n);
   return isLocalContextHost(entry) ? DEFAULT_LOCAL_CONTEXT_TOKENS : DEFAULT_CLOUD_CONTEXT_TOKENS;
+}
+
+/** Working prompt budget: local models use the lean cap; cloud keeps the full window. */
+function promptBudgetTokens(entry, probedTokens) {
+  const n = Number(probedTokens);
+  const base = Number.isFinite(n) && n > 0 ? Math.floor(n) : contextTokensFor(entry);
+  return isLocalContextHost(entry) ? Math.min(base, LOCAL_PROMPT_BUDGET_TOKENS) : base;
 }
 
 /** Tokens reserved for the reply (maxTokens + a small safety margin); never more than half the window. */
@@ -267,6 +277,9 @@ module.exports = {
   LOOP_READ_LIMIT,
   DEFAULT_LOCAL_CONTEXT_TOKENS,
   DEFAULT_CLOUD_CONTEXT_TOKENS,
+  LOCAL_PROMPT_BUDGET_TOKENS,
+  promptBudgetTokens,
+  isLocalContextHost,
   CHARS_PER_TOKEN,
   BUDGET_RATIO,
 };

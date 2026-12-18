@@ -41,10 +41,10 @@ function withSummary(history, summary) {
 /** Reopen: summary + recent messages, not the whole chat. */
 function buildHistoryFromSessionWithSummary(
   sessionMsgs,
-  { summary = "", includeToolMessages = true, keepRecent = 24 } = {}
+  { summary = "", includeToolMessages = true, keepRecent = 24, maxResultChars, maxTurnChars } = {}
 ) {
   const { buildHistoryFromSession } = require("./history.cjs");
-  const recent = buildHistoryFromSession(sessionMsgs, { includeToolMessages, keepRecent });
+  const recent = buildHistoryFromSession(sessionMsgs, { includeToolMessages, keepRecent, maxResultChars, maxTurnChars });
   return withSummary(recent, summary);
 }
 

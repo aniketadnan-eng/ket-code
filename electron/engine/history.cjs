@@ -2,6 +2,9 @@
 
 const MAX_HISTORY_TOOL_RESULT_CHARS = 12000;
 const MAX_HISTORY_TURN_TOOL_CHARS = 24000;
+// Leaner caps for local models: smaller history means faster prompt reads after a cache miss.
+const LOCAL_HISTORY_RESULT_CHARS = 4000;
+const LOCAL_HISTORY_TURN_CHARS = 8000;
 const TRUNCATED_MARKER = "\n…[truncated]";
 
 function truncateToolResultContent(content, maxChars = MAX_HISTORY_TOOL_RESULT_CHARS) {
@@ -169,7 +172,7 @@ function toolHistoryFromTools(tools) {
   return [{ role: "assistant", text: "", toolCalls: calls }, ...results];
 }
 
-function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, keepRecent = 30 } = {}) {
+function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, keepRecent = 30, maxResultChars, maxTurnChars } = {}) {
   const limit = Number.isFinite(keepRecent) && keepRecent > 0 ? Math.floor(keepRecent) : 30;
   const msgs = (Array.isArray(sessionMsgs) ? sessionMsgs : []).slice(-limit);
   if (!includeToolMessages) {
@@ -194,7 +197,12 @@ function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, kee
     }
     if (m.r !== "b") continue;
     const raw = Array.isArray(m.toolHistory) && m.toolHistory.length ? m.toolHistory : toolHistoryFromTools(m.tools);
-    if (raw.length) history.push(...normalizeToolHistory(raw));
+    if (raw.length) {
+      const caps = {};
+      if (maxResultChars != null) caps.maxResultChars = maxResultChars;
+      if (maxTurnChars != null) caps.maxTurnChars = maxTurnChars;
+      history.push(...normalizeToolHistory(raw, caps));
+    }
     const text = String(m.text ?? "");
     if (text.trim()) history.push({ role: "assistant", text, content: text });
   }
@@ -204,6 +212,8 @@ function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, kee
 module.exports = {
   MAX_HISTORY_TOOL_RESULT_CHARS,
   MAX_HISTORY_TURN_TOOL_CHARS,
+  LOCAL_HISTORY_RESULT_CHARS,
+  LOCAL_HISTORY_TURN_CHARS,
   truncateToolResultContent,
   normalizeToolHistory,
   toolHistoryFromTools,

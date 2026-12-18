@@ -1,14 +1,14 @@
 "use strict";
 
 const os = require("node:os");
-const { createToolGateway } = require("./tool-gateway.cjs");
+const { createToolGateway, LOCAL_READ_CHAR_BUDGET, LOCAL_PERSIST_RESULT_THRESHOLD } = require("./tool-gateway.cjs");
 const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
-const { contextTokensFor } = require("./context.cjs");
+const { contextTokensFor, promptBudgetTokens } = require("./context.cjs");
 const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs");
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
-const { tierForEntry } = require("./adapters.cjs");
+const { tierForEntry, isLocalEntry } = require("./adapters.cjs");
 const { appendEvent } = require("../eventlog.cjs");
 const { createEventLog } = require("./event-log.cjs");
 const {
@@ -199,6 +199,8 @@ async function runTurn(opts = {}) {
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
   const effectiveContextTokens = contextTokens ?? contextTokensFor(entries?.[0] || null);
+  // Local models get a lean prompt budget (old tool results compacted) so calls stay fast.
+  const promptContextTokens = promptBudgetTokens(entries?.[0] || null, effectiveContextTokens);
   const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
   const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
   const skills = Array.isArray(opts.skills)
@@ -390,6 +392,7 @@ async function runTurn(opts = {}) {
         ? (req) => ctx.requestApproval({ name: req.toolName, args: req.args, tool: req.toolName, signal })
         : null;
 
+  const localWorker = isLocalEntry(entries?.[0] || null);
   const gateway = createToolGateway({
     projectDir,
     mode,
@@ -399,6 +402,9 @@ async function runTurn(opts = {}) {
     onBeforeEdit: typeof opts.onBeforeEdit === "function" ? opts.onBeforeEdit : null,
     onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
     customHandlers,
+    // Local models get smaller tool results (spilled to disk above the cap) for faster prompts.
+    readCharBudget: localWorker ? LOCAL_READ_CHAR_BUDGET : null,
+    persistThreshold: localWorker ? LOCAL_PERSIST_RESULT_THRESHOLD : null,
   });
 
   // Tier 0: Role Routing (Cloud for no-tool chat, Local Qwen for tool work, Web Consult for big planning)
@@ -461,7 +467,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
-      contextTokens: effectiveContextTokens,
+      contextTokens: promptContextTokens,
       skillsCatalog,
       skillBodies,
       profileBlock,
@@ -490,7 +496,7 @@ async function runTurn(opts = {}) {
         signal,
         images,
         maxTokens: effectiveMaxTokens,
-        contextTokens: effectiveContextTokens,
+        contextTokens: promptContextTokens,
         skillsCatalog,
         skillBodies,
         eventLog,
@@ -530,7 +536,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
-      contextTokens: effectiveContextTokens,
+      contextTokens: promptContextTokens,
       skillsCatalog,
       skillBodies,
       profileBlock,
@@ -706,7 +712,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
-      contextTokens: effectiveContextTokens,
+      contextTokens: promptContextTokens,
       skillsCatalog,
       skillBodies,
       profileBlock,

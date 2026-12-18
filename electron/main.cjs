@@ -22,6 +22,7 @@ function dataDir() {
 
 const state = { window: null, overlay: null, ready: false, consoleErrors: [], quitting: false, lastSeen: Date.now(), startedAt: Date.now() };
 const aborts = new Map();          // sessionId -> AbortController
+const summaryTimers = new Map();   // sessionId -> deferred background-summary timer (local model)
 const approvals = new Map();       // id -> {resolve, timer}
 let stores = null;                 // all stores, set in whenReady
 
@@ -289,6 +290,8 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // consult...). A NEW message always wins: abort the old turn first — a stuck turn
   // must never make "nothing happens" the only option.
   try { aborts.get(sessionId)?.abort(); } catch { /* already gone */ }
+  // A new message cancels a pending idle summary so it does not evict the local model's prompt cache.
+  try { clearTimeout(summaryTimers.get(sessionId)); summaryTimers.delete(sessionId); } catch { /* none */ }
   const entries = [];
   const pickIds = [modelId, stores.settings.get().models.fallbackOrder ?? []].flat().filter(Boolean);
   for (const id of pickIds) {
@@ -304,11 +307,20 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // ("after a problem, no messages come from my models"). Drop empty bot messages here;
   // providers.cjs drops them defensively too.
   const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
+  // Local models get smaller historical tool results so prompt reads stay fast.
+  const firstIsLocal = useV2 && require("./engine/adapters.cjs").isLocalEntry(entries[0]);
+  const localHistoryCaps = firstIsLocal
+    ? (({ LOCAL_HISTORY_RESULT_CHARS, LOCAL_HISTORY_TURN_CHARS }) => ({
+        maxResultChars: LOCAL_HISTORY_RESULT_CHARS,
+        maxTurnChars: LOCAL_HISTORY_TURN_CHARS,
+      }))(require("./engine/history.cjs"))
+    : {};
   const history = useV2
     ? require("./engine/memory.cjs").buildHistoryFromSessionWithSummary(session?.msgs ?? [], {
         summary: session?.summary ?? "",
         includeToolMessages: true,
         keepRecent: 24,
+        ...localHistoryCaps,
       })
     : (session?.msgs ?? []).slice(-30)
         .filter((m) => m.r !== "tool")
@@ -362,7 +374,15 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     }
     if (chatSession.updated) { try { stores.sessions.setChatUrl(sessionId, chatSession.updated); } catch { /* best effort */ } } // PATCH 22
     try { stores.sessions.flush(); } catch { /* crash-safe: persist pending session writes */ }
-    try { require("./engine/memory.cjs").updateChatSummaryInBackground({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ }
+    const runSummary = () => { try { require("./engine/memory.cjs").updateChatSummaryInBackground({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ } };
+    if (firstIsLocal) {
+      // Local model: wait for idle so the background summary does not evict the prompt cache between quick turns.
+      const timer = setTimeout(() => { summaryTimers.delete(sessionId); runSummary(); }, 90000);
+      if (timer.unref) timer.unref();
+      summaryTimers.set(sessionId, timer);
+    } else {
+      runSummary();
+    }
   }
 }
 
