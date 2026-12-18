@@ -869,7 +869,7 @@ async function runTurn(opts = {}) {
       activeTier = "cloud";
       const roleTier = hasTools && coderEntry ? "coder" : "chat";
       emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier });
-      const cloudPrimary = firstReplyTimeout(primaryFn, 45000);
+      const cloudPrimary = firstReplyTimeout(primaryFn, 90000);
       try {
         tier1 = await runLoop(cloudPrimary);
       } catch (err) {
