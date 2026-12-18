@@ -80,11 +80,14 @@ function loadOne(dir, { id } = {}) {
       for (const h of arr) {
         if (!h || typeof h !== "object") continue;
         const matcher = h.matcher ?? "";
-        const flat = typeof h.command === "string" ? [{ type: "command", command: h.command, timeout: h.timeout_ms }] : [];
-        const nested = Array.isArray(h.hooks) ? h.hooks.filter((x) => x && (typeof x.command === "string")) : [];
+        // Flat shape uses timeout_ms; Claude's nested shape uses timeout in seconds.
+        const flat = typeof h.command === "string" ? [{ type: "command", command: h.command, timeoutMs: h.timeout_ms }] : [];
+        const nested = Array.isArray(h.hooks)
+          ? h.hooks.filter((x) => x && typeof x.command === "string").map((x) => ({ ...x, timeoutMs: x.timeout !== undefined ? Number(x.timeout) * 1000 : x.timeout_ms }))
+          : [];
         for (const cmd of [...flat, ...nested]) {
           if (cmd.type && cmd.type !== "command") continue;
-          const timeoutMs = Math.min(Number(cmd.timeout_ms ?? cmd.timeout ?? 10000) || 10000, 30000);
+          const timeoutMs = Math.min(Number(cmd.timeoutMs ?? 10000) || 10000, 30000);
           plugin.hooks.push({ event: String(evt), matcher, command: cmd.command, timeoutMs });
         }
       }
@@ -235,6 +238,45 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
 }
 
 /**
+ * Agent roles from Claude Code / Ket folders (same layout as loadCommands):
+ *   ~/.claude/agents/*.md, ~/.ketcode/agents/*.md,
+ *   <project>/.claude/agents/*.md, <project>/.ketcode/agents/*.md.
+ */
+function loadAgents({ projectDir = "", homeDir = "" } = {}) {
+  const agents = new Map();
+  const home = homeDir || require("node:os").homedir();
+  const roots = [];
+  if (home) {
+    roots.push(path.join(home, ".claude", "agents"));
+    roots.push(path.join(home, ".ketcode", "agents"));
+  }
+  if (projectDir) {
+    roots.push(path.join(projectDir, ".claude", "agents"));
+    roots.push(path.join(projectDir, ".ketcode", "agents"));
+  }
+  for (const dir of roots) {
+    for (const e of listDirSafe(dir)) {
+      if (!e.isFile() || !e.name.endsWith(".md")) continue;
+      try {
+        const file = path.join(dir, e.name);
+        const { meta, body } = parseFrontmatter(fs.readFileSync(file, "utf8"));
+        const name = String(meta.name || e.name.slice(0, -3)).trim();
+        if (!name) continue;
+        agents.set(name.toLowerCase(), {
+          name,
+          description: meta.description ?? "",
+          tools: meta.tools ?? "",
+          body,
+          source: dir.includes(`${path.sep}.ketcode${path.sep}`) ? "ketcode-agent" : "claude-agent",
+          file,
+        });
+      } catch { /* a broken agent file is skipped */ }
+    }
+  }
+  return agents;
+}
+
+/**
  * Project `.mcp.json` servers (Claude Code layout). Read only when the user turns on
  * settings.plugins.trustProjectMcp, because the file can be changed by any repo.
  */
@@ -258,4 +300,4 @@ function loadProjectMcp(projectDir) {
   return out;
 }
 
-module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands, loadProjectMcp };
+module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands, loadAgents, loadProjectMcp };

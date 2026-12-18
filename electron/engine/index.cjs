@@ -270,7 +270,13 @@ async function runTurn(opts = {}) {
     if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled });
   } catch { /* plugins are optional */ }
   const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
-  const pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
+  let pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
+  // Agent roles from ~/.claude/agents, ~/.ketcode/agents, <project>/.claude/agents, <project>/.ketcode/agents.
+  try {
+    const fileAgents = Array.from(require("../plugins.cjs").loadAgents({ projectDir, homeDir }).values());
+    const seenAgents = new Set(fileAgents.map((a) => String(a.name || "").toLowerCase()));
+    pluginAgents = [...fileAgents, ...pluginAgents.filter((a) => !seenAgents.has(String(a.name || "").toLowerCase()))];
+  } catch { /* agents are optional */ }
   // Claude Code command folders (~/.claude/commands, <project>/.claude/commands) + plugins.
   const commandMap = new Map(pluginState.commands || []);
   try {
@@ -914,6 +920,7 @@ async function runTurn(opts = {}) {
           eventLog,
           disableTools: ranTools,
           extraTools: extraToolDefs,
+          homeDir,
         });
       }
     }
@@ -1092,6 +1099,7 @@ async function runTurn(opts = {}) {
       profileBlock,
       eventLog,
       extraTools: extraToolDefs,
+      homeDir,
     });
     if (rescueTurn.aborted) {
       return finishTurn({

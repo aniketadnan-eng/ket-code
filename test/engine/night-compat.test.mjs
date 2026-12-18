@@ -354,3 +354,151 @@ describe("tier fallback, extra tools, per-session memory counter", () => {
     }
   });
 });
+
+describe("instructions and hooks reach subagents and tools", () => {
+  it("subagent child sees project instructions, profile, skills, role prompt, custom and extra tools", async () => {
+    const { runSubagents } = require("../../electron/engine/subagent.cjs");
+    const ws = tmpDir("sa-ws");
+    write(path.join(ws, "AGENTS.md"), "SUBAGENT-RULE: always run tests.");
+    write(path.join(ws, "package.json"), JSON.stringify({ scripts: { test: "echo ok" } }));
+    const prompts = [];
+    let step = 0;
+    try {
+      const res = await runSubagents({
+        args: { agents: [{ title: "w1", prompt: "do work", agent: "reviewer" }] },
+        projectDir: ws,
+        mode: "auto",
+        pluginAgents: [{ name: "reviewer", description: "reviews", body: "ROLE-BODY: review carefully." }],
+        skillsCatalog: "--- Available Skills ---\ncoolskill: does cool things",
+        profileBlock: "--- User profile ---\nAniket is a student.",
+        customHandlers: {
+          memory_read: () => ({ ok: true, text: "MEM" }),
+          spawn_subagents: () => ({ ok: true, note: "must not run in child" }),
+        },
+        extraTools: [{
+          name: "mcp__demo__ping",
+          description: "ping",
+          inputSchema: { type: "object", properties: {} },
+          handler: async () => ({ ok: true, text: "PONG" }),
+        }],
+        callModel: async (params) => {
+          prompts.push({ system: params.systemPrompt || "", tools: (params.tools || []).map((t) => t.name) });
+          step += 1;
+          if (step === 1) return { text: "", toolCalls: [{ id: "c1", name: "mcp__demo__ping", args: {} }] };
+          return { text: "child finished", toolCalls: [] };
+        },
+        onEvent: () => {},
+      });
+      expect(res.ok).toBe(true);
+      const sys = prompts[0].system;
+      expect(sys).toContain("SUBAGENT-RULE: always run tests.");
+      expect(sys).toContain("ROLE-BODY: review carefully.");
+      expect(sys).toContain("coolskill: does cool things");
+      expect(sys).toContain("Aniket is a student.");
+      expect(sys).toContain("Workspace snapshot");
+      expect(sys).toContain("test: echo ok");
+      expect(prompts[0].tools).toContain("read_file");
+      expect(prompts[0].tools).toContain("mcp__demo__ping");
+      expect(prompts[0].tools).not.toContain("spawn_subagents");
+      expect(prompts[0].tools).not.toContain("plan_task");
+      const ping = (res.results[0].toolResults || []).find((t) => t.name === "mcp__demo__ping");
+      expect(ping?.result?.ok).toBe(true);
+      expect(JSON.stringify(ping?.result)).toContain("PONG");
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it("loads Claude Code nested hooks.json shape and matches tool hooks by tool name", async () => {
+    const dir = tmpDir("hooks-plugin");
+    try {
+      write(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hp", version: "1.0.0" }));
+      write(path.join(dir, "hooks", "hooks.json"), JSON.stringify({
+        hooks: {
+          PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "echo hi", timeout: 5 }] }],
+          PostToolUse: [{ hooks: [{ type: "command", command: "echo post" }] }],
+          UserPromptSubmit: [{ command: "echo flat" }],
+        },
+      }));
+      const p = plugins.loadOne(dir, { id: "hp" });
+      expect(p.hooks).toHaveLength(3);
+      const pre = p.hooks.find((h) => h.event === "PreToolUse");
+      expect(pre.matcher).toBe("run_command");
+      expect(pre.timeoutMs).toBe(5000);
+      const post = p.hooks.find((h) => h.event === "PostToolUse");
+      expect(post.matcher).toBe("");
+      // matcher matches tool_name, not prompt
+      const ran = await plugins.runPluginHooks({ plugins: [p], event: "PreToolUse", context: { prompt: "please", tool_name: "read_file" } });
+      expect(ran).toEqual([]);
+      const hit = await plugins.runPluginHooks({ plugins: [p], event: "PreToolUse", context: { tool_name: "run_command" } });
+      expect(hit).toHaveLength(1);
+      expect(hit[0].ok).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("gateway PreToolUse hook can block a call and PostToolUse text is attached", async () => {
+    const { createToolGateway } = require("../../electron/engine/tool-gateway.cjs");
+    const ws = tmpDir("hook-gw");
+    write(path.join(ws, "a.txt"), "hello");
+    try {
+      const blockedGw = createToolGateway({
+        projectDir: ws,
+        mode: "auto",
+        preToolHook: async ({ toolName }) => (toolName === "run_command" ? { block: true, error: "Blocked by PreToolUse hook: nope" } : null),
+        postToolHook: async ({ toolName }) => (toolName === "read_file" ? { text: "[plugin p] post-note" } : null),
+      });
+      const blocked = await blockedGw.execute("run_command", { command: "echo hi" });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.hookBlocked).toBe(true);
+      expect(blocked.error).toContain("nope");
+      const read = await blockedGw.execute("read_file", { path: "a.txt" });
+      expect(read.ok).toBe(true);
+      expect(read.hookContext).toContain("post-note");
+      expect(read.content).toContain("hello");
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it("loads project .claude/skills and reads project .mcp.json only on request", () => {
+    const { loadSkills } = require("../../electron/engine/skills.cjs");
+    const ws = tmpDir("proj-extras");
+    const home = tmpDir("proj-home");
+    write(path.join(ws, ".claude", "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: deploy the app\n---\nDeploy steps.");
+    write(path.join(ws, ".mcp.json"), JSON.stringify({ mcpServers: { localtool: { command: "node", args: ["srv.cjs"] } } }));
+    try {
+      const skills = loadSkills({ workspaceDir: ws, homeDir: home });
+      expect(skills.map((s) => s.name)).toContain("deploy");
+      expect(skills.find((s) => s.name === "deploy").source).toBe("claude-project");
+      const servers = plugins.loadProjectMcp(ws);
+      expect(servers).toHaveLength(1);
+      expect(servers[0]).toMatchObject({ name: "localtool", command: "node", args: ["srv.cjs"] });
+      expect(plugins.loadProjectMcp(home)).toEqual([]);
+      // project agent roles (Claude Code agents/*.md layout)
+      write(path.join(ws, ".claude", "agents", "reviewer.md"), "---\nname: reviewer\ndescription: code reviewer\n---\nAGENT-BODY: check tests.");
+      const agents = plugins.loadAgents({ projectDir: ws, homeDir: home });
+      expect(agents.get("reviewer")?.body).toContain("AGENT-BODY: check tests.");
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("workspace cache clears when the project changes", () => {
+    const ws = tmpDir("ws-cache");
+    try {
+      write(path.join(ws, "package.json"), JSON.stringify({ scripts: { build: "echo b" } }));
+      clearWorkspaceCache();
+      const first = buildWorkspaceBlock(ws);
+      expect(first).toContain("build: echo b");
+      write(path.join(ws, "package.json"), JSON.stringify({ scripts: { build: "echo b", test: "echo t" } }));
+      expect(buildWorkspaceBlock(ws)).toBe(first); // cached snapshot
+      clearWorkspaceCache();
+      expect(buildWorkspaceBlock(ws)).toContain("test: echo t");
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
+  });
+});

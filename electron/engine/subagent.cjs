@@ -101,6 +101,10 @@ async function runSubagents({
     for (const [name, fn] of Object.entries(customHandlers || {})) {
       if (typeof fn === "function" && !CHILD_EXCLUDED_TOOLS.has(name)) childHandlers[name] = fn;
     }
+    // Extra host tools (for example MCP) carry their own handler; register it in the child too.
+    for (const t of Array.isArray(extraTools) ? extraTools : []) {
+      if (t && t.name && typeof t.handler === "function" && !CHILD_EXCLUDED_TOOLS.has(t.name)) childHandlers[t.name] = t.handler;
+    }
     const childGateway = createToolGateway({
       projectDir,
       mode,
