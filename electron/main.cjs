@@ -285,8 +285,7 @@ async function ensurePluginMcpTools() {
   const taken = new Set(pluginServers.map((s) => s.name));
   for (const s of projectServers) if (!taken.has(`project:${s.name}`) && !taken.has(s.name)) pluginServers.push({ ...s, name: s.name });
   for (const def of pluginServers) {
-    {
-      let client = state.mcp.get(def.name);
+    let client = state.mcp.get(def.name);
       if (!client) {
         client = new McpClient({ ...def, timeoutMs: 15000 });
         try {
@@ -323,7 +322,6 @@ async function ensurePluginMcpTools() {
           },
         });
       }
-    }
   }
   return out;
 }
