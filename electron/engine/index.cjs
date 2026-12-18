@@ -537,7 +537,7 @@ async function runTurn(opts = {}) {
       }
       const report = await cleaner.scan(ids, {});
       const totals = report.reduce((s, c) => ({ files: s.files + (c.files || 0), bytes: s.bytes + (c.bytes || 0) }), { files: 0, bytes: 0 });
-      return { ok: true, dryRun: true, report, totals, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes }))) : undefined, note: "Dry run. Ask me to clean it, or confirm in the approval card." };
+      return { ok: true, dryRun: true, report, totals, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes, errors: c.error ? [c.error] : [] }))) : undefined, note: "Dry run. Ask me to clean it, or confirm in the approval card." };
     },
     search_chats: (args) =>
       require("./memory.cjs").searchChats(args?.query, {

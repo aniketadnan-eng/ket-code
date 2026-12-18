@@ -507,8 +507,8 @@ const BUILTIN_TOOLS = [
         return { ok: true, applied: true, report, summary: ctx.cleaner.summarize(report) };
       }
       const report = await ctx.cleaner.scan(ids, {});
-      const totals = report.reduce((s, c) => ({ files: s.files + c.files, bytes: s.bytes + c.bytes }), { files: 0, bytes: 0 });
-      return { ok: true, dryRun: true, report, totals, summary: ctx.cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes }))), note: "Dry run. Ask me to clean it, or confirm in the approval card." };
+      const totals = report.reduce((s, c) => ({ files: s.files + (c.files || 0), bytes: s.bytes + (c.bytes || 0) }), { files: 0, bytes: 0 });
+      return { ok: true, dryRun: true, report, totals, summary: ctx.cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes, errors: c.error ? [c.error] : [] }))), note: "Dry run. Ask me to clean it, or confirm in the approval card." };
     },
   },
   {
