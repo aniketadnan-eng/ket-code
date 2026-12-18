@@ -18,6 +18,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { readJson, writeJsonAtomic, dayKey } = require("./util.cjs");
+const { isQuestionEcho } = require("./webconsult.cjs");
 
 const SERVICES = [
   { id: "gemini", name: "Gemini (web)", capabilities: ["text", "code", "image"] },
@@ -208,6 +209,9 @@ class WebPool {
           : await this.consultFor(picked).ask(String(prompt), opts);
       } catch (e) {
         r = { ok: false, reason: String(e?.message ?? e), service: svcName(picked) };
+      }
+      if (r && r.ok === true && isQuestionEcho(r.answer, prompt)) {
+        r = { ...r, ok: false, echo: true, reason: `${svcName(picked)} (web): the captured reply only repeated the question — no new answer was returned.` };
       }
       const note = this.noteResult(picked, { capability, result: r });
       // Label by the service we actually dispatched to; the driver's svc.name can lag

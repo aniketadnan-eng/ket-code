@@ -635,6 +635,30 @@ function isStaleAnswer(answer, baseLast, lastReturned) {
   return false;
 }
 
+/** True when a captured answer is mostly the question itself: high token overlap with
+ *  the prompt and almost no new words. Pure + exported for tests. */
+function isQuestionEcho(answer, question) {
+  const aRaw = String(answer ?? "").trim();
+  const qRaw = String(question ?? "").trim();
+  if (!aRaw || !qRaw) return false;
+  const tokenize = (x) => String(x).toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const a = tokenize(aRaw);
+  const q = tokenize(qRaw);
+  if (a.length < 4 || q.length < 4) return false;
+  const left = new Map();
+  for (const w of q) left.set(w, (left.get(w) ?? 0) + 1);
+  let covered = 0;
+  for (const w of a) {
+    const n = left.get(w) ?? 0;
+    if (n > 0) { covered += 1; left.set(w, n - 1); }
+  }
+  const coverage = covered / a.length;
+  const newTokens = a.length - covered;
+  const maxNew = Math.max(1, Math.floor(a.length * 0.12));
+  const notMuchLonger = a.length <= q.length * 1.6 + 3;
+  return coverage >= 0.8 && newTokens <= maxNew && notMuchLonger;
+}
+
 // PATCH 27 - ChatGPT attachment chip counter and file-input selector.
 function countAttachChips(labels, name) {
   if (!Array.isArray(labels) || typeof name !== "string" || !name) {
@@ -1429,12 +1453,24 @@ class WebConsult {
     // the WHOLE ask is hard-bounded: waiting for the page + the login/CAPTCHA windows + the
     // file uploads + the answer poll can never exceed the deadline, so busy always clears.
     const overallMs = consultDeadline({ timeoutMs, loginWaitMs, editorWaitMs, overheadMs, captchaWaitMs, visible, attachMs: attachBudgetMs(attachments) });
+    const runOnce = async (opts) => {
+      const r = await this.askCore(question, opts);
+      if (r && r.ok && isQuestionEcho(r.answer, question)) {
+        return { ok: false, echo: true, service: r.service || "Web AI", reason: `${r.service || "Web AI"} (web): the captured reply only repeated the question — no new answer was returned.` };
+      }
+      return r;
+    };
+    const runWithEchoRetry = async (opts) => {
+      const first = await runOnce(opts);
+      if (first?.ok || first?.echo !== true) return first;
+      return runOnce(opts);
+    };
     try {
       return await withDeadline((async () => {
-        if (!candidates.length) return await this.askCore(question, { resumeUrl, serviceId, timeoutMs, settings, visible, loginWaitMs, captchaWaitMs, maxChars, maxAnswerChars, editorWaitMs, gen, onUserNotify, onChunk, attachments, wantMedia, attachConfirmMs, attachUploadMs });
+        if (!candidates.length) return await runWithEchoRetry({ resumeUrl, serviceId, timeoutMs, settings, visible, loginWaitMs, captchaWaitMs, maxChars, maxAnswerChars, editorWaitMs, gen, onUserNotify, onChunk, attachments, wantMedia, attachConfirmMs, attachUploadMs });
         let last = null;
         for (const svc of candidates) {
-          const r = await this.askCore(question, { resumeUrl, serviceId: svc.id, timeoutMs, settings, visible, loginWaitMs, captchaWaitMs, maxChars, maxAnswerChars, editorWaitMs, gen, onUserNotify, onChunk, attachments, wantMedia, attachConfirmMs, attachUploadMs });
+          const r = await runWithEchoRetry({ resumeUrl, serviceId: svc.id, timeoutMs, settings, visible, loginWaitMs, captchaWaitMs, maxChars, maxAnswerChars, editorWaitMs, gen, onUserNotify, onChunk, attachments, wantMedia, attachConfirmMs, attachUploadMs });
           if (r.ok) return r;
           last = r;
           // a newer ask took over the window — stop touching the page entirely
@@ -1841,6 +1877,10 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
         }
         let text = "";
         const selCore = res.n > 0 && res.text ? extractAnswerCore(res.text, question) : "";
+        if (res.n > 0 && res.text && !selCore && isQuestionEcho(res.text, question)) {
+          this.ketLog("ECHO answer: captured element is mostly the question, failing");
+          return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
+        }
         if (selCore) {
           // V5.14.18: the last matching element is preferred (all[all.length - 1] in the
           // probe) and the text went through the marker/noise extraction — chrome never
@@ -1864,6 +1904,10 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
           const rawDiff = n.slice(p, n.length - s).trim();
           // V5.14.19: cut at the LAST prompt-echo line, drop chrome lines, marker extraction
           const diff = extractFromDiff(rawDiff, question);
+          if (!diff && isQuestionEcho(rawDiff, question)) {
+            this.ketLog("ECHO answer: body diff is mostly the question, failing");
+            return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
+          }
           if (!diffLogged) { diffLogged = true; this.ketLog("DIFF-RAW first=" + JSON.stringify(rawDiff.slice(0, 120)) + " last=" + JSON.stringify(rawDiff.slice(-120)) + " cleaned=" + JSON.stringify(diff.slice(0, 80))); }
           if (diff.length > 1) text = diff;
         }
@@ -1971,6 +2015,10 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
                       this.ketLog("STALE answer: reply equals the previous answer, failing loudly");
                       return { ok: false, reason: `${svc.name} (web): the new reply had no new text (it may be an image or a limit message) - nothing new was returned, try again`, service: svc.name };
                     }
+                    if (isQuestionEcho(cr.text, question)) {
+                      this.ketLog("ECHO answer: copied text is mostly the question, failing");
+                      return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
+                    }
                     this.lastAnswerByChat.set(k, cr.text);
                   }
                   return {
@@ -1980,7 +2028,15 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
                 }
                 return { ok: false, reason: `Web AI failed: ${cr.reason}, try again`, service: svc.name };
               }
+              if (isQuestionEcho(text, question)) {
+                this.ketLog("ECHO answer: captured text is mostly the question, failing");
+                return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
+              }
               const cleaned = cleanAnswer(text, question);
+              if (cleaned.length > 1 && isQuestionEcho(cleaned, question)) {
+                this.ketLog("ECHO answer: cleaned text is mostly the question, failing");
+                return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
+              }
               if (cleaned.length > 1) {
                 streamedText = cleaned; // PATCH 34: the poll text is the final answer
                 // V5.14.5: the media the web AI sends BACK (only when the caller asked)
@@ -2171,4 +2227,4 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
   }
 }
 
-module.exports = { WebConsult, DEFAULT_RECIPES, cleanAnswer, fenceCodeBlocks, domToMarkdown, extractAnswerCore, extractFromDiff, RECIPE_VERSION, consultDeadline, attachBudgetMs, normalizeAttachments, b64Bytes, countAttachChips, pickAttachInput, isStaleAnswer, streamShouldEmit };
+module.exports = { WebConsult, DEFAULT_RECIPES, cleanAnswer, fenceCodeBlocks, domToMarkdown, extractAnswerCore, extractFromDiff, RECIPE_VERSION, consultDeadline, attachBudgetMs, normalizeAttachments, b64Bytes, countAttachChips, pickAttachInput, isStaleAnswer, isQuestionEcho, streamShouldEmit };

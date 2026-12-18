@@ -278,6 +278,39 @@ describe("webconsult: cleanAnswer", () => {
   });
 });
 
+// ---- echoed answer: the captured reply is mostly the question ---------------------------
+describe("webconsult: echoed answer fails and retries once", () => {
+  const QUESTION = "Please look at the failing test and explain why the parser returns the wrong value for a nested object argument.";
+
+  it("treats a captured answer that is mostly the question as a failed consult and retries once", async () => {
+    const c = makeConsult({
+      ...ZAI,
+      answer: (n) => (n === 1 ? QUESTION : "The parser fails because the repair step rewrites the nested object before JSON.parse runs."),
+    });
+    const r = await c.ask(QUESTION, { serviceId: "zai", timeoutMs: 20000, editorWaitMs: 800 });
+    expect(r.ok).toBe(true);
+    expect(r.answer).toMatch(/repair step/);
+    expect(c.win._s.sendClicks).toBe(2);
+  }, 30000);
+
+  it("never returns an echoed answer as advice when both attempts echo the question", async () => {
+    const c = makeConsult({ ...ZAI, answer: QUESTION });
+    const r = await c.ask(QUESTION, { serviceId: "zai", timeoutMs: 20000, editorWaitMs: 800 });
+    expect(r.ok).toBe(false);
+    expect(r.answer).toBeUndefined();
+    expect(r.reason).toMatch(/repeat|question|echo/i);
+    expect(c.win._s.sendClicks).toBe(2);
+  }, 30000);
+
+  it("isQuestionEcho detects high overlap with the prompt and no new content", () => {
+    const { isQuestionEcho } = req("webconsult.cjs");
+    expect(typeof isQuestionEcho).toBe("function");
+    expect(isQuestionEcho(QUESTION, QUESTION)).toBe(true);
+    expect(isQuestionEcho(`${QUESTION}\nCopy`, QUESTION)).toBe(true);
+    expect(isQuestionEcho("Use a Map keyed by the argument name, then merge the nested object after parsing.", QUESTION)).toBe(false);
+  });
+});
+
 // ---- recipe upgrade on disk --------------------------------------------------------------
 describe("webconsult: stale stored recipes are upgraded", () => {
   it("replaces a v1 (old-DOM) z.ai recipe with the shipped v2 one", () => {

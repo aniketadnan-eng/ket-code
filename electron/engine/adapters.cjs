@@ -2,6 +2,7 @@
 
 const http = require("node:http");
 const https = require("node:https");
+const { isQuestionEcho } = require("../webconsult.cjs");
 
 /**
  * Live Production Adapters for KetCode Engine v2.
@@ -498,29 +499,38 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     }
     const prompt = promptParts.join("\n");
     const serviceId = service || "gemini";
+    const echoError = (label, svc) => `${label} (${svc || serviceId}): the captured reply only repeated the question — no new answer was returned`;
+    let lastError = "";
 
     try {
       if (typeof ctx?.askWeb === "function") {
         const r = await ctx.askWeb({ service: serviceId, question: prompt, files, diff, errorTrace, mode });
-        if (r) return { ok: r.ok !== false, service: r.service || serviceId, answer: r.answer || r.text || "", error: r.error || r.reason };
+        if (r && r.ok !== false) {
+          const answer = r.answer || r.text || "";
+          if (!isQuestionEcho(answer, prompt)) return { ok: true, service: r.service || serviceId, answer };
+          lastError = echoError("web consult", r.service || serviceId);
+        } else if (r) lastError = r.error || r.reason || "web consult failed";
       }
       if (ctx?.webPool && typeof ctx.webPool.askText === "function") {
         const r = await ctx.webPool.askText(prompt, { timeoutMs: 120000, serviceId });
         if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
-          return { ok: true, service: r.service || serviceId, answer: r.answer || r.text || "" };
-        }
-        if (r) return { ok: false, service: r.service || serviceId, error: r.reason || r.error || "web pool returned no answer" };
+          const answer = r.answer || r.text || "";
+          if (!isQuestionEcho(answer, prompt)) return { ok: true, service: r.service || serviceId, answer };
+          lastError = echoError("web pool", r.service || serviceId);
+        } else if (r) lastError = r.reason || r.error || "web pool returned no answer";
       }
       if (ctx?.webConsult && typeof ctx.webConsult.ask === "function") {
         const r = await ctx.webConsult.ask(prompt, { serviceId, timeoutMs: 120000 });
         if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
-          return { ok: true, service: r.service || serviceId, answer: r.answer || r.text || "" };
-        }
-        if (r) return { ok: false, service: r.service || serviceId, error: r.reason || r.error || "web consult returned no answer" };
+          const answer = r.answer || r.text || "";
+          if (!isQuestionEcho(answer, prompt)) return { ok: true, service: r.service || serviceId, answer };
+          lastError = echoError("web consult", r.service || serviceId);
+        } else if (r) lastError = r.reason || r.error || "web consult returned no answer";
       }
     } catch (e) {
       return { ok: false, service: serviceId, error: String(e?.message || e) };
     }
+    if (lastError) return { ok: false, service: serviceId, error: lastError };
     return { ok: false, service: serviceId, error: "WebConsult service unavailable" };
   }
 
