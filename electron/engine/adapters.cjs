@@ -244,7 +244,11 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     return out;
   }
 
-  async function callModel({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, onEvent: callEvent } = {}) {
+  // Build a caller for one pool of saved-model entries. `callModel` below is the
+  // default pool (composer pick + fallback order); `makeCaller([entry])` lets the
+  // engine call one role model (Chat, Planner, Coder/Subagent, Local).
+  function makeCaller(poolEntries) {
+  return async function callModelWithPool({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
     const fullMessages = normalizeMessages(messages, systemPrompt);
@@ -261,7 +265,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       );
     }
 
-    const configuredPool = (Array.isArray(entries) ? entries : []).filter((e) => e && e.url && e.model);
+    const configuredPool = (Array.isArray(poolEntries) ? poolEntries : []).filter((e) => e && e.url && e.model);
     if (configuredPool.length === 0) {
       return { text: "Error: No model is configured — add one under the model picker.", toolCalls: [], error: true };
     }
@@ -441,7 +445,9 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       attempts,
       ...(fallbacks.length ? { fallbacks } : {}),
     };
+  };
   }
+  const callModel = makeCaller(entries);
 
   async function callLocal({ prompt, timeoutMs = 2500 } = {}) {
     const localUrl = s?.local?.url || "http://127.0.0.1:8080/v1/chat/completions";
@@ -550,6 +556,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
 
   return {
     callModel,
+    makeCaller,
     callLocal,
     askWeb,
     onBeforeEdit,

@@ -110,6 +110,13 @@ const TOOL_SCHEMAS = {
       error_trace: { type: "string" },
     },
   },
+  plan_task: {
+    required: ["goal"],
+    properties: {
+      goal: { type: "string" },
+      context: { type: "string" },
+    },
+  },
   spawn_subagents: {
     required: ["agents"],
     properties: {

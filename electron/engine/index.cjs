@@ -8,7 +8,15 @@ const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs")
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
-const { tierForEntry, isLocalEntry } = require("./adapters.cjs");
+const { tierForEntry, isLocalEntry, supportsVision } = require("./adapters.cjs");
+const {
+  roleEntryOf,
+  runLocalSerial,
+  runPlanner,
+  firstReplyTimeout,
+  isPlanRequest,
+  loadRepoMap,
+} = require("./tiers.cjs");
 const { appendEvent } = require("../eventlog.cjs");
 const { createEventLog } = require("./event-log.cjs");
 const {
@@ -198,9 +206,58 @@ async function runTurn(opts = {}) {
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
-  const effectiveContextTokens = contextTokens ?? contextTokensFor(entries?.[0] || null);
+
+  // Role tiers (Engine v2 + live adapters): Chat, Planner, Coder/Subagent, Local core.
+  // Without opts.makeCaller (unit tests / simple callers) every tier falls back to the
+  // composer's callModel and callLocal, so the old path is unchanged.
+  const useTiers = typeof opts.makeCaller === "function";
+  const makeRoleCaller = (entry) => (useTiers && entry ? opts.makeCaller([entry]) : null);
+  const chatEntry = roleEntryOf(ctx, "chat");
+  const plannerEntry = roleEntryOf(ctx, "planner");
+  const coderEntry = roleEntryOf(ctx, "coder");
+  const localEntry =
+    roleEntryOf(ctx, "local") ||
+    (Array.isArray(entries) ? entries.find((e) => e && isLocalEntry(e)) : null) ||
+    null;
+  const chatCall = makeRoleCaller(chatEntry) || callModel;
+  const coderCall = makeRoleCaller(coderEntry) || chatCall;
+  const plannerCall = makeRoleCaller(plannerEntry) || null;
+  const localCoreCall = makeRoleCaller(localEntry) || null;
+  const serialLocalCall = localCoreCall
+    ? (args = {}) => runLocalSerial(() => localCoreCall(args))
+    : null;
+  const callForTier = useTiers
+    ? (tier) => {
+        if (tier === "local") return serialLocalCall;
+        if (tier === "planner") return plannerCall || coderCall || chatCall;
+        return coderCall || chatCall;
+      }
+    : null;
+  // Local helpers (intent, review) use the Local slot when it is set.
+  const localHelper =
+    useTiers && localCoreCall
+      ? async (args = {}) => {
+          try {
+            const r = await runLocalSerial(() =>
+              localCoreCall({
+                messages: [{ role: "user", text: String(args?.prompt || "") }],
+                maxTokens: 320,
+                signal: args?.signal || signal,
+                onEvent: () => {},
+              })
+            );
+            const text = String(r?.text || "").trim();
+            return r && !r.error && text ? { text } : null;
+          } catch {
+            return null;
+          }
+        }
+      : callLocal;
+
+  const mainEntry = (useTiers ? coderEntry || chatEntry : null) || entries?.[0] || null;
+  const effectiveContextTokens = contextTokens ?? contextTokensFor(mainEntry);
   // Local models get a lean prompt budget (old tool results compacted) so calls stay fast.
-  const promptContextTokens = promptBudgetTokens(entries?.[0] || null, effectiveContextTokens);
+  const promptContextTokens = promptBudgetTokens(mainEntry, effectiveContextTokens);
   const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
   const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
   const skills = Array.isArray(opts.skills)
@@ -259,7 +316,7 @@ async function runTurn(opts = {}) {
   const route = await classifyIntent({
     userText: effectiveUserText,
     hasHistory: history.length > 0 || selectedSkills.length > 0,
-    callLocal,
+    callLocal: localHelper,
     onEvent: emit,
   });
   if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
@@ -354,6 +411,27 @@ async function runTurn(opts = {}) {
     },
     web_consult: (args) =>
       consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, signal, onEvent: emit }),
+    plan_task: async (args) => {
+      const goal = String(args?.goal || args?.task || args?.prompt || "").trim();
+      if (!goal) return { ok: false, error: "goal is required" };
+      if (!plannerCall && !serialLocalCall) {
+        return { ok: false, error: "No Planner model is set. Pick one in Settings → Models → Task models." };
+      }
+      emit({ stage: "Planning", note: "Planner is reasoning about the task" });
+      const planned = await runPlanner({
+        userText: `${goal}${args?.context ? `\n\nContext:\n${String(args.context).slice(0, 2000)}` : ""}`,
+        projectDir,
+        mode,
+        repoMap: loadRepoMap(projectDir),
+        plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
+        localCall: serialLocalCall,
+        signal,
+      });
+      if (planned.aborted || signal?.aborted) return { ok: false, aborted: true, error: "aborted" };
+      if (!planned.ok) return { ok: false, error: planned.error || "Planner gave no plan" };
+      newLog("plan", { by: planned.by, chars: planned.plan.length, via: "plan_task" });
+      return { ok: true, plan: planned.plan, by: planned.by };
+    },
     spawn_subagent: (args) =>
       runSubagents({
         args,
@@ -364,6 +442,7 @@ async function runTurn(opts = {}) {
         onAsk: ctx?.onAsk || null,
         onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
         callModel,
+        callFor: callForTier,
         onEvent: emit,
         signal,
         depth: 0,
@@ -378,6 +457,7 @@ async function runTurn(opts = {}) {
         onAsk: ctx?.onAsk || null,
         onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
         callModel,
+        callFor: callForTier,
         onEvent: emit,
         signal,
         depth: 0,
@@ -407,7 +487,10 @@ async function runTurn(opts = {}) {
     persistThreshold: localWorker ? LOCAL_PERSIST_RESULT_THRESHOLD : null,
   });
 
-  // Tier 0: Role Routing (Cloud for no-tool chat, Local Qwen for tool work, Web Consult for big planning)
+  // Tier 0: Role Routing
+  // - Role tiers (live app): Chat replies, Planner plans, Coder/Subagent works with tools,
+  //   Local core is the quiet fallback and runs alone (one local call at a time).
+  // - Legacy path (no opts.makeCaller): cloud for no-tool chat, local for tool work, web consult for big tasks.
   const askWebFnForRole = askWeb || ctx?.askWeb;
   const hasTools =
     opts.hasTools !== undefined
@@ -422,13 +505,15 @@ async function runTurn(opts = {}) {
     isBigTask,
     cloudAvailable: typeof callModel === "function",
     localAvailable: typeof callLocal === "function",
-    webConsultAvailable: typeof askWebFnForRole === "function",
+    webConsultAvailable: !useTiers && typeof askWebFnForRole === "function",
   });
 
   let activeTier = roleDecision.role === "cloud" ? "cloud" : "local";
   let fallbackFrom;
   let backgroundCorrection;
+  let tier1;
 
+  if (!useTiers) {
   if (roleDecision.role === "web_consult" && typeof askWebFnForRole === "function") {
     emit({ tier: "web_consult", stage: "Consulting Frontier for step plan" });
     try {
@@ -453,7 +538,7 @@ async function runTurn(opts = {}) {
   emit({ tier: activeTier, model: activeTier === "cloud" ? modelLabel : undefined, role: activeTier });
 
   // Tier 1: Free Cloud / Local Core Loop
-  let tier1;
+  tier1 = undefined;
   try {
     tier1 = await runCoreLoop({
       userText: effectiveUserText,
@@ -544,18 +629,159 @@ async function runTurn(opts = {}) {
       disableTools: ranTools,
     });
   }
+  } else {
+    // ----- Role tiers: Chat / Planner / Coder-Subagent / Local core -----
+    const localContextBudget = localEntry
+      ? promptBudgetTokens(localEntry, opts.localContextTokens ?? contextTokensFor(localEntry))
+      : promptContextTokens;
+    const localLoopCall = serialLocalCall;
+    const runLoop = (callFn, { contextTokensIn = promptContextTokens } = {}) =>
+      runCoreLoop({
+        userText: effectiveUserText,
+        history,
+        mode,
+        projectDir,
+        fullAccess,
+        gateway,
+        callModel: callFn,
+        onEvent: emit,
+        signal,
+        images,
+        maxTokens: effectiveMaxTokens,
+        contextTokens: contextTokensIn,
+        skillsCatalog,
+        skillBodies,
+        profileBlock,
+        eventLog,
+      });
+    const emptyResult = (r) =>
+      !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
+
+    // 1) Planner: Plan mode, big tasks or an explicit plan request.
+    if ((mode === "plan" || isBigTask || isPlanRequest(effectiveUserText)) && (plannerCall || localLoopCall)) {
+      emit({ stage: "Planning", note: "Planner is writing the plan" });
+      const planned = await runPlanner({
+        userText: effectiveUserText,
+        projectDir,
+        mode,
+        repoMap: loadRepoMap(projectDir),
+        plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
+        localCall: localLoopCall,
+        signal,
+      });
+      if (planned.aborted || signal?.aborted) {
+        return finishTurn({ ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] });
+      }
+      if (planned.ok && planned.plan) {
+        emit({ tier: "planner", model: planned.model || plannerEntry?.model || localEntry?.model || modelLabel });
+        newLog("plan", { by: planned.by, chars: planned.plan.length, via: mode === "plan" ? "plan-mode" : "task" });
+        if (mode === "plan") {
+          emit({ token: planned.plan });
+          emit({ done: true });
+          return finishTurn({ ok: true, text: planned.plan, toolResults: [], stopped: false, intent: "task", tier: "planner" });
+        }
+        effectiveUserText = `${effectiveUserText}\n\n[Planner plan — follow these steps]\n${planned.plan}`;
+      } else {
+        emit({ stage: "Planner", note: "Planner gave no plan — the chat model continues" });
+      }
+    }
+
+    // 2) Pick the caller: Coder for tool work, Chat for a plain reply, Local for image turns.
+    const wantedEntry = hasTools ? coderEntry || chatEntry || entries?.[0] : chatEntry || entries?.[0];
+    const pickedLocal = Boolean(wantedEntry && isLocalEntry(wantedEntry));
+    const primaryFn = hasTools ? coderCall : chatCall;
+    const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
+
+    if (!pickedLocal && images?.length && localLoopCall && visionEntry) {
+      // The local model is the vision helper: image turns run on local when it can see images.
+      activeTier = "local";
+      emit({ tier: "local", model: localEntry?.model || modelLabel, role: "local" });
+      try {
+        tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+    } else if (!pickedLocal) {
+      activeTier = "cloud";
+      const roleTier = hasTools && coderEntry ? "coder" : "chat";
+      emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier });
+      const cloudPrimary = firstReplyTimeout(primaryFn, 45000);
+      try {
+        tier1 = await runLoop(cloudPrimary);
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+      // Quiet takeover: cloud failed, timed out or returned nothing -> the local core model continues.
+      if (!signal?.aborted && emptyResult(tier1) && localLoopCall) {
+        activeTier = "local";
+        fallbackFrom = roleTier;
+        const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
+        logEvent({ kind: "fallback", from: roleTier, to: "local", reason });
+        newLog("fallback", { fallbackFrom: roleTier, from: roleTier, to: "local", reason });
+        emit({ tier: "local", fallbackFrom: roleTier, stage: `Cloud failed (${reason}); local core is taking over` });
+        try {
+          tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+        } catch (err) {
+          if (err?.aborted || signal?.aborted) throw err;
+          if (emptyResult(tier1)) throw err;
+        }
+      }
+    } else {
+      // The chosen model is the local model itself: run it (one local call at a time).
+      activeTier = "local";
+      emit({ tier: "local", model: wantedEntry?.model || modelLabel, role: "local" });
+      try {
+        tier1 = await runLoop(localLoopCall || primaryFn, { contextTokensIn: localContextBudget });
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+      // Local returned nothing: try a cloud model, never repeat tools it already ran.
+      const cloudPoolHas = [chatEntry, coderEntry, ...(Array.isArray(entries) ? entries : [])].some((e) => e && !isLocalEntry(e));
+      if (!signal?.aborted && emptyResult(tier1) && cloudPoolHas) {
+        const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
+        const ranTools = localToolHistory.length > 0;
+        activeTier = "cloud";
+        fallbackFrom = "local";
+        logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
+        newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
+        emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
+        tier1 = await runCoreLoop({
+          userText: effectiveUserText,
+          history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
+          mode,
+          projectDir,
+          fullAccess,
+          gateway,
+          callModel: firstReplyTimeout(primaryFn, 45000),
+          onEvent: emit,
+          signal,
+          images,
+          maxTokens: effectiveMaxTokens,
+          contextTokens: promptContextTokens,
+          skillsCatalog,
+          skillBodies,
+          profileBlock,
+          eventLog,
+          disableTools: ranTools,
+        });
+      }
+    }
+  }
 
   if (
     activeTier === "cloud" &&
     roleDecision.backgroundReview &&
-    typeof callLocal === "function" &&
+    typeof localHelper === "function" &&
     tier1?.text &&
     !tier1.aborted
   ) {
     const review = await reviewCloudAnswer({
       userText: effectiveUserText,
       cloudAnswer: tier1.text,
-      callLocal,
+      callLocal: localHelper,
     });
     if (review.hasError && review.correction) {
       backgroundCorrection = review.correction;
@@ -589,7 +815,7 @@ async function runTurn(opts = {}) {
       projectDir,
       editedFiles,
       isVerified: Boolean(tier1.isVerified),
-      callLocal,
+      callLocal: localHelper,
     });
     if (!criticRes.ok) criticRejections = 1;
     const cpId =
@@ -742,7 +968,7 @@ async function runTurn(opts = {}) {
         projectDir,
         editedFiles,
         isVerified: Boolean(rescueTurn.isVerified),
-        callLocal,
+        callLocal: localHelper,
       });
       criticRejections = criticRes.ok ? 0 : criticRejections + 1;
     }

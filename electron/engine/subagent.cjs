@@ -5,6 +5,14 @@ const { runCoreLoop } = require("./core-loop.cjs");
 
 const MAX_WORKERS = 4;
 
+/** Worker tier: 'coder' (default, reads/writes) or 'planner' (planning only). 'local' runs on the local core model. */
+function normalizeWorkerTier(v) {
+  const t = String(v || "").trim().toLowerCase();
+  if (t === "planner" || t === "plan") return "planner";
+  if (t === "local" || t === "local-core" || t === "core") return "local";
+  return "coder";
+}
+
 /**
  * Unified child-loop sub-agents for Engine v2.
  * Supports `spawn_subagent` (single task) and `spawn_subagents` (list of tasks).
@@ -21,6 +29,8 @@ async function runSubagents({
   onAsk = null,
   onRepoMapRefresh = null,
   callModel,
+  // Optional per-tier router: callFor('coder'|'planner'|'local') -> callModel-like fn or null.
+  callFor = null,
   onEvent = () => {},
   signal,
   depth = 0,
@@ -40,11 +50,11 @@ async function runSubagents({
 
   const validTasks = tasks
     .map((t, i) => {
-      if (typeof t === "string") return { title: `worker-${i + 1}`, prompt: t.trim() };
+      if (typeof t === "string") return { title: `worker-${i + 1}`, prompt: t.trim(), tier: "coder" };
       if (t && typeof t === "object") {
         const prompt = String(t.prompt || t.task || t.goal || t.instructions || "").trim();
         if (!prompt) return null;
-        return { title: String(t.title || t.name || `worker-${i + 1}`), prompt };
+        return { title: String(t.title || t.name || `worker-${i + 1}`), prompt, tier: normalizeWorkerTier(t.tier || t.route || t.model_role) };
       }
       return null;
     })
@@ -56,12 +66,12 @@ async function runSubagents({
 
   const capped = validTasks.length > MAX_WORKERS;
   const toRun = validTasks.slice(0, MAX_WORKERS);
-  const results = [];
 
-  for (const item of toRun) {
-    if (signal?.aborted) {
-      return { ok: false, aborted: true, results };
-    }
+  const runWorker = async (item, idx) => {
+    const tier = normalizeWorkerTier(item.tier);
+    const primary = typeof callFor === "function" ? callFor(tier) || callModel : callModel;
+    // Cloud worker failed -> the local core model takes over (calls are serialised by the caller).
+    const localFallback = typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
     const childGateway = createToolGateway({
       projectDir,
       mode,
@@ -70,29 +80,70 @@ async function runSubagents({
       onAsk,
       onRepoMapRefresh,
     });
-
-    const res = await runCoreLoop({
-      userText: item.prompt,
-      history: [],
-      mode,
-      projectDir,
-      fullAccess,
-      modelLabel: item.title,
-      gateway: childGateway,
-      callModel,
-      onEvent,
-      signal,
-      depth: depth + 1,
-    });
-
-    results.push({
+    const runOnce = (callFn) =>
+      runCoreLoop({
+        userText: item.prompt,
+        history: [],
+        mode,
+        projectDir,
+        fullAccess,
+        modelLabel: item.title,
+        gateway: childGateway,
+        callModel: callFn,
+        onEvent,
+        signal,
+        depth: depth + 1,
+      });
+    const noteFallback = () => {
+      try {
+        onEvent({ subagent: { id: `sa${idx + 1}`, role: tier, task: item.title, state: "running", note: "cloud worker failed — local core takes over" } });
+      } catch {
+        /* UI only */
+      }
+    };
+    let res;
+    try {
+      res = await runOnce(primary);
+      const empty = !String(res?.text || "").trim() && !(Array.isArray(res?.toolResults) && res.toolResults.length > 0);
+      if (!signal?.aborted && res && (res.ok === false || res.error || empty) && localFallback && localFallback !== primary) {
+        noteFallback();
+        res = await runOnce(localFallback);
+      }
+    } catch (err) {
+      if (err?.aborted || signal?.aborted) throw err;
+      if (localFallback && localFallback !== primary) {
+        noteFallback();
+        res = await runOnce(localFallback);
+      } else {
+        throw err;
+      }
+    }
+    return {
       title: item.title,
-      ok: res.ok !== false,
-      text: res.text || "",
-      toolResults: res.toolResults || [],
-    });
-  }
+      tier,
+      ok: res?.ok !== false,
+      text: res?.text || "",
+      toolResults: res?.toolResults || [],
+    };
+  };
 
+  // Cloud workers run in parallel. Local fallbacks are serialised by the tier router,
+  // so one local slot is never hit twice at once.
+  const settled = await Promise.allSettled(toRun.map((item, i) => runWorker(item, i)));
+  const results = settled.map((r, i) =>
+    r.status === "fulfilled"
+      ? r.value
+      : {
+          title: toRun[i].title,
+          tier: normalizeWorkerTier(toRun[i].tier),
+          ok: false,
+          text: "",
+          toolResults: [],
+          error: String(r.reason?.message ?? r.reason ?? "worker failed"),
+        }
+  );
+
+  if (signal?.aborted) return { ok: false, aborted: true, results };
   return {
     ok: results.every((r) => r.ok),
     results,

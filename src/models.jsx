@@ -12,6 +12,14 @@ const ROLES = [
   ["search", "Search"], ["coder", "Coder"], ["image", "Image"],
 ];
 
+// Engine v2 task tiers: one saved model per job.
+const TIER_DEFS = [
+  ["chat", "Chat (final reply)", "Sends the answer to you. Leave on composer pick to use the model selected in the chat box."],
+  ["planner", "Planner", "Smart cloud model that reasons and writes the plan for big tasks and Plan mode."],
+  ["coder", "Coder / Subagent", "Cloud model that reads, writes and runs tools. Parallel sub-agents use it too."],
+  ["local", "Local core", "Small local model: images, summaries, review, and quiet fallback when cloud fails or is slow."],
+];
+
 export function ModelDialog({ edit, onClose, onSaved }) {
   const [name, setName] = useState(edit?.name ?? "");
   const [url, setUrl] = useState(edit?.url ?? "");
@@ -279,19 +287,37 @@ export function ModelsPage({ models, onModels, toast }) {
         <div className="hint2 meta" style={{ marginTop: 8 }}>Order = fallback: if a model is rate-limited or down, Ket tries the next one before showing an error.</div>
       </div>
       <div className="card">
-        <h3>Roles (Manual per role)</h3>
-        <div className="meta" style={{ marginBottom: 10 }}>Used when a model's Type is “Manual (per role)”. Leave on “same as Chat” if unsure.</div>
+        <h3>Task models</h3>
+        <div className="meta" style={{ marginBottom: 10 }}>Pick one model per job. Chat replies. Planner reasons and makes the plan. Coder reads, writes and runs tools (also parallel sub-agents). Local sees images, writes summaries, reviews edits, and takes over quietly when cloud fails. Local calls run one at a time.</div>
         <div className="roles">
-          {ROLES.map(([role, label]) => (
+          {TIER_DEFS.map(([role, label, hint]) => (
             <div className="f" key={role}>
               <label>{label}</label>
               <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
-                <option value="">same as Chat</option>
-                {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                <option value="">
+                  {role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "coder" ? "same as Chat" : "auto (local on :8080)"}
+                </option>
+                {models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.model ? ` — ${m.model}` : ""}</option>)}
               </select>
+              <div className="hint2" style={{ marginTop: 4 }}>{hint}</div>
             </div>
           ))}
         </div>
+        <details style={{ marginTop: 10 }}>
+          <summary>Legacy roles (old engine)</summary>
+          <div className="meta" style={{ margin: "8px 0 10px" }}>Used only by the old built-in engine when a model's Type is “Manual (per role)”. Leave on “same as Chat” if unsure.</div>
+          <div className="roles">
+            {ROLES.map(([role, label]) => (
+              <div className="f" key={role}>
+                <label>{label}</label>
+                <select value={settings.pipeline.roles?.[role] ?? ""} onChange={(e) => setRole(role, e.target.value)}>
+                  <option value="">same as Chat</option>
+                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </details>
         <div className="setrow" style={{ marginTop: 10 }}>
           <div><div className="lbl">Pipeline rounds</div><div className="hint2">Tool rounds per message (default 3)</div></div>
           <input type="number" min={1} max={10} value={settings.pipeline.rounds} onChange={(e) => setSettings({ ...settings, pipeline: { ...settings.pipeline, rounds: Number(e.target.value) } })} onBlur={(e) => window.ketcode.settings.set({ pipeline: { rounds: Number(e.target.value) } })} />

@@ -338,6 +338,8 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     } catch { /* best effort */ }
   }
   const chatSession = { url: session?.chatUrl ?? "", updated: "" }; // PATCH 22: one ChatGPT chat per Ket session
+  let summaryEntry = entries[0];
+  let summaryIsLocal = firstIsLocal;
   try {
     const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
     const ctx = agentContext();
@@ -345,13 +347,21 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     const adapters = useV2
       ? adaptersMod.createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId, signal: ctl.signal, allowCloudImages: cloudImagesAllowed })
       : {};
+    // Role tiers: the Local slot (or a local entry) does summaries, review and fallback.
+    const localRoleEntry = (() => { try { return ctx.roleEntry("local"); } catch { return null; } })();
+    const localTarget = useV2 ? (localRoleEntry || entries.find((e) => adaptersMod.isLocalEntry(e)) || null) : null;
+    if (localTarget) { summaryEntry = localTarget; summaryIsLocal = adaptersMod.isLocalEntry(localTarget); }
     // Read the real local context window (llama.cpp / PolyStrata /props or /v1/models).
     const probedContextTokens = useV2 ? await adaptersMod.probeContextTokens(entries[0]).catch(() => null) : null;
+    const probedLocalContextTokens = useV2 && localTarget && localTarget !== entries[0]
+      ? await adaptersMod.probeContextTokens(localTarget).catch(() => null)
+      : null;
     const result = await engine.runTurn({
       ...adapters,
       history, convSummary: session?.summary ?? "", userText: text, mode: permMode ?? stores.settings.get().permissionMode ?? "ask",
       entries, primaryId: entries[0].id, sessionId, settings: stores.settings, ctx,
       contextTokens: probedContextTokens || undefined,
+      localContextTokens: probedLocalContextTokens || undefined,
       checkpointId,
       signal: ctl.signal, images, files: uploadFiles, chatSession,
       routeMode: ["auto", "web", "self"].includes(routeMode) ? routeMode : (stores.settings.get().routing?.mode ?? "auto"),
@@ -374,9 +384,9 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     }
     if (chatSession.updated) { try { stores.sessions.setChatUrl(sessionId, chatSession.updated); } catch { /* best effort */ } } // PATCH 22
     try { stores.sessions.flush(); } catch { /* crash-safe: persist pending session writes */ }
-    const runSummary = () => { try { require("./engine/memory.cjs").updateChatSummaryInBackground({ sessionId, session: stores.sessions.get(sessionId), entry: entries[0], store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ } };
-    if (firstIsLocal) {
-      // Local model: wait for idle so the background summary does not evict the prompt cache between quick turns.
+    const runSummary = () => { try { require("./engine/memory.cjs").updateChatSummaryInBackground({ sessionId, session: stores.sessions.get(sessionId), entry: summaryEntry, store: stores.sessions }).then((r) => { if (r && !r.skipped) { try { require("./ketlog.cjs").logEvent(stores.dir, { kind: r.ok ? "summary:ok" : "summary:fail", text: String(r.reason ?? ""), meta: { to: r.to } }); } catch { /* log only */ } } }).catch(() => {}); } catch { /* a summary never blocks a turn */ } };
+    if (summaryIsLocal) {
+      // Local summary model: wait for idle so the background summary does not evict the prompt cache between quick turns.
       const timer = setTimeout(() => { summaryTimers.delete(sessionId); runSummary(); }, 90000);
       if (timer.unref) timer.unref();
       summaryTimers.set(sessionId, timer);

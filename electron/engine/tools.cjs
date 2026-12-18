@@ -171,14 +171,26 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "plan_task",
+    description: "Ask the Planner model for a numbered step-by-step plan before a complex task. Read-only. Returns { plan }.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "What the plan must achieve" },
+        context: { type: "string", description: "Extra context (optional)" },
+      },
+      required: ["goal"],
+    },
+  },
+  {
     name: "spawn_subagents",
-    description: "Run up to 4 child agents on independent sub-tasks in this project. Each agent has { title, prompt }.",
+    description: "Run up to 4 child agents on independent sub-tasks in parallel. Each agent has { title, prompt, tier? } where tier is 'coder' (default: reads/writes code) or 'planner' (planning only).",
     inputSchema: {
       type: "object",
       properties: {
         agents: {
           type: "array",
-          description: "List of { title, prompt }",
+          description: "List of { title, prompt, tier?: 'coder'|'planner' }",
         },
       },
       required: ["agents"],
@@ -186,7 +198,7 @@ const ENGINE_TOOL_DEFS = [
   },
 ];
 
-const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent"]);
+const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent", "plan_task"]);
 
 function toolDefsForDepth(depth = 0) {
   if (depth >= 1) return ENGINE_TOOL_DEFS.filter((t) => !CHILD_EXCLUDED_TOOLS.has(t.name));
