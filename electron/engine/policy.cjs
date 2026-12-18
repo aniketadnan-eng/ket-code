@@ -30,6 +30,8 @@ function isDestructiveAction(toolName, args = {}) {
     const cmd = String(args.command || "");
     return DESTRUCTIVE_CMD_PATTERNS.some((re) => re.test(cmd));
   }
+  if (toolName === "clean_laptop") return args?.apply === true;
+  if (toolName === "pc_maintenance") return String(args?.action || "").toLowerCase() === "maintain";
   return false;
 }
 

@@ -221,6 +221,23 @@ const ENGINE_TOOL_DEFS = [
       required: ["agents"],
     },
   },
+  {
+    name: "pc_maintenance",
+    description: "SSD & PC maintenance. action=scan (read-only: drive health, TRIM state, free space). action=maintain (enables Storage Sense auto-cleanup, runs an SSD TRIM retrim, cleans temp/crash dumps/recycle bin, returns the health report).",
+    inputSchema: {
+      type: "object",
+      properties: { action: { type: "string", enum: ["scan", "maintain"] } },
+      required: ["action"],
+    },
+  },
+  {
+    name: "clean_laptop",
+    description: "Scan junk (temp files, caches, recycle bin) and optionally clean it. Dry-run by default; apply:true deletes (asks first).",
+    inputSchema: {
+      type: "object",
+      properties: { categories: { type: "array", items: { type: "string" } }, apply: { type: "boolean" } },
+    },
+  },
 ];
 
 const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent", "plan_task"]);

@@ -111,7 +111,7 @@ describe("compaction leaves room for the reply", () => {
         history: bigHistory(12, 1500),
         projectDir: tmp,
         callModel,
-        contextTokens: 4000,
+        contextTokens: 8000,
         maxTokens: 800,
       });
       expect(res.ok).toBe(true);

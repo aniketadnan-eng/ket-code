@@ -517,6 +517,28 @@ async function runTurn(opts = {}) {
         return { ok: false, error: String(err?.message ?? err) };
       }
     },
+    pc_maintenance: async (args) => {
+      const m = require("../maintenance.cjs");
+      const action = String(args?.action || "scan").toLowerCase();
+      if (action === "scan") {
+        const r = await m.scan({});
+        return { ok: true, ...r };
+      }
+      const r = await m.run({ cleaner: ctx?.cleaner, categories: ctx?.settings?.get?.().autoClean?.categories });
+      return { ok: r?.ok !== false, summary: typeof m.summarize === "function" ? m.summarize(r) : undefined, steps: r?.steps, after: r?.after };
+    },
+    clean_laptop: async (args) => {
+      const cleaner = ctx?.cleaner;
+      if (!cleaner) return { ok: false, error: "Cleaner unavailable in this build." };
+      const ids = Array.isArray(args?.categories) && args.categories.length ? args.categories : (ctx?.settings?.get?.().autoClean?.categories || []);
+      if (args?.apply) {
+        const report = await cleaner.clean(ids, {});
+        return { ok: true, applied: true, report, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report) : undefined };
+      }
+      const report = await cleaner.scan(ids, {});
+      const totals = report.reduce((s, c) => ({ files: s.files + (c.files || 0), bytes: s.bytes + (c.bytes || 0) }), { files: 0, bytes: 0 });
+      return { ok: true, dryRun: true, report, totals, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes }))) : undefined, note: "Dry run. Ask me to clean it, or confirm in the approval card." };
+    },
     search_chats: (args) =>
       require("./memory.cjs").searchChats(args?.query, {
         dataDir: opts.dataDir || ctx?.dataDir || dataDir || null,

@@ -166,6 +166,19 @@ const TOOL_SCHEMAS = {
       path: { type: "string" },
     },
   },
+  pc_maintenance: {
+    required: ["action"],
+    properties: {
+      action: { type: "string" },
+    },
+  },
+  clean_laptop: {
+    required: [],
+    properties: {
+      categories: { type: "array" },
+      apply: { type: "boolean" },
+    },
+  },
 };
 
 function matchesType(val, type) {
