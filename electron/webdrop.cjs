@@ -7,6 +7,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { writeAtomic } = require("./util.cjs");
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;   // 8 MB per file, decoded
 
@@ -32,7 +33,7 @@ function saveB64(dataDir, { name, mime, b64 }, { sub = "webdrop", prefix = "u-",
     const root = path.join(dataDir, sub);
     fs.mkdirSync(root, { recursive: true });
     const file = path.join(root, `${prefix}${Date.now().toString(36)}-${clean}`);
-    fs.writeFileSync(file, buf);
+    writeAtomic(file, buf);
     return { ok: true, file, name: clean, mime: String(mime ?? "application/octet-stream"), bytes: buf.length };
   } catch (e) {
     return { ok: false, error: String(e?.message ?? e) };

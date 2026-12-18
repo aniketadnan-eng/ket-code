@@ -9,7 +9,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { exec } = require("node:child_process");
-const { readJson, writeJsonAtomic, lineDiff, diffStats } = require("./util.cjs");
+const { readJson, writeJsonAtomic, writeAtomic, lineDiff, diffStats } = require("./util.cjs");
 // V5.14.2: code prompts go out wrapped in the crafted, polite, human frame. Kept lazy:
 // webprompt requires this module for scrubSecrets, so a top-level require is circular.
 const webprompt = () => require("./webprompt.cjs");
@@ -390,7 +390,7 @@ function saveImage(dataUrl, { projectDir, dataDir } = {}) {
     try {
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, name);
-      fs.writeFileSync(file, buf);
+      writeAtomic(file, buf);
       return { ok: true, file, rel: path.relative(projectDir ?? path.dirname(file), file).replace(/\\/g, "/") };
     } catch { /* try the next target */ }
   }

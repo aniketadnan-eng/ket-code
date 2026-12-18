@@ -26,7 +26,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const webgen = require("./webgen.cjs");
-const { readJson, writeJsonAtomic, lineDiff, diffStats } = require("./util.cjs");
+const { readJson, writeJsonAtomic, writeAtomic, lineDiff, diffStats } = require("./util.cjs");
 const { IGNORED_DIRS } = require("./tools.cjs");
 const { APP_DIRS, APP_FILES } = require("./selfimprove.cjs");
 
@@ -96,7 +96,7 @@ function writeZip(outPath, entries) {
   eocd.writeUInt32LE(cd.length, 12);
   eocd.writeUInt32LE(offset, 16);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, Buffer.concat([...chunks, cd, eocd]));
+  writeAtomic(outPath, Buffer.concat([...chunks, cd, eocd]));
   return { ok: true, file: outPath, entries: entries.length, bytes: offset + cd.length + 22 };
 }
 /** Reads back a zip this module (or any standard zip) wrote: [{name, data:Buffer}]. */
@@ -705,7 +705,7 @@ class SelfReview {
       for (const e of entries) {
         const dest = webgen.safeJoin(this.appPath, e.name);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, e.data);
+        writeAtomic(dest, e.data);
         restored += 1;
       }
       if (job) writeJsonAtomic(this.jobFile(job.id), { ...job, rolledBackAt: Date.now() });
