@@ -22,6 +22,13 @@ function writeJsonAtomic(file, data) {
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
   fs.renameSync(tmp, file);
 }
+/** Writes bytes/text via temp + rename so a crash never leaves a truncated file. */
+function writeAtomic(file, data, encoding = "utf8") {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data, encoding);
+  fs.renameSync(tmp, file);
+}
 /** Object merge for settings patches: plain objects merge, everything else is replaced. */
 function deepMerge(base, patch) {
   if (Array.isArray(patch)) return patch.slice();
@@ -222,7 +229,7 @@ function diffHunks(ops, context = 3) {
 }
 
 module.exports = {
-  pad2, MONTHS, WEEKDAYS, readJson, writeJsonAtomic, deepMerge,
+  pad2, MONTHS, WEEKDAYS, readJson, writeJsonAtomic, writeAtomic, deepMerge,
   dayKey, fromDayKey, minutesOfDay, fmtClock, fmtDuration, fmtTime, fmtWhen, parseClock, parseWhen,
   uid, clamp, sleep, deferred, humanBytes, truncate, capToolOutput, safeFileName,
   splitLines, lineDiff, diffStats, diffHunks,

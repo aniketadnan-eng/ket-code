@@ -268,7 +268,7 @@ const BUILTIN_TOOLS = [
     async run({ path: p, content }, ctx) {
       const abs = assertSafe(resolveInProject(ctx.projectDir, p), { forWrite: true, projectDir: ctx.projectDir });
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, String(content ?? ""), "utf8");
+      require("./util.cjs").writeAtomic(abs, String(content ?? ""), "utf8");
       // PATCH 1 (V6.0): a file write is the ONLY trigger that invalidates the cached repo map.
       try { require("./repomap.cjs").invalidateRepoMap(); } catch { /* best effort */ }
       return { ok: true, path: abs, bytes: Buffer.byteLength(String(content ?? ""), "utf8") };
@@ -805,7 +805,7 @@ const BUILTIN_TOOLS = [
         const res = await fetch(u, { signal: ctl.signal, headers: { "user-agent": "KetCode/5" } });
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
         const buf = Buffer.from(await res.arrayBuffer());
-        require("node:fs").writeFileSync(abs, buf);
+        require("./util.cjs").writeAtomic(abs, buf);
         return { ok: true, path: abs, bytes: buf.length };
       } catch (e) {
         return { ok: false, error: `Download failed: ${e.name === "AbortError" ? "timeout (120 s)" : e.message}` };
