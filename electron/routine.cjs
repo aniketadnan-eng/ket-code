@@ -82,7 +82,7 @@ function loadConfig(dir) {
       cfg.version = DEFAULT_CONFIG.version;
     }
   }
-  try { fs.writeFileSync(file, JSON.stringify(cfg, null, 2), "utf8"); } catch { /* read-only profile */ }
+  try { writeJsonAtomic(file, cfg); } catch { /* read-only profile */ }
   return cfg;
 }
 function xpForLevel(cfg, level) { return cfg.xpForLevelBase + cfg.xpForLevelPer * level; }

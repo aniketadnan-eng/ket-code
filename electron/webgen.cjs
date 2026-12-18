@@ -344,7 +344,10 @@ function applyStaged(stagingDir, projectDir) {
     try { srcAbs = safeJoin(path.join(String(stagingDir), "files"), f.path); dest = safeJoin(proj, f.path); } catch { continue; }
     if (!fs.existsSync(srcAbs)) continue;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(srcAbs, dest);
+    // temp+rename so an interrupted apply never leaves a truncated file in the user's project
+    const tmp = `${dest}.${process.pid}.tmp`;
+    fs.copyFileSync(srcAbs, tmp);
+    fs.renameSync(tmp, dest);
     applied.push(f.path);
   }
   writeMeta(stagingDir, { ...meta, applied: true, appliedAt: Date.now() });
