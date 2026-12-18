@@ -176,7 +176,7 @@ const TOOL_SCHEMAS = {
     required: [],
     properties: {
       categories: { type: "array" },
-      apply: { type: "boolean" },
+      apply: {},
     },
   },
 };

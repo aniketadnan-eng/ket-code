@@ -531,7 +531,7 @@ async function runTurn(opts = {}) {
       const cleaner = ctx?.cleaner;
       if (!cleaner) return { ok: false, error: "Cleaner unavailable in this build." };
       const ids = Array.isArray(args?.categories) && args.categories.length ? args.categories : (ctx?.settings?.get?.().autoClean?.categories || []);
-      if (args?.apply) {
+      if (args?.apply === true || args?.apply === "true") {
         const report = await cleaner.clean(ids, {});
         return { ok: true, applied: true, report, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report) : undefined };
       }
