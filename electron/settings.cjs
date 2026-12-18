@@ -131,7 +131,7 @@ const DEFAULTS_SPEC = {
     keep: S("int", 10, { min: 3, max: 30 }),
     autoBoot: S("bool", true),
   },
-  plugins: { disabled: S("strArr", []) },
+  plugins: { disabled: S("strArr", []), trustProjectMcp: S("bool", false) },
   projects: { recent: S("strArr", []), current: S("str", "") },
 };
 

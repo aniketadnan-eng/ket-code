@@ -319,6 +319,8 @@ function loadSkills({ workspaceDir, projectDir, homeDir = os.homedir(), skillsDi
       helperFiles: [],
     });
   }
+  // Claude Code project skills (<project>/.claude/skills); workspace .ketcode skills win on a clash.
+  if (workspace) scanRoot(path.join(workspace, ".claude", "skills"), "claude-project", byName, warn);
   if (workspace) scanRoot(path.join(workspace, ".ketcode", "skills"), "workspace", byName, warn);
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }

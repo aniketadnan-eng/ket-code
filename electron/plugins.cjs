@@ -68,7 +68,9 @@ function loadOne(dir, { id } = {}) {
       plugin.agents.push({ name: meta.name ?? e.name.slice(0, -3), description: meta.description ?? "", tools: meta.tools ?? "", body });
     } catch (err) { errors.push(`agent ${e.name}: ${err.message}`); }
   }
-  // hooks/hooks.json — { hooks: { event: [{ matcher?, command }] } } — context feeds only
+  // hooks/hooks.json — both shapes are accepted:
+  //   flat:   { hooks: { Event: [{ matcher?, command, timeout_ms? }] } }
+  //   Claude: { hooks: { Event: [{ matcher?, hooks: [{ type: "command", command, timeout? }] }] } }
   const hooksFile = path.join(dir, "hooks", "hooks.json");
   const hooksJson = readJson(hooksFile, null);
   if (hooksJson && typeof hooksJson === "object") {
@@ -76,7 +78,15 @@ function loadOne(dir, { id } = {}) {
     for (const [evt, arr] of Object.entries(events)) {
       if (!Array.isArray(arr)) continue;
       for (const h of arr) {
-        if (h && typeof h.command === "string") plugin.hooks.push({ event: String(evt), matcher: h.matcher ?? "", command: h.command, timeoutMs: Math.min(Number(h.timeout_ms ?? 10000), 30000) });
+        if (!h || typeof h !== "object") continue;
+        const matcher = h.matcher ?? "";
+        const flat = typeof h.command === "string" ? [{ type: "command", command: h.command, timeout: h.timeout_ms }] : [];
+        const nested = Array.isArray(h.hooks) ? h.hooks.filter((x) => x && (typeof x.command === "string")) : [];
+        for (const cmd of [...flat, ...nested]) {
+          if (cmd.type && cmd.type !== "command") continue;
+          const timeoutMs = Math.min(Number(cmd.timeout_ms ?? cmd.timeout ?? 10000) || 10000, 30000);
+          plugin.hooks.push({ event: String(evt), matcher, command: cmd.command, timeoutMs });
+        }
       }
     }
   }
@@ -170,8 +180,10 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
     for (const h of p.hooks || []) {
       const ev = String(h.event || "").toLowerCase().replace(/[_-]/g, "");
       if (ev !== want) continue;
-      if (h.matcher && context.prompt) {
-        try { if (!new RegExp(String(h.matcher), "i").test(String(context.prompt))) continue; }
+      if (h.matcher) {
+        // Tool hooks match the tool name; prompt hooks match the prompt text.
+        const target = context.tool_name ?? context.prompt ?? "";
+        try { if (!new RegExp(String(h.matcher), "i").test(String(target))) continue; }
         catch { /* bad matcher: run the hook anyway */ }
       }
       jobs.push({ plugin: p.id, hook: h });
@@ -185,11 +197,19 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
       let err = "";
       let done = false;
       let child = null;
-      const finish = (ok) => {
+      const finish = (ok, code = null) => {
         if (done) return;
         done = true;
         try { child?.kill(); } catch { /* already gone */ }
-        resolve({ plugin: job.plugin, event, ok, text: out.trim().slice(0, maxChars), ...(ok ? {} : { error: err.trim().slice(0, 300) || "hook failed" }) });
+        resolve({
+          plugin: job.plugin,
+          event,
+          ok,
+          code,
+          text: out.trim().slice(0, maxChars),
+          stderr: err.trim().slice(0, maxChars),
+          ...(ok ? {} : { error: err.trim().slice(0, 300) || "hook failed" }),
+        });
       };
       try {
         child = spawn(String(job.hook.command), {
@@ -208,10 +228,34 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
       child.stdout.on("data", (d) => { out += d.toString(); if (out.length > maxChars * 2) out = out.slice(0, maxChars * 2); });
       child.stderr.on("data", (d) => { err += d.toString(); });
       child.on("error", (e) => { err = String(e?.message ?? e); clearTimeout(timer); finish(false); });
-      child.on("close", (code) => { clearTimeout(timer); finish(code === 0); });
+      child.on("close", (code) => { clearTimeout(timer); finish(code === 0, code); });
       try { child.stdin.write(JSON.stringify(context)); child.stdin.end(); } catch { /* hook may not read stdin */ }
     });
   return Promise.all(jobs.map(runOne));
 }
 
-module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands };
+/**
+ * Project `.mcp.json` servers (Claude Code layout). Read only when the user turns on
+ * settings.plugins.trustProjectMcp, because the file can be changed by any repo.
+ */
+function loadProjectMcp(projectDir) {
+  const out = [];
+  if (!projectDir) return out;
+  const file = path.join(path.resolve(String(projectDir)), ".mcp.json");
+  const json = readJson(file, null);
+  const servers = json && typeof json === "object" ? json.mcpServers : null;
+  if (!servers || typeof servers !== "object") return out;
+  for (const [name, s] of Object.entries(servers)) {
+    if (!s || typeof s !== "object" || typeof s.command !== "string") continue;
+    const cleanName = String(name || "project").slice(0, 40);
+    out.push({
+      name: cleanName,
+      command: s.command,
+      args: Array.isArray(s.args) ? s.args.map((a) => String(a)) : [],
+      env: s.env && typeof s.env === "object" ? s.env : {},
+    });
+  }
+  return out;
+}
+
+module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands, loadProjectMcp };

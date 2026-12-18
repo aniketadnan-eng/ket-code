@@ -262,6 +262,7 @@ async function runCoreLoop({
   disableTools = false,
   extraTools = [],
   systemPromptExtra = "",
+  homeDir,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const userImages = (Array.isArray(images) ? images : [])
@@ -280,7 +281,7 @@ async function runCoreLoop({
     return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
   }
 
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt: systemPromptExtra });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt: systemPromptExtra, ...(homeDir ? { homeDir } : {}) });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
