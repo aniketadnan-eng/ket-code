@@ -29,6 +29,7 @@ function createMainWindow({ isSmoke = false } = {}) {
     },
   });
   win.once("ready-to-show", () => win.show());
+  win.webContents.once("did-finish-load", () => { try { if (!win.isVisible()) win.show(); } catch { /* gone */ } });
   win.loadFile(path.join(app.getAppPath(), "dist", "index.html"), isSmoke ? { query: { smoke: "1" } } : undefined);
   return win;
 }
