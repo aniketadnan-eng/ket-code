@@ -415,6 +415,43 @@ async function runTurn(opts = {}) {
     return finishTurn({ ok: true, text: "", toolResults: [], stopped: false });
   }
 
+  // Tool hooks (PreToolUse / PostToolUse): same plugin list as UserPromptSubmit.
+  // Exit code 2 from a PreToolUse hook blocks the tool call; stdout text becomes context.
+  const hookPlugins = pluginState.plugins || [];
+  const makeToolHook = (event) => async ({ toolName, args, result }) => {
+    if (!hookPlugins.length) return null;
+    try {
+      const res = await require("../plugins.cjs").runPluginHooks({
+        plugins: hookPlugins,
+        event,
+        context: {
+          hook_event_name: event,
+          tool_name: toolName,
+          tool_input: args ?? {},
+          cwd: projectDir,
+          session_id: sessionId,
+          ...(event === "PostToolUse" ? { tool_response: result ?? null } : {}),
+        },
+        timeoutMs: 5000,
+        maxChars: 2000,
+      });
+      const blocked = res.find((h) => h && h.code === 2);
+      if (blocked) {
+        return { block: true, error: `Blocked by PreToolUse hook: ${String(blocked.stderr || blocked.text || "no reason given").slice(0, 300)}` };
+      }
+      const text = res
+        .filter((h) => h && h.ok && h.text)
+        .map((h) => `[plugin ${h.plugin}] ${h.text}`)
+        .join("\n")
+        .slice(0, 2000);
+      return text ? { text } : null;
+    } catch {
+      return null;
+    }
+  };
+  const preToolHook = makeToolHook("PreToolUse");
+  const postToolHook = makeToolHook("PostToolUse");
+
   const customHandlers = {
     memory_profile: (args) => {
       const memory = require("./memory.cjs");
@@ -517,6 +554,13 @@ async function runTurn(opts = {}) {
         callModel,
         callFor: callForTier,
         pluginAgents,
+        skillsCatalog,
+        profileBlock,
+        homeDir,
+        customHandlers,
+        extraTools: extraToolDefs,
+        preToolHook,
+        postToolHook,
         onEvent: emit,
         signal,
         depth: 0,
@@ -533,6 +577,13 @@ async function runTurn(opts = {}) {
         callModel,
         callFor: callForTier,
         pluginAgents,
+        skillsCatalog,
+        profileBlock,
+        homeDir,
+        customHandlers,
+        extraTools: extraToolDefs,
+        preToolHook,
+        postToolHook,
         onEvent: emit,
         signal,
         depth: 0,
@@ -564,6 +615,8 @@ async function runTurn(opts = {}) {
     // Local models get smaller tool results (spilled to disk above the cap) for faster prompts.
     readCharBudget: localWorker ? LOCAL_READ_CHAR_BUDGET : null,
     persistThreshold: localWorker ? LOCAL_PERSIST_RESULT_THRESHOLD : null,
+    preToolHook,
+    postToolHook,
   });
 
   // Tier 0: Role Routing
@@ -637,6 +690,7 @@ async function runTurn(opts = {}) {
       profileBlock,
       eventLog,
       extraTools: extraToolDefs,
+      homeDir,
     });
   } catch (err) {
     if (activeTier === "cloud" && typeof callLocal === "function") {
@@ -664,8 +718,10 @@ async function runTurn(opts = {}) {
         contextTokens: promptContextTokens,
         skillsCatalog,
         skillBodies,
+        profileBlock,
         eventLog,
         extraTools: extraToolDefs,
+        homeDir,
       });
     } else {
       throw err;
@@ -709,6 +765,7 @@ async function runTurn(opts = {}) {
       eventLog,
       disableTools: ranTools,
       extraTools: extraToolDefs,
+      homeDir,
     });
   }
   } else {
@@ -736,6 +793,7 @@ async function runTurn(opts = {}) {
         profileBlock,
         eventLog,
         extraTools: extraToolDefs,
+        homeDir,
       });
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));

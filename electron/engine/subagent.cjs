@@ -2,6 +2,7 @@
 
 const { createToolGateway } = require("./tool-gateway.cjs");
 const { runCoreLoop } = require("./core-loop.cjs");
+const { CHILD_EXCLUDED_TOOLS } = require("./tools.cjs");
 
 const MAX_WORKERS = 4;
 
@@ -33,6 +34,15 @@ async function runSubagents({
   callFor = null,
   // Plugin / Claude-style agent roles: [{ name, description, body }]. A task with agent:<name> gets that role prompt.
   pluginAgents = [],
+  // Same instruction sources and tools as the parent turn, so a worker reaches the
+  // project instructions, skills, profile, custom tools (memory/MCP) and hooks.
+  skillsCatalog = "",
+  profileBlock = "",
+  homeDir,
+  customHandlers = {},
+  extraTools = [],
+  preToolHook = null,
+  postToolHook = null,
   onEvent = () => {},
   signal,
   depth = 0,
@@ -87,6 +97,10 @@ async function runSubagents({
       : "";
     // Cloud worker failed -> the local core model takes over (calls are serialised by the caller).
     const localFallback = typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
+    const childHandlers = {};
+    for (const [name, fn] of Object.entries(customHandlers || {})) {
+      if (typeof fn === "function" && !CHILD_EXCLUDED_TOOLS.has(name)) childHandlers[name] = fn;
+    }
     const childGateway = createToolGateway({
       projectDir,
       mode,
@@ -94,6 +108,9 @@ async function runSubagents({
       fullAccess,
       onAsk,
       onRepoMapRefresh,
+      customHandlers: childHandlers,
+      preToolHook,
+      postToolHook,
     });
     const runOnce = (callFn) =>
       runCoreLoop({
@@ -109,6 +126,10 @@ async function runSubagents({
         signal,
         depth: depth + 1,
         systemPromptExtra,
+        skillsCatalog,
+        profileBlock,
+        extraTools,
+        ...(homeDir ? { homeDir } : {}),
       });
     const noteFallback = () => {
       try {

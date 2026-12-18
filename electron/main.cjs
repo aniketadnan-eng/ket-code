@@ -251,7 +251,10 @@ function agentContext(sessionId = null) {
       try { return stores.keystore.secret(hit.id); } catch { return null; }
     },
     fullAccess: stores.settings.get().fullAccess === true,
-    setProject: (abs) => stores.settings.set({ projects: { current: abs } }),
+    setProject: (abs) => {
+      stores.settings.set({ projects: { current: abs } });
+      try { require("./engine/workspace.cjs").clearWorkspaceCache(); } catch { /* optional */ }
+    },
     // Keep approval cards tied to their own chat, so another chat never shows them.
     requestApproval: (req) => requestApproval({ ...(req || {}), sessionId: req?.sessionId ?? sessionId }),
   };
@@ -264,13 +267,25 @@ function agentContext(sessionId = null) {
  */
 async function ensurePluginMcpTools() {
   const plugins = state.plugins?.plugins ?? [];
-  if (!plugins.length) return [];
+  // Project `.mcp.json` is opt-in (settings.plugins.trustProjectMcp): a repo can change it.
+  let projectServers = [];
+  try {
+    const cfg = stores.settings.get().plugins ?? {};
+    if (cfg.trustProjectMcp === true) {
+      const projectDir = stores.settings.get().projects.current || app.getAppPath();
+      projectServers = require("./plugins.cjs").loadProjectMcp(projectDir);
+    }
+  } catch { projectServers = []; }
+  if (!plugins.length && !projectServers.length) return [];
   if (!state.mcp) state.mcp = new Map();
   const { McpClient } = require("./mcp.cjs");
   const safeName = (v) => String(v).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
   const out = [];
-  for (const p of plugins) {
-    for (const def of Object.values(p.mcpServers || {})) {
+  const pluginServers = plugins.flatMap((p) => Object.values(p.mcpServers || {}));
+  const taken = new Set(pluginServers.map((s) => s.name));
+  for (const s of projectServers) if (!taken.has(`project:${s.name}`) && !taken.has(s.name)) pluginServers.push({ ...s, name: s.name });
+  for (const def of pluginServers) {
+    {
       let client = state.mcp.get(def.name);
       if (!client) {
         client = new McpClient({ ...def, timeoutMs: 15000 });
@@ -1365,6 +1380,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(state.window, { properties: ["openDirectory"] });
     if (r.canceled || !r.filePaths[0]) return null;
     stores.settings.set({ projects: { current: r.filePaths[0] } });
+    try { require("./engine/workspace.cjs").clearWorkspaceCache(); } catch { /* optional */ }
     return r.filePaths[0];
   });
   ipcMain.handle("app:setPermissionMode", (_e, mode) => { stores.settings.set({ permissionMode: mode }); return { ok: true }; });

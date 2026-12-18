@@ -489,6 +489,9 @@ function createToolGateway({
   customHandlers = {},
   readCharBudget = null,
   persistThreshold = null,
+  // Plugin / Claude-style tool hooks: pre may block the call, post may add context text.
+  preToolHook = null,
+  postToolHook = null,
 }) {
   let checkpointId = null;
   let checkpointCalled = false;
@@ -572,6 +575,33 @@ function createToolGateway({
       resolvedPath = confined.resolved;
     }
 
+    // 3b. PreToolUse hooks (context feeds; exit code 2 blocks the call)
+    let preHookText = "";
+    if (typeof preToolHook === "function") {
+      try {
+        const h = await preToolHook({ toolName, args, resolvedPath });
+        if (h && h.block) {
+          return { ok: false, error: h.error || "Blocked by PreToolUse hook", hookBlocked: true };
+        }
+        if (h && h.text) preHookText = String(h.text).slice(0, 2000);
+      } catch { /* hooks must never break a tool */ }
+    }
+    const applyHooks = async (res) => {
+      let postText = "";
+      if (typeof postToolHook === "function") {
+        try {
+          const h = await postToolHook({ toolName, args, resolvedPath, result: res });
+          if (h && h.text) postText = String(h.text).slice(0, 2000);
+        } catch { /* hooks are optional */ }
+      }
+      const extra = [preHookText, postText].filter(Boolean).join("\n").trim();
+      if (!extra) return res;
+      if (res && typeof res === "object" && !Array.isArray(res)) {
+        return { ...res, hookContext: [res.hookContext, extra].filter(Boolean).join("\n").slice(0, 4000) };
+      }
+      return { ok: res !== false, result: res, hookContext: extra.slice(0, 4000) };
+    };
+
     // 4. Policy check
     const policy = evaluatePolicy({ toolName, args, mode, alwaysAllowed, fullAccess });
     if (policy.decision === "deny") {
@@ -600,7 +630,7 @@ function createToolGateway({
       if ((toolName === "edit_file" || toolName === "write_file") && res?.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
       }
-      return res;
+      return applyHooks(res);
     }
 
     let result;
@@ -658,7 +688,7 @@ function createToolGateway({
     if (result && typeof result === "object" && checkpointId && result.ok) {
       result.checkpointId = checkpointId;
     }
-    return result;
+    return applyHooks(result);
   }
 
   return { execute, getCheckpointId: () => checkpointId };
