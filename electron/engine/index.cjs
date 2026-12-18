@@ -205,6 +205,7 @@ async function runTurn(opts = {}) {
   }
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
+  const subagentCap = Math.max(1, Math.min(4, Math.floor(Number(s?.pipeline?.subagents?.max)) || 4));
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
@@ -551,6 +552,7 @@ async function runTurn(opts = {}) {
     spawn_subagent: (args) =>
       runSubagents({
         args,
+        maxWorkers: subagentCap,
         projectDir,
         mode,
         alwaysAllowed,
@@ -574,6 +576,7 @@ async function runTurn(opts = {}) {
     spawn_subagents: (args) =>
       runSubagents({
         args,
+        maxWorkers: subagentCap,
         projectDir,
         mode,
         alwaysAllowed,

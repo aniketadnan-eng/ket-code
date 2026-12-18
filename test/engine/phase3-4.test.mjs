@@ -41,6 +41,26 @@ describe("Phase 3: subagent.cjs (B7 & B8)", () => {
     }
   });
 
+  it("honors a maxWorkers cap from settings (e.g. pipeline.subagents.max = 1)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-sub-cap-"));
+    const callModel = vi.fn(async () => ({ text: "done", toolCalls: [] }));
+    try {
+      const res = await runSubagents({
+        args: { agents: [{ title: "w1", prompt: "a" }, { title: "w2", prompt: "b" }, { title: "w3", prompt: "c" }] },
+        projectDir: tmp,
+        maxWorkers: 1,
+        callModel,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.executed).toBe(1);
+      expect(res.results.length).toBe(1);
+      expect(res.capped).toBe(true);
+      expect(res.note).toContain("Capped at 1 worker");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("inherits write permissions via onAsk in ask mode (B8) and blocks nested depth >= 1", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-sub-perm-"));
     const onAsk = vi.fn(async () => true);

@@ -5,6 +5,23 @@ const { runCoreLoop } = require("./core-loop.cjs");
 const { CHILD_EXCLUDED_TOOLS } = require("./tools.cjs");
 
 const MAX_WORKERS = 4;
+const MAX_REPORT_CHARS = 6000;
+
+/** Keep only the useful facts from a worker's tool calls (no file bodies, no stdout dumps). */
+function compactToolReceipt(list) {
+  const arr = Array.isArray(list) ? list : [];
+  return arr.slice(0, 40).map((t) => {
+    const name = String(t?.name || "tool");
+    const r = t?.result && typeof t.result === "object" ? t.result : {};
+    const args = t?.args && typeof t.args === "object" ? t.args : {};
+    const out = { name, ok: r.ok !== false };
+    const target = args.path ?? args.file ?? args.query ?? args.command ?? args.url ?? "";
+    if (target) out.target = String(target).slice(0, 200);
+    if (r.ok === false && r.error) out.error = String(r.error).slice(0, 200);
+    if (r.truncated) out.truncated = true;
+    return out;
+  });
+}
 
 /** Worker tier: 'coder' (default, reads/writes) or 'planner' (planning only). 'local' runs on the local core model. */
 function normalizeWorkerTier(v) {
@@ -46,6 +63,8 @@ async function runSubagents({
   onEvent = () => {},
   signal,
   depth = 0,
+  // Respect pipeline.subagents.max from settings (default = MAX_WORKERS).
+  maxWorkers = MAX_WORKERS,
 }) {
   if (depth >= 1) {
     return { ok: false, error: "Nested sub-agent spawning is disabled (depth >= 1)" };
@@ -81,8 +100,9 @@ async function runSubagents({
     return { ok: false, error: "No valid sub-agent tasks provided" };
   }
 
-  const capped = validTasks.length > MAX_WORKERS;
-  const toRun = validTasks.slice(0, MAX_WORKERS);
+  const cap = Math.max(1, Math.min(MAX_WORKERS, Math.floor(Number(maxWorkers)) || MAX_WORKERS));
+  const capped = validTasks.length > cap;
+  const toRun = validTasks.slice(0, cap);
 
   const runWorker = async (item, idx) => {
     const tier = normalizeWorkerTier(item.tier);
@@ -159,12 +179,24 @@ async function runSubagents({
         throw err;
       }
     }
+    const report = String(res?.text || "");
+    const files = Array.from(
+      new Set(
+        (Array.isArray(res?.toolResults) ? res.toolResults : [])
+          .filter((t) => (t?.name === "edit_file" || t?.name === "write_file") && t?.result?.ok)
+          .map((t) => String(t?.args?.path || ""))
+          .filter(Boolean)
+      )
+    );
     return {
       title: item.title,
       tier,
       ok: res?.ok !== false,
-      text: res?.text || "",
-      toolResults: res?.toolResults || [],
+      text: report.length > MAX_REPORT_CHARS ? `${report.slice(0, MAX_REPORT_CHARS)}\n…[report truncated]` : report,
+      // Compact receipt for the parent: never echo full file contents back. That once
+      // made one spawn_subagents tool result 709 KB in the saved chat and next prompt.
+      toolResults: compactToolReceipt(res?.toolResults),
+      ...(files.length ? { files } : {}),
     };
   };
 
@@ -191,7 +223,7 @@ async function runSubagents({
     capped,
     totalRequested: validTasks.length,
     executed: toRun.length,
-    note: capped ? `Capped at ${MAX_WORKERS} workers (requested ${validTasks.length}).` : undefined,
+    note: capped ? `Capped at ${cap} worker${cap === 1 ? "" : "s"} (requested ${validTasks.length}).` : undefined,
   };
 }
 

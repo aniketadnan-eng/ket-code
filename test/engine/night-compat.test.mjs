@@ -363,6 +363,7 @@ describe("instructions and hooks reach subagents and tools", () => {
     write(path.join(ws, "package.json"), JSON.stringify({ scripts: { test: "echo ok" } }));
     const prompts = [];
     let step = 0;
+    let pingCalls = 0;
     try {
       const res = await runSubagents({
         args: { agents: [{ title: "w1", prompt: "do work", agent: "reviewer" }] },
@@ -379,7 +380,7 @@ describe("instructions and hooks reach subagents and tools", () => {
           name: "mcp__demo__ping",
           description: "ping",
           inputSchema: { type: "object", properties: {} },
-          handler: async () => ({ ok: true, text: "PONG" }),
+          handler: async () => { pingCalls += 1; return { ok: true, text: "PONG" }; },
         }],
         callModel: async (params) => {
           prompts.push({ system: params.systemPrompt || "", tools: (params.tools || []).map((t) => t.name) });
@@ -402,8 +403,11 @@ describe("instructions and hooks reach subagents and tools", () => {
       expect(prompts[0].tools).not.toContain("spawn_subagents");
       expect(prompts[0].tools).not.toContain("plan_task");
       const ping = (res.results[0].toolResults || []).find((t) => t.name === "mcp__demo__ping");
-      expect(ping?.result?.ok).toBe(true);
-      expect(JSON.stringify(ping?.result)).toContain("PONG");
+      expect(ping?.ok).toBe(true);
+      expect(pingCalls).toBe(1);
+      // The parent gets a compact receipt only, never full tool output (709 KB bug).
+      expect(JSON.stringify(res.results[0])).not.toContain("PONG");
+      expect(JSON.stringify(res.results[0]).length).toBeLessThan(2000);
     } finally {
       fs.rmSync(ws, { recursive: true, force: true });
     }

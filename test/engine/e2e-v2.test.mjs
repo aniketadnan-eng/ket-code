@@ -29,6 +29,15 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     expect(callLocal).not.toHaveBeenCalled();
   });
 
+  it("routes plain messages and follow-ups to the Chat role (qwen), and real coding requests to the Coder role", async () => {
+    const plain = await classifyIntent({ userText: "Reply with exactly: HELLO" });
+    expect(plain.intent).toBe("chat");
+    const followUp = await classifyIntent({ userText: "what is 2+2", hasHistory: true });
+    expect(followUp.intent).toBe("chat");
+    const taskFollowUp = await classifyIntent({ userText: "Fix the bug in electron/main.cjs", hasHistory: true });
+    expect(taskFollowUp.intent).toBe("task");
+  });
+
   it("fast-critic skips callLocal on small verified diffs, and runs on unverified diffs", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fc-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });
