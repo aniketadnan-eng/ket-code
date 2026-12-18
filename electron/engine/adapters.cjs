@@ -15,6 +15,7 @@ const https = require("node:https");
  */
 const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
 const DEFAULT_MAX_TOKENS = 8192;
+const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
 
 /** True when a base URL points to localhost, loopback, a private LAN IP, link-local, or *.local. */
 function isLocalHost(baseUrl) {
@@ -222,6 +223,10 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       const images = (Array.isArray(m.images) ? m.images : [])
         .filter((img) => img && img.mime && img.data)
         .map((img) => ({ mime: String(img.mime), data: String(img.data) }));
+      const hasImageRule = text.toLowerCase().includes("describe only what is visible");
+      const msgText = role === "user" && images.length && !hasImageRule
+        ? `${text.trim() ? `${text}\n\n` : ""}${IMAGE_PROMPT_RULE}`
+        : text;
 
       if (role === "system") {
         if (text.trim()) out.push({ role: "system", text });
@@ -230,7 +235,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       if (role === "assistant" && !text.trim() && toolCalls.length === 0 && images.length === 0) {
         continue; // Drop empty assistant bubbles that cause 400s on Turn 2+
       }
-      const msg = { role, text };
+      const msg = { role, text: msgText };
       if (images.length) msg.images = images;
       if (toolCalls.length) msg.toolCalls = toolCalls;
       out.push(msg);

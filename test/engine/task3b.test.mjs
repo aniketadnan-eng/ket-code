@@ -273,7 +273,7 @@ describe("Task 3b.3: images and doctor image check", () => {
         });
         const content = body.messages.find((m) => m.role === "user").content;
         expect(content).toEqual([
-          { type: "text", text: "Look at this image" },
+          { type: "text", text: 'Look at this image\n\nDescribe only what is visible. If something is not visible, say "not visible" instead of guessing.' },
           { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
         ]);
       } finally {

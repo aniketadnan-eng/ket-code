@@ -17,6 +17,7 @@ const { normalizeToolHistory } = require("./history.cjs");
 
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
+const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
 const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
 // Warn the model this many steps before the limit so it can wrap up.
 const STEP_WARNING_MARGIN = 2;
@@ -264,6 +265,9 @@ async function runCoreLoop({
   const userImages = (Array.isArray(images) ? images : [])
     .filter((img) => img && img.mime && img.data)
     .map((img) => ({ mime: String(img.mime), data: String(img.data) }));
+  const userMessageText = userImages.length
+    ? `${userText}${userText.trim() ? "\n\n" : ""}${IMAGE_PROMPT_RULE}`
+    : userText;
   const effectiveContextTokens = contextTokens ?? contextTokensFor(null);
 
   // Track prose across tool steps so consecutive steps never glue together.
@@ -303,7 +307,7 @@ async function runCoreLoop({
         ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
         ...(Array.isArray(m.toolCalls) && m.toolCalls.length ? { toolCalls: m.toolCalls } : {}),
       })),
-    { role: "user", content: userText, text: userText, ...(userImages.length ? { images: userImages } : {}) },
+    { role: "user", content: userMessageText, text: userMessageText, ...(userImages.length ? { images: userImages } : {}) },
   ];
 
   // Loaded skill bodies are pinned so compaction keeps them for the whole turn.
