@@ -877,7 +877,9 @@ async function runTurn(opts = {}) {
         tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
       }
       // Quiet takeover: cloud failed, timed out or returned nothing -> the local core model continues.
-      if (!signal?.aborted && emptyResult(tier1) && localLoopCall) {
+      // For tool tasks the local model is much weaker and tends to wander, so do not
+      // fall back silently; surface the failure instead of a garbage answer.
+      if (!signal?.aborted && emptyResult(tier1) && localLoopCall && !hasTools) {
         activeTier = "local";
         fallbackFrom = roleTier;
         const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
