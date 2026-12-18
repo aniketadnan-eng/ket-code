@@ -103,8 +103,25 @@ async function consultFrontier({
   }
 
   const bundledFiles = bundleFiles(projectDir, args.files, fullAccess);
-  const diff = readGitDiff(projectDir);
   const errorTrace = String(args.error_trace || "").slice(0, 2000);
+
+  // Fast path: a simple question with no files/trace skips structured mode's
+  // guaranteed plain-text retry — one browser round-trip instead of two.
+  const diff = bundledFiles.length ? readGitDiff(projectDir) : "";
+  if (!bundledFiles.length && !errorTrace && !diff) {
+    try {
+      const res = await raceAbort(
+        askWeb({ service: serviceName, question, mode: "plain", signal }),
+        signal
+      );
+      if (res && res.ok !== false) {
+        return { ok: true, service: res.service || serviceName, answer: res.answer || res.text || "" };
+      }
+    } catch (err) {
+      if (err?.aborted || signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
+    }
+    if (signal?.aborted) return { ok: false, aborted: true, service: serviceName, error: "aborted" };
+  }
 
   // First attempt: structured consult
   try {

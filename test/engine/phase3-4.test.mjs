@@ -112,6 +112,22 @@ describe("Phase 3: frontier.cjs (B3 & B11)", () => {
   });
 });
 
+describe("Fast path: simple question skips structured retry", () => {
+  it("calls askWeb exactly once with mode 'plain' when no files, no trace, no diff", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fast-"));
+    const askWeb = vi.fn().mockResolvedValue({ ok: true, service: "gemini", answer: "Yes — 3-5g daily." });
+    try {
+      const res = await consultFrontier({ args: { service: "gemini", question: "Is creatine good?" }, projectDir: tmp, askWeb });
+      expect(res.ok).toBe(true);
+      expect(res.answer).toContain("3-5g");
+      expect(askWeb).toHaveBeenCalledTimes(1);
+      expect(askWeb.mock.calls[0][0].mode).toBe("plain");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Phase 3: speed & IQ upgrades", () => {
   it("runs pure read-only tool batches in parallel", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-par-"));

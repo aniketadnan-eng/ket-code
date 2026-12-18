@@ -210,7 +210,9 @@ class WebPool {
         r = { ok: false, reason: String(e?.message ?? e), service: svcName(picked) };
       }
       const note = this.noteResult(picked, { capability, result: r });
-      return { ...r, serviceId: picked, cooldownNote: note.cooldownNote ?? null, sentChars: String(prompt).length, sentLines: String(prompt).split("\n").length };
+      // Label by the service we actually dispatched to; the driver's svc.name can lag
+      // behind shared-window fallbacks and mislabel the answer.
+      return { ...r, service: svcName(picked), serviceId: picked, cooldownNote: note.cooldownNote ?? null, sentChars: String(prompt).length, sentLines: String(prompt).split("\n").length };
     });
     try { return await job; } finally { this.inFlight.delete(picked); }
   }
