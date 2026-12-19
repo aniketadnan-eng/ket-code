@@ -155,7 +155,6 @@ export function App() {
     } catch { /* booting */ }
   }, []);
   useEffect(() => { refreshModels(); refreshSessions(mode); window.ketcode.settings.get().then(setSettings); window.ketcode.app.info().then((i) => setProjectDir(i.projectDir)); }, [refreshModels, refreshSessions, mode]);
-  useEffect(() => { const t = setInterval(refreshModels, 3000); return () => clearInterval(t); }, [refreshModels]); // model list stays fresh even after IPC-side saves
   useEffect(() => { window.ketcode.app.listProjectFiles().then((r) => { projectFiles.current = r.files ?? []; }); }, []);
   // V5.14.10: hydrate the Task List from <project>/.ket/current-plan.json (a resumed task
   // shows its verified steps before the first event arrives), and again when the folder changes.

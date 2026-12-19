@@ -196,11 +196,22 @@ function requestApproval({ name, args, tool, signal, sessionId = null }) {
   const win = state.window;
   const id = `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { approvals.delete(id); resolve(false); }, 5 * 60000);
-    approvals.set(id, { resolve, timer });
-    const onAbort = () => { if (approvals.has(id)) { clearTimeout(timer); approvals.delete(id); resolve(false); } };
+    let timer;
+    let settled = false;
+    const onAbort = () => finish(false);
+    const finish = (granted) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      approvals.delete(id);
+      resolve(Boolean(granted));
+    };
+    timer = setTimeout(() => finish(false), 5 * 60000);
+    approvals.set(id, { resolve: finish, timer });
+    if (signal?.aborted) { finish(false); return; }
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (!win || win.isDestroyed()) { clearTimeout(timer); approvals.delete(id); resolve(false); return; }
+    if (!win || win.isDestroyed()) { finish(false); return; }
     win.webContents.send("approval:request", { id, name, args, tool, sessionId });
   });
 }
@@ -370,12 +381,6 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     if (secret && !entries.some((e) => e.id === secret.id)) entries.push(secret);
   }
   if (!entries.length) throw new Error('No model configured — click "+ New" under the box to add one.');
-  if (stores.settings.get().models?.zeroSpendMode !== false) {
-    const { filterZeroCost, explainBlocked } = require("./cost-guard.cjs");
-    const allowed = filterZeroCost(entries);
-    if (!allowed.length) throw new Error(explainBlocked(entries));
-    entries.splice(0, entries.length, ...allowed);
-  }
   const session = stores.sessions.get(sessionId);
   const cloudImagesAllowed = typeof allowCloudImages === "boolean" ? allowCloudImages : session?.allowCloudImages === true;
   // A failed/stopped turn leaves an EMPTY bot message in the session. Many providers —
@@ -977,12 +982,7 @@ function registerIpc() {
     stores.settings.set({ pipeline: { roles } });
     return { ok: true, touched, roles };
   });
-  ipcMain.handle("models:test", async (_e, cfg) => {
-    if (stores.settings.get().models?.zeroSpendMode !== false && !require("./cost-guard.cjs").filterZeroCost([cfg]).length) {
-      return { ok: false, error: require("./cost-guard.cjs").explainBlocked([cfg]) };
-    }
-    return require("./providers.cjs").testModel(cfg);
-  });
+  ipcMain.handle("models:test", async (_e, cfg) => require("./providers.cjs").testModel(cfg));
 
   // sessions
   ipcMain.handle("sessions:list", (_e, mode) => stores.sessions.list(mode));

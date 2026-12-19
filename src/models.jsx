@@ -91,10 +91,10 @@ export function ModelDialog({ edit, onClose, onSaved }) {
           </div>
           <div className="f"><label>Cost classification</label>
             <select value={costTier} onChange={(e) => setCostTier(e.target.value)}>
-              <option value="unknown">Unknown — blocked by Zero-spend mode</option>
+              <option value="unknown">Unknown</option>
               <option value="local">Local inference — no cloud billing</option>
               <option value="free">Free-tier cloud model</option>
-              <option value="paid">Paid — blocked by Zero-spend mode</option>
+              <option value="paid">Paid</option>
             </select>
             <div className="hint">Only mark Free tier if this exact API/model is genuinely free and has no billable fallback. A local proxy like OmniRoute may still route to paid models.</div>
           </div>
@@ -136,7 +136,8 @@ export function ModelsPage({ models, onModels, toast }) {
   useEffect(() => { window.ketcode.settings.get().then(setSettings); }, []);
 
   async function move(id, dir) {
-    const order = settings.models.fallbackOrder.slice();
+    if (!settings) return;
+    const order = (settings.models.fallbackOrder ?? []).slice();
     const i = order.indexOf(id);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= order.length) {
@@ -149,14 +150,19 @@ export function ModelsPage({ models, onModels, toast }) {
     await window.ketcode.settings.set({ models: { fallbackOrder: order } });
   }
   async function remove(id) {
+    if (!settings) return;
     await window.ketcode.models.delete(id);
-    onModels();
+    const fallbackOrder = (settings.models.fallbackOrder ?? []).filter((modelId) => modelId !== id);
+    const roles = Object.fromEntries(Object.entries(settings.pipeline.roles ?? {}).filter(([, modelId]) => modelId !== id));
+    const next = await window.ketcode.settings.set({ models: { fallbackOrder }, pipeline: { roles } });
+    setSettings(next ?? { ...settings, models: { ...settings.models, fallbackOrder }, pipeline: { ...settings.pipeline, roles } });
+    await onModels();
     toast("Model deleted");
   }
   async function setRole(role, id) {
     const roles = { ...(settings.pipeline.roles ?? {}), [role]: id };
-    setSettings({ ...settings, pipeline: { ...settings.pipeline, roles } });
-    await window.ketcode.settings.set({ pipeline: { roles } });
+    const next = await window.ketcode.settings.set({ pipeline: { roles } });
+    setSettings(next ?? { ...settings, pipeline: { ...settings.pipeline, roles } });
   }
   async function patchSettings(patch) {
     const next = await window.ketcode.settings.set(patch);
@@ -298,14 +304,6 @@ export function ModelsPage({ models, onModels, toast }) {
             <h3>Limits & routing</h3>
             <p className="card-sub">Keep usage under control and choose how helpers split tasks.</p>
           </div>
-        </div>
-        <div className="setrow">
-          <div><div className="lbl">Zero-spend guard</div><div className="hint2">Only run confirmed local models and entries marked Free tier. Unknown/paid models are skipped. Free providers can still change their terms.</div></div>
-          <Switch on={settings.models.zeroSpendMode !== false} onChange={(v) => {
-            const modelsNext = { ...settings.models, zeroSpendMode: v };
-            setSettings({ ...settings, models: modelsNext });
-            window.ketcode.settings.set({ models: { zeroSpendMode: v } });
-          }} />
         </div>
         <div className="setrow">
           <div><div className="lbl">Daily cap per model</div><div className="hint2">Requests per model per day; 0 = unlimited. A capped model is skipped automatically.</div></div>

@@ -90,17 +90,19 @@ describe("Hermes: Qwen4 PolyStrata sampling defaults", () => {
     expect(body.repetition_penalty).toBe(1);
   });
 
-  it("non-PolyStrata local inference endpoints retain local sampler defaults", () => {
+  it("generic local inference keeps top_p and reasoning effort but strips PolyStrata-only sampler keys", () => {
     const body = requestBody({
       ...QWEN_CFG,
       url: "http://127.0.0.1:9090/v1",
       model: "local-other-model",
-      sampling: { min_p: 0, repetition_penalty: 1, chat_template_kwargs: { enable_thinking: true } },
+      sampling: { reasoning_effort: "low", min_p: 0, repetition_penalty: 1, chat_template_kwargs: { enable_thinking: true } },
     });
-    expect(body.top_k).toBe(20);
-    expect(body.min_p).toBe(0);
-    expect(body.repetition_penalty).toBe(1);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
+    expect(body.top_p).toBe(0.8);
+    expect(body.top_k).toBeUndefined();
+    expect(body.min_p).toBeUndefined();
+    expect(body.repetition_penalty).toBeUndefined();
+    expect(body.chat_template_kwargs).toBeUndefined();
+    expect(body.reasoning_effort).toBe("low");
   });
 
   it("unknown cloud-compatible routes strip local extensions and unverified reasoning values, including with tools", () => {

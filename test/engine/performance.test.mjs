@@ -19,6 +19,7 @@ describe("adaptive generation budget", () => {
   });
   it("turns reasoning off for ordinary chat, not just its output cap", () => {
     expect(reasoningEffortForTurn({ intent: "chat", userText: "What is a hash table?" })).toBe("off");
-    expect(reasoningEffortForTurn({ intent: "task", userText: "Fix this bug" })).toBe("xhigh");
+    expect(reasoningEffortForTurn({ intent: "task", userText: "Fix this bug" })).toBe("low");
+    expect(reasoningEffortForTurn({ intent: "task", userText: "Deeply analyze and fix this bug" })).toBe("xhigh");
   });
 });

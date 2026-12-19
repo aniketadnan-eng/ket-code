@@ -238,12 +238,10 @@ function requestBody(cfg) {
     if (localInferenceEndpoint) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
     if (sampling) {
       sampling = { ...sampling };
-      // Keep llama.cpp/Qwen extensions on actual local inference endpoints. A local
-      // OmniRoute proxy is different: its upstream is cloud and is not inferable here.
-      if (!localInferenceEndpoint) {
-        for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
-        delete sampling.reasoning_effort;
-      }
+      // Keep local sampler policy narrow: generic local engines still get top_p and an
+      // explicit effort, but only PolyStrata targets accept llama.cpp/Qwen extension keys.
+      for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
+      if (!localInferenceEndpoint) delete sampling.reasoning_effort;
     }
   }
   const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1

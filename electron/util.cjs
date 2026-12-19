@@ -148,7 +148,7 @@ function capToolOutput(text, max = 12000) {
   if (s.length <= max) return s;
   const head = Math.ceil(max * 0.7), tail = Math.floor(max * 0.25);
   const n = s.length - head - tail;
-  return `${s.slice(0, head)}\n[... truncated ${n.toLocaleString()} chars; read a specific line range, or re-run with an offset, to see the rest ...]\n${s.slice(-tail)}`;
+  return `${s.slice(0, head)}\n[truncated ${n.toLocaleString()} chars — showing head + tail; read a specific line range or re-run with an offset to inspect omitted output]\n${s.slice(-tail)}`;
 }
 function safeFileName(name) { return String(name).replace(/[^a-z0-9._-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item"; }
 

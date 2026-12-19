@@ -3,6 +3,7 @@
 const http = require("node:http");
 const https = require("node:https");
 const { isQuestionEcho } = require("../webconsult.cjs");
+const { isLocalModelEntry: isLocalEntry } = require("../local-model.cjs");
 
 /**
  * Live Production Adapters for KetCode Engine v2.
@@ -44,28 +45,6 @@ function isLocalHost(baseUrl) {
   }
 }
 
-/** True when a provider entry is the local model, including legacy saved entries
- *  that predate the explicit `local` field. FreeLLMAPI (localhost proxy) stays cloud. */
-function isLocalEntry(entry) {
-  if (!entry) return false;
-  if (entry.local === true) return true;
-  if (entry.local === false) return false;
-  // Legacy entries (local === null/undefined): infer. The local Qwen runs on
-  // port 8080 and is named "qwen"; a localhost URL alone is NOT enough
-  // (FreeLLMAPI is a cloud proxy on localhost).
-  try {
-    const raw = String(entry.url || "").trim();
-    if (raw) {
-      const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
-      if (String(u.port) === "8080") return true;
-    }
-  } catch {}
-  const name = String(entry.name || "").toLowerCase();
-  if (name === "qwen" || name.includes("qwen")) return true;
-  const model = String(entry.model || "").toLowerCase();
-  if (model.includes("swift-qwen") || model.includes("qwen4")) return true;
-  return false;
-}
 
 /** Resolve the tier label for a provider entry; explicit local boolean wins,
  *  legacy entries are inferred (see isLocalEntry). */

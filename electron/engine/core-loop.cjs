@@ -117,6 +117,17 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
   const startedAt = Date.now();
   const sig = toolSignature(tc.name, tc.args);
 
+  if (tc.name === "run_command" && loopGuard?.failedCommands?.has(sig)) {
+    const res = {
+      ok: false,
+      error: "Repeated shell command stopped: the exact command already failed this turn. Inspect its exit code and error output, fix the command/input, or try a different verification route; do not re-run it unchanged.",
+    };
+    verify.recordToolCall(tc.name, tc.args, res);
+    toolResults.push({ name: tc.name, args: tc.args, result: res });
+    emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "done", result: res, durationMs: 0 } });
+    return { role: "tool", name: tc.name, toolCallId: tc.id, content: JSON.stringify(res) };
+  }
+
   // A-B-A-B cycle steer: the current batch repeats an earlier batch for the 3rd time.
   if (loopGuard && loopGuard.cycleSteer) {
     const period = loopGuard.cyclePeriod || 1;
@@ -160,6 +171,11 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
     res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
   }
   if (!res || typeof res !== "object") res = { ok: false, error: `Tool '${tc.name}' returned no result` };
+
+  if (tc.name === "run_command" && loopGuard?.failedCommands) {
+    if (res.ok === false) loopGuard.failedCommands.add(sig);
+    else loopGuard.failedCommands.delete(sig);
+  }
 
   // Loop guard: reading the same path 3+ times without an edit adds a short nudge.
   if (readCounts) {
@@ -220,6 +236,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
   // repeated test runs or reads after an edit are not treated as a loop.
   if (loopGuard && MUTATING_TOOLS.has(tc.name) && res && res.ok) {
     loopGuard.exactCounts.clear();
+    loopGuard.failedCommands?.clear();
     loopGuard.identicalSig = null;
     loopGuard.identicalResultHash = null;
     loopGuard.identicalCount = 0;
@@ -294,6 +311,7 @@ async function runCoreLoop({
   const loopGuard = {
     callHistory: [],
     exactCounts: new Map(),
+    failedCommands: new Set(),
     identicalSig: null,
     identicalResultHash: null,
     identicalCount: 0,

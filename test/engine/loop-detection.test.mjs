@@ -93,6 +93,20 @@ describe("Task 2: loop detection steers before halting", () => {
     }
   });
 
+  it("stops an identical failed shell command before executing it a second time", async () => {
+    let calls = 0;
+    const gateway = { execute: vi.fn(async () => { calls += 1; return { ok: false, exitCode: 1, error: "unknown option" }; }) };
+    let modelTurn = 0;
+    const callModel = vi.fn(async ({ tools }) => {
+      modelTurn += 1;
+      if (!tools?.length || modelTurn >= 3) return { text: "The command failed; stopping here.", toolCalls: [] };
+      return { text: "", toolCalls: [{ id: `cmd${modelTurn}`, name: "run_command", args: { command: "node --bad-flag" } }] };
+    });
+    const result = await runCoreLoop({ userText: "run check", projectDir: process.cwd(), gateway, callModel, maxSteps: 4 });
+    expect(calls).toBe(1);
+    expect(result.toolResults.some((item) => /Repeated shell command stopped/.test(item.result?.error || ""))).toBe(true);
+  });
+
   it("detectStall detects a cycle in tool results", () => {
     const tr = [];
     for (let i = 0; i < 3; i += 1) {

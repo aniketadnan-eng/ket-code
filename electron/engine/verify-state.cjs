@@ -14,14 +14,17 @@ function createVerifyState() {
   let nudgeFired = false;
 
   function recordToolCall(toolName, args = {}, result = {}) {
-    if (!result || result.ok === false) return;
+    if (!result) return;
     if (toolName === "edit_file" || toolName === "write_file") {
-      if (args.path) editedFiles.add(String(args.path));
-      verified = false; // New edit invalidates prior verification
-    } else if (toolName === "run_command") {
-      if (VERIFY_CMD_RE.test(String(args.command || ""))) {
-        verified = true;
+      if (result.ok !== false && args.path) {
+        editedFiles.add(String(args.path));
+        verified = false; // New edit invalidates prior verification
       }
+    } else if (toolName === "run_command") {
+      const exitCode = result.exitCode ?? result.code ?? result.exit;
+      const hasExitStatus = exitCode != null;
+      const succeeded = result.ok !== false && (!hasExitStatus || Number(exitCode) === 0) && !result.timedOut;
+      if (VERIFY_CMD_RE.test(String(args.command || ""))) verified = succeeded;
     }
   }
 

@@ -1,10 +1,12 @@
 "use strict";
 
+const { isLocalModelEntry: isLocalContextHost } = require("../local-model.cjs");
+
 const COMPACTABLE_TOOLS = new Set(["read_file", "grep", "search_files"]);
 const PINNED_TOOLS = new Set(["load_skill"]);
 const KEEP_RECENT_TOOLS = 8;
 const KEEP_MIN_CHARS = 32000; // legacy fallback when no contextTokens/provider entry is supplied
-const LOOP_READ_LIMIT = 3;
+const LOOP_READ_LIMIT = 2;
 const DEFAULT_LOCAL_CONTEXT_TOKENS = 131072;
 const DEFAULT_CLOUD_CONTEXT_TOKENS = 32768;
 const CHARS_PER_TOKEN = 4;
@@ -12,25 +14,6 @@ const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool
 // Local models stay fast only with a lean prompt: cap the working context so old tool
 // results are compacted instead of re-read after every prompt-cache miss (Hermes-style).
 const LOCAL_PROMPT_BUDGET_TOKENS = 16384;
-
-function isLocalContextHost(entry) {
-  if (!entry) return false;
-  if (entry.local === true) return true;
-  if (entry.local === false) return false;
-  // Legacy entries: infer (must match adapters.isLocalEntry).
-  try {
-    const raw = String(entry.url || "").trim();
-    if (raw) {
-      const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
-      if (String(u.port) === "8080") return true;
-    }
-  } catch {}
-  const name = String(entry.name || "").toLowerCase();
-  if (name === "qwen" || name.includes("qwen")) return true;
-  const model = String(entry.model || "").toLowerCase();
-  if (model.includes("swift-qwen") || model.includes("qwen4")) return true;
-  return false;
-}
 
 /** Per-provider context window in tokens: entry.contextTokens wins, else local 131072 / cloud conservative default. */
 function contextTokensFor(entry) {
