@@ -365,6 +365,8 @@ async function runCoreLoop({
   let streamedThisStep = false;
   let contextRetryUsed = false;
   let malformedToolRetryUsed = false;
+  let lengthContinuationUsed = false;
+  let lengthPrefix = "";
   let bailoutNudgeFired = false;
   const callMessages = (force = false) => compactMessagesForBudget(messages, {
     contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
@@ -459,8 +461,17 @@ async function runCoreLoop({
     }
 
     if (reply?.stop === "length" || reply?.finishReason === "length") {
-      // Output cut off at max_tokens: show it clearly, never accept it as a final answer.
-      const notice = "Response cut off at the output token limit (finish_reason=length).";
+      // Continue once only for plain text: partial tool-call JSON must never be executed,
+      // and an additional call after side effects could duplicate work.
+      if (!lengthContinuationUsed && calls.length === 0 && text.trim() && steps < maxSteps) {
+        lengthContinuationUsed = true;
+        lengthPrefix = text;
+        messages.push({ role: "assistant", content: text, text });
+        messages.push({ role: "user", content: "Continue exactly where the previous response was cut off. Do not repeat completed text or claim unfinished work is complete.", text: "Continue exactly where the previous response was cut off. Do not repeat completed text or claim unfinished work is complete." });
+        emit({ stage: "Continuing", note: "Output token limit reached; continuing once" });
+        continue;
+      }
+      const notice = "Response cut off at the output token limit (finish_reason=length); no further safe continuation was available.";
       lastError = notice;
       const visible = `[${notice}]`;
       finalText = text.trim() ? `${text}\n\n${visible}` : visible;
@@ -480,7 +491,7 @@ async function runCoreLoop({
      }
 
     if (calls.length === 0) {
-      finalText = text;
+      finalText = lengthPrefix ? `${lengthPrefix}${text}` : text;
       finished = true;
       if (!text.trim()) emptyReplies += 1;
       let nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });

@@ -251,6 +251,7 @@ describe("webconsult retest — answer cap + deadline arithmetic", () => {
     const r = await c.ask("what is the answer?", { serviceId: "zai", timeoutMs: 20000, editorWaitMs: 800, maxAnswerChars: 500 });
     expect(r.ok).toBe(true);
     expect(r.answer.length).toBeLessThanOrEqual(500);
+    expect(r.truncated).toBe(true);
   }, 30000);
 
   it("consultDeadline: a visible run covers BOTH walls in full; an invisible run stays tight", () => {

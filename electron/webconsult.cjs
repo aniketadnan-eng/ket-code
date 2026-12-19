@@ -1435,8 +1435,11 @@ class WebConsult {
     } catch { /* logging never breaks a send */ }
   }
 
-  async ask(question, { serviceId, timeoutMs = 120000, settings, visible = false, loginWaitMs = 240000, captchaWaitMs = 900000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 15000, overheadMs = 30000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 12000, attachUploadMs = 60000, autoFallback = false, resumeUrl = "" } = {}) {
+  async ask(question, { serviceId, timeoutMs = 120000, settings, visible = false, loginWaitMs = 240000, captchaWaitMs = 900000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 15000, overheadMs = 30000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 12000, attachUploadMs = 60000, autoFallback = false, resumeUrl = "", signal } = {}) {
+    if (signal?.aborted) return { ok: false, aborted: true, reason: "Consult aborted." };
     this.cancelled = false;
+    const abortConsult = () => this.cancel();
+    signal?.addEventListener("abort", abortConsult, { once: true });
     const c0 = this.cid; this.cid = "ask";
     this.ketLog("ASK serviceId=" + (serviceId ?? "none") + " autoFallback=" + autoFallback + " busy=" + this.busy + " promptLen=" + String(question).length + " from " + String(new Error().stack).split("\n").slice(2, 5).map((s) => s.trim().replace(/^at /, "").slice(-90)).join(" <- "));
     this.cid = c0;
@@ -1483,7 +1486,7 @@ class WebConsult {
       })(), overallMs, `${serviceId ?? "web consult"} — the whole consult`);
     } catch (e) {
       return { ok: false, reason: String(e.message ?? e), service: this.data.services.find((s) => s.id === serviceId)?.name };
-    } finally { this.setBusy(false); }
+    } finally { signal?.removeEventListener("abort", abortConsult); this.setBusy(false); }
   }
 
   async askCore(question, opts = {}) {
@@ -2064,8 +2067,10 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
                   this.ketLog("STREAM final");
                   streamEmit(cleaned, "final");
                 }
+                const answerTruncated = cleaned.length > maxAnswerChars;
+                const answer = answerTruncated ? (() => { const m = `\n\n[KET: answer cut at ${maxAnswerChars} chars — ask for a smaller piece]`; return cleaned.slice(0, Math.max(0, maxAnswerChars - m.length)) + m; })() : cleaned;
                 return {
-                  ok: true, answer: (cleaned.length <= maxAnswerChars ? cleaned : (() => { const m = `\n\n[KET: answer cut at ${maxAnswerChars} chars — ask for a smaller piece]`; return cleaned.slice(0, Math.max(0, maxAnswerChars - m.length)) + m; })()), service: svc.name,
+                  ok: true, answer, service: svc.name, ...(answerTruncated ? { truncated: true } : {}),
                   ...(uploadFiles.length || attachFailed.length ? { attached: up_attached, attachFailed } : {}),
                   ...(media && media.length ? { media } : {}),
                 };
