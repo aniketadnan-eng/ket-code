@@ -13,21 +13,29 @@ export function renderMarkdown(text) {
   return highlightBlocks(clean);
 }
 
-/** Attaches Copy buttons to every <pre> in a container (called after DOM update). */
+const _delegatedRoots = new WeakSet();
+
+/** Attaches Copy buttons to every <pre> in a container using a single delegated click handler. */
 export function attachCopyButtons(rootEl) {
   if (!rootEl) return;
+  if (!_delegatedRoots.has(rootEl)) {
+    _delegatedRoots.add(rootEl);
+    rootEl.addEventListener("click", async (e) => {
+      const btn = e.target?.closest?.("pre > button.copy");
+      if (!btn || !rootEl.contains(btn)) return;
+      const pre = btn.parentElement;
+      try {
+        await navigator.clipboard.writeText(pre?.querySelector("code")?.innerText ?? pre?.innerText.replace(/^Copy\n?/, "") ?? "");
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+      } catch { /* clipboard denied */ }
+    });
+  }
   for (const pre of rootEl.querySelectorAll("pre")) {
     if (pre.querySelector(".copy")) continue;
     const btn = document.createElement("button");
     btn.className = "copy";
     btn.textContent = "Copy";
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(pre.querySelector("code")?.innerText ?? pre.innerText.replace(/^Copy\n?/, ""));
-        btn.textContent = "Copied";
-        setTimeout(() => { btn.textContent = "Copy"; }, 1200);
-      } catch { /* clipboard denied */ }
-    });
     pre.appendChild(btn);
   }
 }

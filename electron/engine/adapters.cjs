@@ -190,7 +190,13 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       try {
         args = JSON.parse(args || "{}");
       } catch {
-        args = { _raw: args };
+        try {
+          const { repairJson } = require("./parse.cjs");
+          const repaired = repairJson(args);
+          args = repaired !== null && typeof repaired === "object" ? repaired : { _raw: args };
+        } catch {
+          args = { _raw: args };
+        }
       }
     }
     return { id: String(tc.id ?? `call-${i}`), name: String(name), args: args && typeof args === "object" ? args : {} };

@@ -11,7 +11,7 @@ const CHARS_PER_TOKEN = 4;
 const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool schemas
 // Local models stay fast only with a lean prompt: cap the working context so old tool
 // results are compacted instead of re-read after every prompt-cache miss (Hermes-style).
-const LOCAL_PROMPT_BUDGET_TOKENS = 20480;
+const LOCAL_PROMPT_BUDGET_TOKENS = 16384;
 
 function isLocalContextHost(entry) {
   if (!entry) return false;
@@ -73,6 +73,8 @@ function budgetCharsForContext(contextTokens, maxTokens) {
   return Math.max(1, Math.floor(usable * CHARS_PER_TOKEN));
 }
 
+const _toolCharsCache = new WeakMap();
+
 /** Rough token estimate for messages + system prompt + tool schemas (chars / 4). */
 function estimateContextTokens(messages, systemPrompt = "", tools = []) {
   let chars = String(systemPrompt ?? "").length;
@@ -84,7 +86,12 @@ function estimateContextTokens(messages, systemPrompt = "", tools = []) {
     }
   }
   if (Array.isArray(tools) && tools.length) {
-    try { chars += JSON.stringify(tools).length; } catch { chars += 2000; }
+    let toolChars = _toolCharsCache.get(tools);
+    if (toolChars === undefined) {
+      try { toolChars = JSON.stringify(tools).length; } catch { toolChars = 2000; }
+      _toolCharsCache.set(tools, toolChars);
+    }
+    chars += toolChars;
   }
   return Math.ceil(chars / CHARS_PER_TOKEN);
 }

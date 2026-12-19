@@ -112,9 +112,10 @@ async function runSubagents({
     const agentDef = wantAgent
       ? (Array.isArray(pluginAgents) ? pluginAgents : []).find((a) => a && String(a.name || "").toLowerCase() === wantAgent)
       : null;
-    const systemPromptExtra = agentDef
+    const helperGoal = `You are a WORKER. Cloud Coder and Local Qwen are both main workers.\nYour job is to think, plan, and do your part of the task.\nFollow the goal step by step. Do not stop early.\nWhen you are done, verify your work is correct before reporting.\nIf you are unsure, ask the planner to check your answer.\nDo not just list files. Read them and reason about them.\nIf context gets too long, use summarize_context to compress it.`;
+    const systemPromptExtra = [helperGoal, agentDef
       ? `--- Agent role: ${agentDef.name} ---\n${String(agentDef.body || "").slice(0, 4000)}`
-      : "";
+      : ""].filter(Boolean).join("\n\n");
     // Cloud worker failed -> the local core model takes over (calls are serialised by the caller).
     const localFallback = typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
     const childHandlers = {};
@@ -157,7 +158,7 @@ async function runSubagents({
       });
     const noteFallback = () => {
       try {
-        onEvent({ subagent: { id: `sa${idx + 1}`, role: tier, task: item.title, state: "running", note: "cloud worker failed — local core takes over" } });
+        onEvent({ helper: { id: `h${idx + 1}`, role: tier, task: item.title, state: "running", note: "cloud worker failed — local core takes over" } });
       } catch {
         /* UI only */
       }
@@ -179,7 +180,25 @@ async function runSubagents({
         throw err;
       }
     }
-    const report = String(res?.text || "");
+    // Verification step: ask the planner to check the helper's work.
+    let verifiedReport = String(res?.text || "");
+    const plannerFn = typeof callFor === "function" ? callFor("planner") : null;
+    if (plannerFn && verifiedReport.trim() && !signal?.aborted) {
+      try {
+        const verifyRes = await plannerFn({
+          messages: [{ role: "user", content: `A helper did this task: ${item.prompt}\n\nHelper's report:\n${verifiedReport.slice(0, 4000)}\n\nIs this correct and complete? Reply with YES or NO and a short reason.` }],
+          systemPrompt: "You are a verifier. Check if the helper's work is correct and complete.",
+          maxTokens: 200,
+        });
+        const verifyText = String(verifyRes?.text || verifyRes?.content || "").trim();
+        if (verifyText) {
+          verifiedReport = `${verifiedReport}\n\n[Verification: ${verifyText.slice(0, 300)}]`;
+        }
+      } catch {
+        // Verification failed; keep the original report.
+      }
+    }
+    const report = verifiedReport;
     const files = Array.from(
       new Set(
         (Array.isArray(res?.toolResults) ? res.toolResults : [])

@@ -172,7 +172,15 @@ function dedupeEntries(entries) {
     const e = normalizeEntryText(raw);
     if (!e) continue;
     const lower = e.toLowerCase();
-    if (seen.some((s) => s === lower || s.includes(lower) || lower.includes(s))) continue;
+    const matchIdx = seen.findIndex((s) => s === lower || s.includes(lower) || lower.includes(s));
+    if (matchIdx >= 0) {
+      // Keep the longer, more specific entry instead of dropping it.
+      if (lower.length > seen[matchIdx].length) {
+        seen[matchIdx] = lower;
+        out[matchIdx] = e;
+      }
+      continue;
+    }
     seen.push(lower);
     out.push(e);
   }
@@ -258,13 +266,17 @@ function writeProfileEntries(entries, { dataDir, file } = {}) {
   const p = profilePath({ dataDir, file });
   if (!p) return { ok: false, error: "No data folder for the profile file" };
   const text = formatProfile(entries);
+  const tmp = `${p}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, text, "utf8");
+    fs.writeFileSync(tmp, text, "utf8");
+    fs.renameSync(tmp, p);
   } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore cleanup error */ }
     return { ok: false, error: `Could not save profile: ${err?.message ?? err}` };
   }
-  return { ok: true, path: p, text, entries: parseProfile(text), count: parseProfile(text).length, cap: PROFILE_CAP };
+  const parsed = parseProfile(text);
+  return { ok: true, path: p, text, entries: parsed, count: parsed.length, cap: PROFILE_CAP };
 }
 
 function addProfileEntry(entry, opts = {}) {

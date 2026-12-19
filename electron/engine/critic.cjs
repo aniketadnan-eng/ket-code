@@ -1,6 +1,6 @@
 "use strict";
 
-const { execSync } = require("node:child_process");
+const { execSync, execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const JS_EXT_RE = /\.(js|cjs|mjs)$/i;
@@ -23,7 +23,7 @@ function getGitDiff(projectDir) {
 function checkJsSyntax(projectDir, filePath) {
   try {
     const resolved = path.resolve(projectDir, filePath);
-    execSync(`node --check "${resolved}"`, {
+    execFileSync(process.execPath, ["--check", resolved], {
       cwd: projectDir,
       encoding: "utf8",
       timeout: 5000,
@@ -49,7 +49,7 @@ async function reviewEdits({
   callLocal = null,
 }) {
   const issues = [];
-  const diff = getGitDiff(projectDir);
+  const diff = editedFiles.length > 0 ? getGitDiff(projectDir) : "";
 
   for (const f of editedFiles) {
     if (JS_EXT_RE.test(f)) {

@@ -238,6 +238,15 @@ const ENGINE_TOOL_DEFS = [
       properties: { categories: { type: "array", items: { type: "string" } }, apply: { type: "boolean" } },
     },
   },
+  {
+    name: "summarize_context",
+    description: "Ask Local Qwen to summarize a block of text or context. Use when context gets too long. Returns a concise summary.",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string", description: "Text or context to summarize" } },
+      required: ["text"],
+    },
+  },
 ];
 
 const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent", "plan_task"]);

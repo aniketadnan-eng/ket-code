@@ -218,6 +218,7 @@ async function runTurn(opts = {}) {
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const subagentCap = Math.max(1, Math.min(4, Math.floor(Number(s?.pipeline?.subagents?.max)) || 4));
+  const maxSteps = Math.max(1, Math.min(100, Number(s?.pipeline?.maxSteps) || MAX_STEPS));
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
   const fullAccess = Boolean(s?.fullAccess);
   const alwaysAllowed = s?.alwaysAllowed || [];
@@ -539,6 +540,23 @@ async function runTurn(opts = {}) {
       const totals = report.reduce((s, c) => ({ files: s.files + (c.files || 0), bytes: s.bytes + (c.bytes || 0) }), { files: 0, bytes: 0 });
       return { ok: true, dryRun: true, report, totals, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes, errors: c.error ? [c.error] : [] }))) : undefined, note: "Dry run. Ask me to clean it, or confirm in the approval card." };
     },
+    summarize_context: async (args) => {
+      const text = String(args?.text || "").trim();
+      if (!text) return { ok: false, error: "text is required" };
+      const localCall = typeof callLocal === "function" ? callLocal : null;
+      if (!localCall) return { ok: false, error: "Local Qwen is not available" };
+      try {
+        const res = await localCall({
+          messages: [{ role: "user", content: `Summarize this concisely, keeping key facts and decisions:\n\n${text.slice(0, 12000)}` }],
+          systemPrompt: "You are a context summarizer. Be concise. Keep facts, decisions, and code references.",
+          maxTokens: 512,
+        });
+        const summary = String(res?.text || res?.content || "").trim();
+        return { ok: true, summary: summary || "(no summary produced)" };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
     search_chats: (args) =>
       require("./memory.cjs").searchChats(args?.query, {
         dataDir: opts.dataDir || ctx?.dataDir || dataDir || null,
@@ -729,6 +747,7 @@ async function runTurn(opts = {}) {
       images,
       maxTokens: effectiveMaxTokens,
       contextTokens: promptContextTokens,
+      maxSteps,
       skillsCatalog,
       skillBodies,
       profileBlock,
@@ -760,6 +779,7 @@ async function runTurn(opts = {}) {
         images,
         maxTokens: effectiveMaxTokens,
         contextTokens: promptContextTokens,
+      maxSteps,
         skillsCatalog,
         skillBodies,
         profileBlock,
@@ -803,6 +823,7 @@ async function runTurn(opts = {}) {
       images,
       maxTokens: effectiveMaxTokens,
       contextTokens: promptContextTokens,
+      maxSteps,
       skillsCatalog,
       skillBodies,
       profileBlock,
@@ -832,6 +853,7 @@ async function runTurn(opts = {}) {
         images,
         maxTokens: effectiveMaxTokens,
         contextTokens: contextTokensIn,
+        maxSteps,
         skillsCatalog,
         skillBodies,
         profileBlock,
@@ -954,6 +976,7 @@ async function runTurn(opts = {}) {
           images,
           maxTokens: effectiveMaxTokens,
           contextTokens: promptContextTokens,
+      maxSteps,
           skillsCatalog,
           skillBodies,
           profileBlock,
@@ -1038,7 +1061,7 @@ async function runTurn(opts = {}) {
     const stall = detectStall({
       toolResults: passToolResults,
       steps: current.steps || 0,
-      maxSteps: MAX_STEPS,
+      maxSteps,
       emptyReplyCount: current.emptyReplies || 0,
       stopped: current.stopped === true,
       lastStepHadToolCalls: current.lastStepHadToolCalls === true,
@@ -1134,6 +1157,7 @@ async function runTurn(opts = {}) {
       images,
       maxTokens: effectiveMaxTokens,
       contextTokens: promptContextTokens,
+      maxSteps,
       skillsCatalog,
       skillBodies,
       profileBlock,

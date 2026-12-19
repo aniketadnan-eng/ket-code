@@ -9,10 +9,18 @@ const { buildWorkspaceBlock } = require("./workspace.cjs");
 const MAX_RULE_BYTES = 4096;
 const SYSTEM_TEMPLATE_FILE = path.join(__dirname, "prompts", "system.md");
 
+let _templateCache = { mtimeMs: -1, text: "" };
+
 /** Static base prompt lives in prompts/system.md (same layout idea as Letta/Goose/OpenCode). */
 function loadSystemTemplate() {
   try {
-    return fs.readFileSync(SYSTEM_TEMPLATE_FILE, "utf8").replace(/\r\n?/g, "\n").trim();
+    const stat = fs.statSync(SYSTEM_TEMPLATE_FILE);
+    if (_templateCache.mtimeMs === stat.mtimeMs && _templateCache.text) {
+      return _templateCache.text;
+    }
+    const text = fs.readFileSync(SYSTEM_TEMPLATE_FILE, "utf8").replace(/\r\n?/g, "\n").trim();
+    _templateCache = { mtimeMs: stat.mtimeMs, text };
+    return text;
   } catch {
     return "";
   }
@@ -61,9 +69,9 @@ function buildSystemPrompt({
   const contextBlock = buildContextPromptBlock({ projectDir, homeDir });
   if (contextBlock) parts.push(contextBlock);
 
-  if (profileBlock) parts.push(String(profileBlock).trim());
+  if (profileBlock) parts.push(String(profileBlock).trim().slice(0, 2000));
 
-  if (skillsCatalog) parts.push(String(skillsCatalog).trim());
+  if (skillsCatalog) parts.push(String(skillsCatalog).trim().slice(0, 4000));
 
   const workspaceBlock = projectDir ? buildWorkspaceBlock(projectDir) : "";
   if (workspaceBlock) parts.push(workspaceBlock);

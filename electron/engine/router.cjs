@@ -5,7 +5,8 @@ const CHAT_GREETING_RE = /^(hi|hello|hey|yo|sup|thanks|thank you|ok|okay|good mo
 // Action verbs and code references: clearly a task for the Coder role.
 // Everything else is a normal reply and goes to the Chat role (qwen locally). The Chat
 // model still receives tools, so it can act when the user asks in plain words.
-const CLEAR_TASK_HINT_RE = /(\.[a-z0-9]{1,5}\b|[\\/]|error|exception|stack|bug|refactor|create|implement|add|update|delete|remove|write|edit|test|vitest|build|function|class|const|let|import|fix|debug|run|install|rename|move|change|make|read|open|look at|check|find|search|grep|scan|review|clean|configure|setup|render|restart|start|stop)/i;
+// Clear coding task hints: file extensions with real code/doc suffixes, paths, or strong dev terms.
+const CLEAR_TASK_HINT_RE = /(\.[a-z][a-z0-9]{0,4}\b|[\\/]|error|exception|stack|bug|refactor|implement|delete|remove|write|edit|test|vitest|build|function|class|const|let|import|fix|debug|install|rename|grep|scan|review|configure|setup|render|restart)/i;
 
 /**
  * Tier 0 — Local Qwen Intent Gate.
@@ -36,6 +37,26 @@ async function classifyIntent({ userText = "", hasHistory = false, callLocal = n
   // Clear coding request -> Coder role, no helper call.
   if (CLEAR_TASK_HINT_RE.test(trimmed)) {
     return { intent: "task", fastPath: true };
+  }
+
+  // Ambiguous short prompt: ask Local Qwen if available.
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  if (typeof callLocal === "function" && wordCount <= 3) {
+    try {
+      const res = await callLocal({
+        prompt:
+          "Classify the user message as exactly one word: TASK, CHAT, or CLARIFY.\n" +
+          `Message: ${trimmed.slice(0, 200)}`,
+      });
+      const label = String(res?.text || res || "").trim().toUpperCase();
+      if (label.startsWith("TASK")) return { intent: "task", model };
+      if (label.startsWith("CLARIFY")) {
+        emit({ tier: { id: "local", label: "Local Qwen", model } });
+        return { intent: "clarify", reply: "What specific file, feature, or error would you like me to work on?" };
+      }
+    } catch {
+      /* fall through to chat */
+    }
   }
 
   // Greetings, questions and follow-ups are normal chat. The Chat role model

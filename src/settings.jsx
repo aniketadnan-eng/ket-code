@@ -1,6 +1,6 @@
 // KetCode V5 — Settings: Models, Routine, Alerts, Voice, Privacy, Data, Plugins, About.
 // Only these pages. The gear actually opens it (fix-pack F). Reset buttons where rules live.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ModelsPage } from "./models.jsx";
 import voiceLib from "./voice.js";
 import { TURN_PRESETS, msToMinutes, minutesToMs } from "./tasklist.mjs";
@@ -30,6 +30,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [profile, setProfile] = useState(null);
   const [profileDraft, setProfileDraft] = useState("");
   const [facts, setFacts] = useState([]);      // long-term facts saved by the agent (memory_write)
+  const loadedTabs = useRef(new Set());
 
   async function loadProfile() {
     const r = await window.ketcode.memory?.profileGet?.();
@@ -39,20 +40,37 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
     if (page === "Memory") {
       loadProfile();
       window.ketcode.memory?.facts?.().then((f) => setFacts(Array.isArray(f) ? f : [])).catch(() => {});
+      return;
+    }
+    if (loadedTabs.current.has(page)) return;
+    if (page === "Agent") {
+      loadedTabs.current.add(page);
+      window.ketcode.skills?.list?.().then((s) => setSkillsList(Array.isArray(s) ? s : [])).catch(() => {});
+    } else if (page === "Routine") {
+      loadedTabs.current.add(page);
+      window.ketcode.routine.configGet().then(setRoutineCfg).catch(() => {});
+    } else if (page === "Plugins") {
+      loadedTabs.current.add(page);
+      window.ketcode.plugins.list().then(setPlugins).catch(() => {});
+    } else if (page === "Data") {
+      loadedTabs.current.add(page);
+      window.ketcode.safestate?.list?.().then(setSnapshots).catch(() => {});
+      window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : [])).catch(() => {});
+    } else if (page === "About") {
+      loadedTabs.current.add(page);
+      window.ketcode.app.info().then(setAppInfo).catch(() => {});
+    } else if (page === "Voice") {
+      loadedTabs.current.add(page);
+      window.ketcode.app.info().then(setAppInfo).catch(() => {});
+      setVoices(voiceLib.listVoices());
     }
   }, [page]);
   useEffect(() => {
-    window.ketcode.routine.configGet().then(setRoutineCfg);
-    window.ketcode.app.info().then(setAppInfo);
-    window.ketcode.plugins.list().then(setPlugins);
-    window.ketcode.skills?.list?.().then((s) => setSkillsList(Array.isArray(s) ? s : []));
-    window.ketcode.safestate?.list?.().then(setSnapshots);
-    window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []));
+    if (page !== "Voice") return undefined;
     const loadVoices = () => setVoices(voiceLib.listVoices());
-    loadVoices();
     window.speechSynthesis?.addEventListener?.("voiceschanged", loadVoices);
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", loadVoices);
-  }, []);
+  }, [page]);
   // live download progress + model availability while the settings are open
   useEffect(() => {
     const off = window.ketcode.voice.onModelProgress?.((p) => setVoiceBusy(`${Math.round((p.pct ?? 0) * 100)}%`));
@@ -114,16 +132,6 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
         <div className="set-content">
 
       {page === "Models" && <ModelsPage models={models} onModels={onModels} toast={toast} />}
-
-      {page === "Agent" && settings && (
-        <div className="card">
-          <h3>Execution engine</h3>
-          <div className="meta" style={{ marginBottom: 10 }}>Ket runs on Engine v2 only (3-Tier Fast). The Hermes CLI and built-in loops are removed.</div>
-          <Row label="Engine" hint="Engine v2: Chat replies, Planner plans, Coder works with tools, Local core supports.">
-            <span className="meta">v2</span>
-          </Row>
-        </div>
-      )}
 
       {page === "Agent" && settings && (
         <div className="card">
@@ -226,7 +234,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
           <Row label="Strict cards" hint="alerts stay on screen until answered"><Switch on={settings.alerts.strict} onChange={(v) => patchKey("alerts.strict", v)} /></Row>
           <Row label="Welcome-back summary" hint="missed alerts shown when you return"><Switch on={settings.alerts.welcomeBack} onChange={(v) => patchKey("alerts.welcomeBack", v)} /></Row>
           <Row label="Power countdown (seconds)"><input type="number" value={settings.power.countdownSec} onChange={(e) => patchKey("power.countdownSec", Number(e.target.value))} /></Row>
-          <Row label="Max notifications per minute" hint="V5.14.3 — one queue rate-limits every card; strict task cards bypass it"><input type="number" min={1} max={30} value={settings.notifications.maxPerMin} onChange={(e) => patchKey("notifications.maxPerMin", Number(e.target.value))} /></Row>
+          <Row label="Max notifications per minute" hint="One queue rate-limits every card; strict task cards bypass it"><input type="number" min={1} max={30} value={settings.notifications.maxPerMin} onChange={(e) => patchKey("notifications.maxPerMin", Number(e.target.value))} /></Row>
           <Row label="Duplicate window (seconds)" hint="identical cards inside this window are held back and summarised"><input type="number" min={5} max={600} value={settings.notifications.dedupeSec} onChange={(e) => patchKey("notifications.dedupeSec", Number(e.target.value))} /></Row>
         </div>
       )}
@@ -355,7 +363,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             <button className="btn" disabled={!selfReviewId} onClick={async () => {
               const r = await window.ketcode.selfreview.apply(selfReviewId);
               toast(r.ok ? `Applied ${r.applied.length} tweak(s)${r.needsRebuild ? " — restart Ket to load the changes" : ""}` : r.error);
-              if (r.ok) setSelfReviewInfo(`Applied: ${r.applied.join(", ")}. Rollback zip saved.`);
+              if (r.ok) { setSelfReviewInfo(`Applied: ${r.applied.join(", ")}. Rollback zip saved.`); setSelfReviewId(null); }
             }}>Apply {selfReviewId ? selfReviewId : ""}</button>
           </Row>
           {selfReviewInfo && <div className="meta" data-testid="selfReviewInfo" style={{ whiteSpace: "pre-wrap" }}>{selfReviewInfo}</div>}
@@ -401,7 +409,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
               {profile.entries.map((entry, i) => (
                 <div key={i} className="setrow">
                   <div className="lbl">{entry}</div>
-                  <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({ index: i }); if (r.ok) setProfile(r); }}>Delete</button>
+                  <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({ index: i }); if (r.ok) { setProfile(r); setProfileDraft(r.text ?? ""); } }}>Delete</button>
                 </div>
               ))}
             </div>

@@ -12,10 +12,15 @@ const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files"
 const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [
-  /\brm\s+(-[rf]+\s+|\/)/i,
+  /\brm\s+(-[rf]+\s+|\/|-recurse|-force)/i,
+  /\bri\b.*(-recurse|-force)/i,
   /\bdel\s+\/[fqs]/i,
+  /\berase\s+\/[fqs]/i,
   /\brmdir\s+\/s/i,
-  /\bRemove-Item\b.*-Recurse/i,
+  /\bRemove-Item\b.*(-Recurse|-Force)/i,
+  /\b(Set-Content|Out-File|Clear-Content)\b/i,
+  /\b(Stop-Process\b.*-Force|taskkill\s+\/f)/i,
+  /\b(diskpart|reg\s+delete)\b/i,
   /\bformat\s+[a-z]:/i,
   /\bgit\s+reset\s+--hard\b/i,
   /\bgit\s+push\s+--force\b/i,

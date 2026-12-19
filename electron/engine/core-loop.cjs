@@ -180,6 +180,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
   const MUTATING_TOOLS = new Set(["write_file", "edit_file", "patch", "apply_patch"]);
 
   // Repeated-failure steer: 3 failures in a row for the same tool.
+  let serializedRes;
   if (loopGuard) {
     if (res.ok === false) {
       if (loopGuard.failureStreakTool === tc.name) loopGuard.failureStreakCount += 1;
@@ -199,6 +200,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
 
     // Identical-result steer: 3 identical (tool, args, result) calls in a row.
     const resultHash = JSON.stringify(res);
+    serializedRes = resultHash;
     if (sig === loopGuard.identicalSig && resultHash === loopGuard.identicalResultHash) {
       loopGuard.identicalCount += 1;
     } else {
@@ -210,6 +212,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
       const note = `Tool loop steer: identical_result; count=${loopGuard.identicalCount}; this is the ${loopGuard.identicalCount}th consecutive identical call to ${tc.name} with identical arguments returning the same result. Do not repeat it — change arguments, use a different tool, or proceed with what you have.`;
       if (typeof res.content === "string") res.content = `${res.content}\n\n[${note}]`;
       else res.content = `[${note}]`;
+      serializedRes = undefined;
     }
   }
 
@@ -233,7 +236,7 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
     role: "tool",
     name: tc.name,
     toolCallId: tc.id,
-    content: JSON.stringify(res),
+    content: serializedRes ?? JSON.stringify(res),
   };
 }
 
@@ -502,12 +505,32 @@ async function runCoreLoop({
 
     const allReadOnly = calls.length > 1 && calls.every((tc) => PARALLEL_READ_TOOLS.has(tc.name));
     if (allReadOnly) {
-      const toolMsgs = await Promise.all(
-        calls.map((tc) => runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard))
+      // Execute all read-only I/O concurrently, then apply loop-guard/verify/results in call order.
+      const preflight = await Promise.all(
+        calls.map(async (tc) => {
+          const sig = toolSignature(tc.name, tc.args);
+          const countsSource = loopGuard ? loopGuard.exactCounts : breaker;
+          if ((loopGuard && loopGuard.cycleSteer) || (countsSource.get(sig) || 0) >= 2) {
+            return { tc, skipped: true, res: null, durationMs: 0 };
+          }
+          const startedAt = Date.now();
+          emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "running" } });
+          let res;
+          try {
+            res = await gateway.execute(tc.name, tc.args);
+          } catch (err) {
+            res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
+          }
+          if (!res || typeof res !== "object") res = { ok: false, error: `Tool '${tc.name}' returned no result` };
+          return { tc, skipped: false, res, durationMs: Date.now() - startedAt };
+        })
       );
-      messages.push(...toolMsgs);
-      for (const msg of toolMsgs) {
-        turnToolMessages.push({ role: "tool", name: msg.name, toolCallId: msg.toolCallId, content: msg.content });
+      for (const item of preflight) {
+        const { tc, skipped, res } = item;
+        const execGateway = skipped ? gateway : { execute: async () => res };
+        const toolMsg = await runSingleTool(tc, execGateway, verify, toolResults, emit, breaker, readCounts, loopGuard);
+        messages.push(toolMsg);
+        turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }
     } else {
       for (const tc of calls) {
@@ -546,7 +569,12 @@ async function runCoreLoop({
     let summaryReply = null;
     try {
       summaryReply = await callModel({
-        messages: compactOlderMessages(messages, { contextTokens: effectiveContextTokens }),
+        messages: compactMessagesForBudget(messages, {
+          contextTokens: effectiveContextTokens,
+          maxTokens,
+          systemPrompt,
+          tools: [],
+        }),
         systemPrompt,
         tools: [],
         signal,

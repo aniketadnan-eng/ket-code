@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const MAX_FILE_BYTES = 4096;
-const MAX_TOTAL_CHARS = 12000;
+const MAX_TOTAL_CHARS = 6000;
 const PROJECT_NAMES = ["KETCODE.md", "AGENTS.md", "CLAUDE.md", ".cursorrules", ".goosehints"];
 const PROJECT_TITLES = {
   "KETCODE.md": "Project Rules (KETCODE.md)",
