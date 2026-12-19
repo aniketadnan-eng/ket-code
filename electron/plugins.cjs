@@ -50,7 +50,18 @@ function loadOne(dir, { id } = {}) {
     const m = readJson(p, null);
     if (m) { manifest = m; manifestDir = path.join(dir, md); break; }
   }
-  if (!manifest) { manifest = { name: path.basename(dir), version: "0.0.0" }; }
+  // Compatibility: a loosely-formed plugin may ship plugin.json at the root instead of inside
+  // .claude-plugin/ or .zcode-plugin/.
+  if (!manifest) {
+    const rootManifest = readJson(path.join(dir, "plugin.json"), null);
+    if (rootManifest && typeof rootManifest === "object") manifest = rootManifest;
+  }
+  // Compatibility: fall back to package.json name, then the folder name.
+  if (!manifest || typeof manifest !== "object") {
+    let pkgName = "";
+    try { const pkg = readJson(path.join(dir, "package.json"), null); if (pkg && typeof pkg.name === "string") pkgName = pkg.name; } catch { /* no package.json */ }
+    manifest = { name: pkgName || path.basename(dir), version: "0.0.0" };
+  }
   const plugin = {
     id: id ?? manifest.name ?? path.basename(dir),
     name: String(manifest.name ?? path.basename(dir)),
@@ -66,6 +77,20 @@ function loadOne(dir, { id } = {}) {
       const { meta, body } = parseFrontmatter(fs.readFileSync(f, "utf8"));
       plugin.skills.push({ id: `${plugin.id}:${meta.name ?? e.name}`, name: meta.name ?? e.name, description: meta.description ?? "", body, path: f });
     } catch (err) { errors.push(`skill ${e.name}: ${err.message}`); }
+  }
+  // Compatibility: a single SKILL.md / skill.md at the plugin root (no skills/ folder), or a
+  // loose Markdown skill. Wrapped so a non-Ket plugin still contributes its skill.
+  if (!plugin.skills.length) {
+    for (const cand of ["SKILL.md", "skill.md"]) {
+      const f = path.join(dir, cand);
+      try {
+        if (fs.existsSync(f) && fs.statSync(f).isFile()) {
+          const { meta, body } = parseFrontmatter(fs.readFileSync(f, "utf8"));
+          plugin.skills.push({ id: `${plugin.id}:${meta.name ?? path.basename(dir)}`, name: meta.name ?? path.basename(dir), description: meta.description ?? "", body, path: f });
+          break;
+        }
+      } catch (err) { errors.push(`skill ${cand}: ${err.message}`); }
+    }
   }
   // commands/<name>.md — slash commands with $ARGUMENTS / $1 substitution
   for (const e of listDirSafe(path.join(dir, "commands"))) {

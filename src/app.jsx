@@ -106,7 +106,7 @@ export function App() {
   const [projectDir, setProjectDir] = useState("");
   // V5.14.10: live Task List (autonomous ledger + chat events)
   const [tasks, setTasks] = useState(TL.emptyState());
-  const [showTasks, setShowTasks] = useState(true);
+  const [showTasks, setShowTasks] = useState(false);
   const [taskCollapsed, setTaskCollapsed] = useState(false);
   const [activeTool, setActiveTool] = useState(null);   // current running tool for the docked activity line
   // V5.14.10: compactions in the CURRENT turn (reset when a turn starts)
@@ -168,6 +168,14 @@ export function App() {
     const t = setInterval(load, 5000);
     return () => { alive = false; clearInterval(t); };
   }, [projectDir]);
+  // V5.18: surface the live Task List only for multi-step ("big") tasks. Auto-show on the
+  // transition into a big plan, but never override the manual toggle afterwards.
+  const prevBig = useRef(false);
+  useEffect(() => {
+    const big = TL.isBig(tasks);
+    if (big && !prevBig.current) setShowTasks(true);
+    prevBig.current = big;
+  }, [tasks]);
   useEffect(() => { window.ketcode.settings.get().then((s) => setPermMode(s.permissionMode ?? "auto")); }, []);
   // V5.14.8: the pick and the route mode are hydrated from disk ONCE, then kept in step by
   // main's settings:changed push. A late read can never overwrite a newer choice, and a
@@ -927,7 +935,7 @@ export function App() {
                 onDragLeave={(e) => e.currentTarget.classList.remove("dropzone")}
                 onDrop={(e) => { e.preventDefault(); e.currentTarget.classList.remove("dropzone"); addFiles([...(e.dataTransfer?.files ?? [])]); }}
               >
-                {mode === 0 && showTasks && !TL.isEmpty(tasks) ? (
+                {mode === 0 && showTasks && TL.isBig(tasks) && !TL.isEmpty(tasks) ? (
                   <TaskList
                     state={tasks}
                     activity={activeTool && activeTool.sessionId === cur?.id ? activeTool : null}
@@ -941,7 +949,7 @@ export function App() {
                   />
                 ) : null}
                 <div className="composer">
-                  {orch && !(showTasks && !TL.isEmpty(tasks)) ? (
+                  {orch && !(showTasks && TL.isBig(tasks) && !TL.isEmpty(tasks)) ? (
                     <div className="orch-strip" id="orchStrip">
                       <div className="orch-head">
                         <span className={`orch-stage${orch.status === "running" ? " live" : ""}`}>{orch.stage || "idle"}</span>

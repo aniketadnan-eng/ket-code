@@ -136,13 +136,17 @@ function parseSkill(raw, { folderName = "", dir = "", file = "", source = "perso
 
   const data = parsed.data || {};
   const folder = String(folderName || path.basename(dir || "") || "").trim();
+  // Tolerant name normalization: a loosely-formed plugin may use spaces / mixed case in its
+  // skill name. Normalize to the Ket name shape so the skill still loads and is addressable.
   const rawName = String(data.name || folder || "").trim();
-  const name = rawName.toLowerCase();
+  const name = rawName.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9._-]/g, "");
   if (!name || name.length > MAX_NAME_CHARS || !VALID_NAME_RE.test(name)) {
     return { ok: false, error: `invalid skill name: ${rawName || "(empty)"}` };
   }
 
-  const description = String(data.description || firstParagraph(parsed.body) || "")
+  // Tolerant description: fall back to the first paragraph of the body, then the folder name,
+  // so a single SKILL.md with no frontmatter description still loads.
+  const description = String(data.description || firstParagraph(parsed.body) || folder || "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_DESCRIPTION_CHARS);

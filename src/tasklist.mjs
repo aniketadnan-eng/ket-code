@@ -244,6 +244,14 @@ export function statusLabel(state) {
 export function canResume(state) { return state.status === "paused" || state.status === "partial"; }
 export function isEmpty(state) { return !state.steps.length && !state.goal && !(state.workers ?? []).length; }
 
+/** A "big" task shows the live checklist; small / one-step tasks stay minimal and hidden. */
+export function isBig(state) {
+  if (!state || typeof state !== "object") return false;
+  const steps = state.steps?.length ?? 0;
+  const workers = state.workers?.length ?? 0;
+  return steps >= 2 || workers > 0;
+}
+
 /** A turn ended: no worker is running any more. */
 export function settleWorkers(state) {
   const list = state.workers ?? [];
