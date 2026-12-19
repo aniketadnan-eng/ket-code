@@ -125,4 +125,23 @@ async function reviewCloudAnswer({ userText = "", cloudAnswer = "", callLocal = 
   }
 }
 
-module.exports = { classifyIntent, routeRole, reviewCloudAnswer };
+/**
+ * Detect an explicit user override in the message text so "use coder" / "don't touch qwen"
+ * or "/coder" / "/local" actually forces the router instead of being ignored.
+ * Returns { force: "coder" | "local" | null, noLocalFallback: boolean }.
+ */
+function parseModelOverride(userText = "") {
+  const s = String(userText || "").trim();
+  if (!s) return { force: null, noLocalFallback: false };
+  const forceCoder =
+    /^\/coder\b/i.test(s) ||
+    /\b(?:use\s+coder|only\s+use\s+coder|switch\s+to\s+coder|don'?t\s+touch\s+qwen|no\s+local(?:\s+model|\s+qwen)?|not\s+local(?:\s+model|\s+qwen)?)\b/i.test(s);
+  if (forceCoder) return { force: "coder", noLocalFallback: true };
+  const forceLocal =
+    /^\/(?:local|qwen)\b/i.test(s) ||
+    /\b(?:use\s+(?:local|qwen)|only\s+use\s+(?:local|qwen)|switch\s+to\s+(?:local|qwen))\b/i.test(s);
+  if (forceLocal) return { force: "local", noLocalFallback: false };
+  return { force: null, noLocalFallback: false };
+}
+
+module.exports = { classifyIntent, routeRole, reviewCloudAnswer, parseModelOverride };

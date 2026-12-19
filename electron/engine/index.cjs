@@ -906,10 +906,25 @@ async function runTurn(opts = {}) {
       }
     }
 
-    // 2) Pick the caller: Coder for tool work, Chat for a plain reply, Local for image turns.
-    const wantedEntry = hasTools ? coderEntry || chatEntry || entries?.[0] : chatEntry || entries?.[0];
-    const pickedLocal = Boolean(wantedEntry && isLocalEntry(wantedEntry));
-    const primaryFn = hasTools ? coderCall : chatCall;
+    // 2) Pick the caller: respect explicit user override (/coder, "use coder", "don't touch qwen", /local, "use qwen"),
+    //    else Coder for tool work, Chat for a plain reply, Local for image turns.
+    const { parseModelOverride } = require("./router.cjs");
+    const override = parseModelOverride(effectiveUserText);
+    const wantedEntry = override.force === "coder"
+      ? (coderEntry || chatEntry || entries?.[0])
+      : override.force === "local"
+        ? (localEntry || chatEntry || entries?.[0])
+        : (hasTools ? coderEntry || chatEntry || entries?.[0] : chatEntry || entries?.[0]);
+    const pickedLocal = override.force === "coder"
+      ? false
+      : override.force === "local"
+        ? true
+        : Boolean(wantedEntry && isLocalEntry(wantedEntry));
+    const primaryFn = override.force === "coder"
+      ? (coderCall || chatCall)
+      : override.force === "local"
+        ? (localLoopCall || chatCall)
+        : (hasTools ? coderCall : chatCall);
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
     if (!pickedLocal && images?.length && localLoopCall && visionEntry) {
@@ -934,9 +949,10 @@ async function runTurn(opts = {}) {
         tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
       }
       // Quiet takeover: when cloud fails, times out, returns nothing, or errors on a malformed
-      // tool call, let the local core model (Qwen4) continue instead of dying mid-turn.
+      // tool call, let the local core model (Qwen4) continue instead of dying mid-turn —
+      // UNLESS the user explicitly forbade local Qwen for this turn.
       const cloudFailed = emptyResult(tier1) || Boolean(tier1?.error);
-      if (!signal?.aborted && cloudFailed && localLoopCall) {
+      if (!signal?.aborted && cloudFailed && localLoopCall && !override.noLocalFallback) {
         activeTier = "local";
         fallbackFrom = roleTier;
         const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
