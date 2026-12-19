@@ -166,7 +166,11 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
   emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "running" } });
   let res;
   try {
-    res = await gateway.execute(tc.name, tc.args);
+    const toolTimeoutMs = 120000;
+    res = await Promise.race([
+      gateway.execute(tc.name, tc.args),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`Tool '${tc.name}' timed out after ${toolTimeoutMs / 1000}s`)), toolTimeoutMs)),
+    ]);
   } catch (err) {
     res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
   }

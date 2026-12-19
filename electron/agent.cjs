@@ -703,9 +703,11 @@ async function runTurnInner(opts) {
   // V5.14.9: ctx is reused across turns. These three budgets are PER TURN; without this
   // reset the first exhausting turn switched the anti-fabrication and bailout nudges off
   // for the rest of the session.
-  ctx._truthRetries = 0;
-  ctx._bailoutNudges = 0;
-  ctx._taskNudges = 0;
+  if (ctx && typeof ctx === "object") {
+    ctx._truthRetries = 0;
+    ctx._bailoutNudges = 0;
+    ctx._taskNudges = 0;
+  }
   const klog = (kind, text, meta) => { try { logEvent(ctx?.dataDir, { kind, text, meta }); } catch { /* logging must never break a turn */ } };
   klog("turn:start", userText, { mode, routeMode, model: primaryId });
   const emit = (e) => { try { onEvent(e); } catch { /* renderer may be gone */ } };
