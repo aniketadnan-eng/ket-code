@@ -77,7 +77,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
     expect(cfg.sampling.top_k).toBe(20);                // copy semantics: the caller cfg is never mutated
   });
 
-  it("a local (non-PolyStrata) inference endpoint retains local sampler keys", () => {
+  it("a local (non-PolyStrata) inference endpoint keeps top_p and reasoning_effort but strips llama.cpp-only keys (FIX 1)", () => {
     const body = requestBody({
       url: "http://127.0.0.1:1234/v1/chat/completions", // local, not :8080, model not qwen4/polystrata
       protocol: "openai",
@@ -86,8 +86,8 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
       sampling: { top_k: 20, chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "off" },
     });
     expect(body.top_p).toBe(0.8); // LOCAL_SAMPLING_DEFAULTS still fills untouched fields
-    expect(body.top_k).toBe(20);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.top_k).toBeUndefined();
+    expect(body.chat_template_kwargs).toBeUndefined();
     expect(body.reasoning_effort).toBe("none"); // provider-compatible API field for non-thinking mode
   });
 

@@ -238,10 +238,11 @@ function requestBody(cfg) {
     if (localInferenceEndpoint) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
     if (sampling) {
       sampling = { ...sampling };
-      // Keep llama.cpp/Qwen extensions on actual local inference endpoints. A local
-      // OmniRoute proxy is different: its upstream is cloud and is not inferable here.
+      // Only PolyStrata (:8080 / qwen4 model) keeps llama.cpp-style extensions (FIX 1).
+      // Generic local ports keep top_p (0.8) and explicit reasoning_effort, while
+      // OmniRoute and cloud routes also strip reasoning_effort.
+      for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
       if (!localInferenceEndpoint) {
-        for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
         delete sampling.reasoning_effort;
       }
     }

@@ -93,7 +93,6 @@ class Keystore {
       supportsTools: entry.supportsTools ?? prev?.supportsTools ?? null,
       supportsVision: entry.supportsVision ?? prev?.supportsVision ?? null,
       local: entry.local === true ? true : (entry.local === false ? false : (prev?.local ?? null)),
-      costTier: ["local", "free", "paid", "unknown"].includes(entry.costTier) ? entry.costTier : (prev?.costTier ?? "unknown"),
       createdAt: prev?.createdAt ?? Date.now(),
     };
     const i = this.store.entries.findIndex((x) => x.id === id);

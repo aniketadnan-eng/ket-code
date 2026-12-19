@@ -36,10 +36,6 @@ details. The offline voice model can be installed after explicit consent.
   Settings → Plugins. Standalone skills are wrapped into Ket's `skills/<name>/SKILL.md`
   format. Plugins can be removed from the same screen; MCP servers start on demand. Review
   hook/MCP code before using it.
-- **Zero-spend model guard**: on by default. Only locally hosted inference or models explicitly
-  classified as Free tier (including model IDs ending in `:free`) can be used for chat/tool
-  turns. Other models are skipped; local loopback proxies are not assumed free. This cannot
-  guarantee a third-party provider will keep its free-tier terms unchanged.
 - **DuckDuckGo search**: `web_search` returns bounded titles, snippets and links for current
   public-web lookups. The Daily coach uses it for recent-news questions; search terms are sent
   to DuckDuckGo and should not contain secrets or private details.

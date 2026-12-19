@@ -370,12 +370,6 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     if (secret && !entries.some((e) => e.id === secret.id)) entries.push(secret);
   }
   if (!entries.length) throw new Error('No model configured — click "+ New" under the box to add one.');
-  if (stores.settings.get().models?.zeroSpendMode !== false) {
-    const { filterZeroCost, explainBlocked } = require("./cost-guard.cjs");
-    const allowed = filterZeroCost(entries);
-    if (!allowed.length) throw new Error(explainBlocked(entries));
-    entries.splice(0, entries.length, ...allowed);
-  }
   const session = stores.sessions.get(sessionId);
   const cloudImagesAllowed = typeof allowCloudImages === "boolean" ? allowCloudImages : session?.allowCloudImages === true;
   // A failed/stopped turn leaves an EMPTY bot message in the session. Many providers —
@@ -967,7 +961,6 @@ function registerIpc() {
         protocol: src.protocol || "openai",
         model: String(def.model),
         apiKey: src.apiKey,
-        costTier: src.costTier ?? "unknown",
         type: "single",
       });
       touched.push(`${name} → ${saved.model}`);
@@ -977,12 +970,7 @@ function registerIpc() {
     stores.settings.set({ pipeline: { roles } });
     return { ok: true, touched, roles };
   });
-  ipcMain.handle("models:test", async (_e, cfg) => {
-    if (stores.settings.get().models?.zeroSpendMode !== false && !require("./cost-guard.cjs").filterZeroCost([cfg]).length) {
-      return { ok: false, error: require("./cost-guard.cjs").explainBlocked([cfg]) };
-    }
-    return require("./providers.cjs").testModel(cfg);
-  });
+  ipcMain.handle("models:test", async (_e, cfg) => require("./providers.cjs").testModel(cfg));
 
   // sessions
   ipcMain.handle("sessions:list", (_e, mode) => stores.sessions.list(mode));

@@ -34,7 +34,7 @@ const DEFAULTS_SPEC = {
   // V5.14.8: the composer's model pick (a model entry id, or "auto"). It MUST live in the
   // schema: sanitize() drops unknown keys, so before this every save stripped the pick and
   // the app booted back into "auto" after each restart.
-  models: { pick: S("str", "auto"), fallbackOrder: S("strArr", []), dailyCap: S("int", 0, { min: 0, max: 100000 }), zeroSpendMode: S("bool", true) },
+  models: { pick: S("str", "auto"), fallbackOrder: S("strArr", []), dailyCap: S("int", 0, { min: 0, max: 100000 }) },
   alerts: {
     leadMinutes: S("intArr", [30, 10, 5, 0]),
     extendMin: S("int", 15, { min: 5, max: 120 }),
