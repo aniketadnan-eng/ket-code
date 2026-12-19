@@ -615,6 +615,7 @@ async function runTurn(opts = {}) {
       runSubagents({
         args,
         maxWorkers: subagentCap,
+        maxSteps,
         projectDir,
         mode,
         alwaysAllowed,
@@ -639,6 +640,7 @@ async function runTurn(opts = {}) {
       runSubagents({
         args,
         maxWorkers: subagentCap,
+        maxSteps,
         projectDir,
         mode,
         alwaysAllowed,
@@ -910,11 +912,13 @@ async function runTurn(opts = {}) {
     //    else Coder for tool work, Chat for a plain reply, Local for image turns.
     const { parseModelOverride } = require("./router.cjs");
     const override = parseModelOverride(effectiveUserText);
+    // Coder is the main worker for every turn. Chat / Local / Planner are buffers
+    // (fallback and helpers), so plain questions also go to the Coder role when it is set.
     const wantedEntry = override.force === "coder"
       ? (coderEntry || chatEntry || entries?.[0])
       : override.force === "local"
         ? (localEntry || chatEntry || entries?.[0])
-        : (hasTools ? coderEntry || chatEntry || entries?.[0] : chatEntry || entries?.[0]);
+        : (coderEntry || chatEntry || entries?.[0]);
     const pickedLocal = override.force === "coder"
       ? false
       : override.force === "local"
@@ -924,7 +928,7 @@ async function runTurn(opts = {}) {
       ? (coderCall || chatCall)
       : override.force === "local"
         ? (localLoopCall || chatCall)
-        : (hasTools ? coderCall : chatCall);
+        : (coderEntry ? coderCall : (hasTools ? coderCall : chatCall));
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
     if (!pickedLocal && images?.length && localLoopCall && visionEntry) {
@@ -939,7 +943,7 @@ async function runTurn(opts = {}) {
       }
     } else if (!pickedLocal) {
       activeTier = "cloud";
-      const roleTier = hasTools && coderEntry ? "coder" : "chat";
+      const roleTier = coderEntry || hasTools ? "coder" : "chat";
       emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier });
       const cloudPrimary = firstReplyTimeout(primaryFn, 90000);
       try {
@@ -1021,6 +1025,7 @@ async function runTurn(opts = {}) {
 
   if (
     activeTier === "cloud" &&
+    !useTiers &&
     roleDecision.backgroundReview &&
     typeof localHelper === "function" &&
     tier1?.text &&

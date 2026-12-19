@@ -16,6 +16,7 @@ const {
 } = require("./context.cjs");
 const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
+const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
 
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
@@ -442,9 +443,8 @@ async function runCoreLoop({
     logModelCall(eventLog, reply, { maxTokens, durationMs: Date.now() - callStartedAt });
 
     if (reply?.usage) totalUsage = reply.usage;
-    const text = String(reply?.text || "");
-    const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
-    lastStepHadToolCalls = calls.length > 0;
+    let text = stripSpecialTokens(String(reply?.text || ""));
+    let calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
 
     if (reply?.error) {
       const looksLikeMalformedTool = /could not execute tool|required field|missing required|invalid tool|tool call.*(?:error|invalid|malformed)/i.test(text);
@@ -463,6 +463,27 @@ async function runCoreLoop({
       finished = true;
       break;
     }
+
+    // Safety net: some cloud models print tool calls as raw JSON lines or <tool> blocks
+    // instead of native tool_calls. If the provider did not already extract them, parse
+    // and run them here so the loop keeps working instead of showing JSON and stalling.
+    if (!disableTools && tools.length) {
+      const known = new Set(tools.map((t) => t && t.name).filter(Boolean));
+      const ex = extractToolCallsFromText(text, known);
+      if (ex.toolCalls.length) {
+        const seen = new Set(calls.map((tc) => `${tc.name}|${JSON.stringify(tc.args ?? {})}`));
+        for (const tc of ex.toolCalls) {
+          const sig = `${tc.name}|${JSON.stringify(tc.args ?? {})}`;
+          if (seen.has(sig)) continue;
+          seen.add(sig);
+          calls.push({ id: tc.id || `txt-${calls.length}-${tc.name}`, name: tc.name, args: tc.args ?? {} });
+        }
+        text = ex.text;
+      } else if (ex.text !== text) {
+        text = ex.text;
+      }
+    }
+    lastStepHadToolCalls = calls.length > 0;
 
     if (reply?.stop === "length" || reply?.finishReason === "length") {
       // Continue once only for plain text: partial tool-call JSON must never be executed,

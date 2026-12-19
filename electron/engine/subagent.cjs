@@ -1,7 +1,7 @@
 "use strict";
 
 const { createToolGateway } = require("./tool-gateway.cjs");
-const { runCoreLoop } = require("./core-loop.cjs");
+const { runCoreLoop, MAX_STEPS } = require("./core-loop.cjs");
 const { CHILD_EXCLUDED_TOOLS } = require("./tools.cjs");
 
 const MAX_WORKERS = 4;
@@ -65,6 +65,8 @@ async function runSubagents({
   depth = 0,
   // Respect pipeline.subagents.max from settings (default = MAX_WORKERS).
   maxWorkers = MAX_WORKERS,
+  // Long tasks: give a worker the same step budget as the parent turn (default MAX_STEPS).
+  maxSteps = MAX_STEPS,
 }) {
   if (depth >= 1) {
     return { ok: false, error: "Nested sub-agent spawning is disabled (depth >= 1)" };
@@ -112,7 +114,7 @@ async function runSubagents({
     const agentDef = wantAgent
       ? (Array.isArray(pluginAgents) ? pluginAgents : []).find((a) => a && String(a.name || "").toLowerCase() === wantAgent)
       : null;
-    const helperGoal = `You are a WORKER. Cloud Coder and Local Qwen are both main workers.\nYour job is to think, plan, and do your part of the task.\nFollow the goal step by step. Do not stop early.\nWhen you are done, verify your work is correct before reporting.\nIf you are unsure, ask the planner to check your answer.\nDo not just list files. Read them and reason about them.\nIf context gets too long, use summarize_context to compress it.`;
+    const helperGoal = `You are Cloud Coder, the main worker. You do the whole task yourself with tools.\nPlanner and Local Qwen are helpers and buffers only: use them when useful, but never wait for them or hand off your work.\nFollow the goal step by step until the task is complete and checked. Do not stop early, do not stop at a plan, and never reply "Stopped.".\nCall tools through the tool interface only. Never print a tool call as JSON text (like {"name":"read_file","arguments":{}}) or output chat-template tokens in your reply.\nDo not just list files. Read them and reason about them.\nIf context gets too long, use summarize_context to compress it.`;
     const systemPromptExtra = [helperGoal, agentDef
       ? `--- Agent role: ${agentDef.name} ---\n${String(agentDef.body || "").slice(0, 4000)}`
       : ""].filter(Boolean).join("\n\n");
@@ -150,6 +152,7 @@ async function runSubagents({
         onEvent,
         signal,
         depth: depth + 1,
+        maxSteps,
         systemPromptExtra,
         skillsCatalog,
         profileBlock,

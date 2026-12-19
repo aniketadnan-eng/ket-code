@@ -1,0 +1,1250 @@
+"use strict";
+
+const os = require("node:os");
+const path = require("node:path");
+const { createToolGateway, LOCAL_READ_CHAR_BUDGET, LOCAL_PERSIST_RESULT_THRESHOLD } = require("./tool-gateway.cjs");
+const { runCoreLoop, MAX_STEPS, DEFAULT_MAX_TOKENS } = require("./core-loop.cjs");
+const { contextTokensFor, promptBudgetTokens } = require("./context.cjs");
+const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs");
+const { reviewEdits } = require("./critic.cjs");
+const { consultFrontier } = require("./frontier.cjs");
+const { runSubagents } = require("./subagent.cjs");
+const { tierForEntry, isLocalEntry, supportsVision } = require("./adapters.cjs");
+const {
+  roleEntryOf,
+  runLocalSerial,
+  runPlanner,
+  firstReplyTimeout,
+  isPlanRequest,
+  loadRepoMap,
+} = require("./tiers.cjs");
+const { appendEvent } = require("../eventlog.cjs");
+const { createEventLog } = require("./event-log.cjs");
+const {
+  loadSkills,
+  resolveSkillsDir,
+  withKetToolMap,
+  buildSkillCatalog,
+  buildSkillLoadResult,
+  matchSkills,
+  parseSlashSkill,
+  MAX_TURN_SKILLS,
+} = require("./skills.cjs");
+const {
+  buildEscalationBrief,
+  validateAdvice,
+  detectStall,
+  ADVISOR_TAG,
+  MAX_ESCALATIONS,
+} = require("./escalation.cjs");
+
+function summarizeToolArgs(args) {
+  if (args == null) return "";
+  if (typeof args !== "object") return String(args).replace(/\s+/g, " ").slice(0, 180);
+  const parts = [];
+  let total = 0;
+  for (const [k, v] of Object.entries(args)) {
+    let s = typeof v === "string" ? v : JSON.stringify(v);
+    s = String(s ?? "").replace(/\s+/g, " ").slice(0, 70);
+    const part = `${k}=${s}`;
+    if (total + part.length > 200) {
+      parts.push(`${k}=…`);
+      break;
+    }
+    parts.push(part);
+    total += part.length + 1;
+  }
+  return parts.join(" ").slice(0, 240);
+}
+
+/**
+ * KetCode Engine v2 — 3-Tier Closed-Loop Orchestrator
+ *
+ * Tier 0 (router.cjs): Local Qwen intent gate (chat / clarify / task)
+ * Tier 1 (core-loop.cjs): Free Cloud streaming tool loop (10-step cap)
+ * Tier 0 (critic.cjs): Diff + syntax critic
+ * Tier 2 (frontier.cjs): Max 2 surgical rescue passes on real stall signals
+ */
+async function runTurn(opts = {}) {
+  const userText = String(opts.userText ?? opts.prompt ?? opts.message ?? opts.userMessage ?? "");
+  const {
+    history: rawHistory = [],
+    convSummary = "",
+    mode = "ask",
+    entries = [],
+    settings,
+    ctx = {},
+    onEvent,
+    signal,
+    callModel,
+    callLocal = null,
+    askWeb = null,
+    images = [],
+    maxTokens,
+    contextTokens,
+    extraTools = [],
+  } = opts;
+
+  const rawEmit = typeof onEvent === "function" ? onEvent : () => {};
+  const dataDir = opts.dataDir || ctx?.dataDir || null;
+  const newLogPath = opts.eventLogPath || ctx?.eventLogPath || null;
+  let baseEventLog = opts.eventLog || null;
+  if (!baseEventLog && newLogPath) {
+    baseEventLog = createEventLog({
+      path: newLogPath,
+      secrets: (Array.isArray(entries) ? entries : []).map((e) => e && e.apiKey).filter(Boolean),
+    });
+  }
+  const useNewEventLog = Boolean(baseEventLog);
+  const sessionId = opts.sessionId ?? ctx?.sessionId ?? "default";
+  const turnId = opts.turnId || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const eventLog = baseEventLog
+    ? typeof baseEventLog.child === "function"
+      ? baseEventLog.child({ sessionId, turnId })
+      : baseEventLog
+    : null;
+  const newLog = (event, fields) => {
+    if (!eventLog || typeof eventLog.log !== "function") return;
+    try {
+      eventLog.log(event, fields);
+    } catch {
+      /* logging must never break a turn */
+    }
+  };
+  const logEvent = (event) => {
+    if (!dataDir || useNewEventLog) return;
+    try {
+      appendEvent(dataDir, event);
+    } catch {
+      /* logging must never break a turn */
+    }
+  };
+  const emit = (e) => {
+    if (e && typeof e === "object") {
+      try {
+        if (e.tier) {
+          const tier = typeof e.tier === "string" ? e.tier : e.tier.id || e.tier.label || "unknown";
+          const configuredModel = e.model ?? (typeof e.tier === "object" ? e.tier.model : undefined) ?? null;
+          const event = { kind: "tier", tier, model: configuredModel };
+          if (e.responseModel) event.responseModel = e.responseModel;
+          if (e.fallbackFrom) event.fallbackFrom = e.fallbackFrom;
+          logEvent(event);
+          // Mirror tier transitions (including fallbacks) into the new event log.
+          try {
+            newLog("tier", {
+              tier,
+              model: configuredModel,
+              ...(e.responseModel ? { responseModel: e.responseModel } : {}),
+              ...(e.fallbackFrom ? { fallbackFrom: e.fallbackFrom } : {}),
+            });
+          } catch {
+            /* never break a turn */
+          }
+        }
+        if (e.tool && e.tool.state === "done") {
+          const r = e.tool.result || {};
+          const event = {
+            kind: "tool",
+            tool: String(e.tool.name || "tool"),
+            args: summarizeToolArgs(e.tool.args),
+            ok: r.ok !== false,
+          };
+          if (r.ok === false) event.error = String(r.error || r.stderr || "failed").slice(0, 300);
+          logEvent(event);
+          newLog("tool_call", {
+            tool: String(e.tool.name || "tool"),
+            ok: r.ok !== false,
+            duration_ms: Number(e.tool.durationMs ?? 0),
+          });
+        }
+        if (e.stage === "Paused" || e.stage === "Step limit") {
+          logEvent({
+            kind: "maxSteps",
+            note: String(e.note || "Reached step limit"),
+            steps: e.steps ?? null,
+            maxSteps: e.maxSteps ?? MAX_STEPS,
+          });
+        }
+        if (e.error) {
+          const msg = typeof e.error === "string" ? e.error : e.error?.message || String(e.error);
+          logEvent({ kind: "error", message: String(msg).slice(0, 500) });
+          newLog("error", { message: String(msg) });
+        }
+      } catch {
+        /* logging must never break a turn */
+      }
+    }
+    rawEmit(e);
+  };
+  const modelLabel = entries?.[0]?.model || "default";
+  // User profile (memory-profile.md) + saved long-term facts (memory_write -> memory.json).
+  // Both must reach the system prompt, or a fact saved in one chat is never recalled in the next.
+  const profileBlock = (() => {
+    let block = require("./memory.cjs").loadProfileBlock(dataDir);
+    try {
+      const mem = ctx && typeof ctx === "object" ? ctx.memory : null;
+      const raw = mem && typeof mem.read === "function" ? String(mem.read() || "").trim() : "";
+      if (raw) {
+        block += `\n\n--- Long-term memory (saved by memory_write; may be stale — verify before trusting) ---\n${raw.slice(0, 4000)}`;
+      }
+    } catch { /* memory is optional */ }
+    return block;
+  })();
+  const turnStartedAt = Date.now();
+  newLog("turn_start", { mode, model: modelLabel });
+  const finishTurn = (result) => {
+    try {
+      const fields = {
+        ok: result?.ok !== false,
+        aborted: Boolean(result?.aborted),
+        stopped: Boolean(result?.stopped),
+        steps: result?.steps ?? 0,
+        tool_count: Array.isArray(result?.toolResults) ? result.toolResults.length : 0,
+        duration_ms: Date.now() - turnStartedAt,
+      };
+      if (result?.intent) fields.intent = result.intent;
+      if (result?.truncated) fields.truncated = true;
+      if (result?.error) fields.error = String(result.error);
+      newLog("turn_end", fields);
+    } catch {
+      /* logging must never break a turn */
+    }
+    return result;
+  };
+
+  if (signal?.aborted) {
+    return finishTurn({ ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] });
+  }
+
+  const s = typeof settings?.get === "function" ? settings.get() : settings || {};
+  const subagentCap = Math.max(1, Math.min(4, Math.floor(Number(s?.pipeline?.subagents?.max)) || 4));
+  const maxSteps = Math.max(1, Math.min(100, Number(s?.pipeline?.maxSteps) || MAX_STEPS));
+  const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
+  const fullAccess = Boolean(s?.fullAccess);
+  const alwaysAllowed = s?.alwaysAllowed || [];
+
+  // Role tiers (Engine v2 + live adapters): Chat, Planner, Coder/Subagent, Local core.
+  // Without opts.makeCaller (unit tests / simple callers) every tier falls back to the
+  // composer's callModel and callLocal, so the old path is unchanged.
+  const useTiers = typeof opts.makeCaller === "function";
+  const makeRoleCaller = (entry) => (useTiers && entry ? opts.makeCaller([entry]) : null);
+  const chatEntry = roleEntryOf(ctx, "chat");
+  const plannerEntry = roleEntryOf(ctx, "planner");
+  const coderEntry = roleEntryOf(ctx, "coder");
+  const localEntry =
+    roleEntryOf(ctx, "local") ||
+    (Array.isArray(entries) ? entries.find((e) => e && isLocalEntry(e)) : null) ||
+    null;
+  const chatCall = makeRoleCaller(chatEntry) || callModel;
+  const coderCall = makeRoleCaller(coderEntry) || chatCall;
+  const plannerCall = makeRoleCaller(plannerEntry) || null;
+  const localCoreCall = makeRoleCaller(localEntry) || null;
+  const serialLocalCall = localCoreCall
+    ? (args = {}) => runLocalSerial(() => localCoreCall(args))
+    : null;
+  const callForTier = useTiers
+    ? (tier) => {
+        if (tier === "local") return serialLocalCall;
+        if (tier === "planner") return plannerCall || coderCall || chatCall;
+        return coderCall || chatCall;
+      }
+    : null;
+  // Local helpers (intent, review) use the Local slot when it is set.
+  const localHelper =
+    useTiers && localCoreCall
+      ? async (args = {}) => {
+          try {
+            const r = await runLocalSerial(() =>
+              localCoreCall({
+                messages: [{ role: "user", text: String(args?.prompt || "") }],
+                maxTokens: 320,
+                signal: args?.signal || signal,
+                onEvent: () => {},
+              })
+            );
+            const text = String(r?.text || "").trim();
+            return r && !r.error && text ? { text } : null;
+          } catch {
+            return null;
+          }
+        }
+      : callLocal;
+
+  const mainEntry = (useTiers ? coderEntry || chatEntry : null) || entries?.[0] || null;
+  const effectiveContextTokens = contextTokens ?? contextTokensFor(mainEntry);
+  // Local models get a lean prompt budget (old tool results compacted) so calls stay fast.
+  const promptContextTokens = promptBudgetTokens(mainEntry, effectiveContextTokens);
+  const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
+  const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
+  // Claude Code / ZCode plugin layout from <dataDir>/plugins (skills, commands, hooks, MCP).
+  let pluginState = { plugins: [], commands: new Map(), skills: new Map() };
+  try {
+    const disabled = Array.isArray(s?.plugins?.disabled) ? s.plugins.disabled : [];
+    const pluginsDir = opts.pluginsDir || (dataDir ? path.join(String(dataDir), "plugins") : "");
+    if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled });
+  } catch { /* plugins are optional */ }
+  const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
+  let pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
+  // Agent roles from ~/.claude/agents, ~/.ketcode/agents, <project>/.claude/agents, <project>/.ketcode/agents.
+  try {
+    const fileAgents = Array.from(require("../plugins.cjs").loadAgents({ projectDir, homeDir }).values());
+    const seenAgents = new Set(fileAgents.map((a) => String(a.name || "").toLowerCase()));
+    pluginAgents = [...fileAgents, ...pluginAgents.filter((a) => !seenAgents.has(String(a.name || "").toLowerCase()))];
+  } catch { /* agents are optional */ }
+  // Claude Code command folders (~/.claude/commands, <project>/.claude/commands) + plugins.
+  const commandMap = new Map(pluginState.commands || []);
+  try {
+    const extraCommands = require("../plugins.cjs").loadCommands({ projectDir, homeDir });
+    for (const [name, cmd] of extraCommands) commandMap.set(name, cmd);
+  } catch { /* commands are optional */ }
+  const skills = Array.isArray(opts.skills)
+    ? opts.skills
+    : skillsCfg.enabled === false
+      ? []
+      : loadSkills({
+          workspaceDir: projectDir,
+          homeDir,
+          skillsDir: skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "",
+          extraSkills: pluginSkills,
+        });
+  const pluginCommands = Array.from(commandMap.values());
+  const commandsCatalog = pluginCommands.length
+    ? `\n--- Available slash commands (the user types /name; expand the matching command when useful) ---\n` +
+      pluginCommands.slice(0, 20).map((c) => `${c.name}: ${c.description || ""}`).join("\n")
+    : "";
+  const agentsCatalog = pluginAgents.length
+    ? `\n--- Available sub-agent roles (spawn_subagents agents[].agent) ---\n` +
+      pluginAgents.slice(0, 20).map((a) => `${a.name}: ${a.description || ""}`).join("\n")
+    : "";
+  const skillsCatalog = buildSkillCatalog(skills) + commandsCatalog + agentsCatalog;
+  const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
+
+  // Skills: /skillname forces a skill; otherwise router pre-match picks up to 2.
+  let effectiveUserText = userText;
+  const selectedSkills = [];
+  const selectSkill = (skill, reason) => {
+    if (!skill || selectedSkills.length >= MAX_TURN_SKILLS) return;
+    if (selectedSkills.some((x) => x.skill.name === skill.name)) return;
+    selectedSkills.push({ skill, reason });
+  };
+  // Plugin slash command: /name args -> expanded command body (Claude Code compatible).
+  const cmdMatch = /^\s*\/([A-Za-z0-9][A-Za-z0-9._:-]*)(?:[ \t]+|\r?\n|$)/.exec(effectiveUserText);
+  if (cmdMatch && commandMap.has(cmdMatch[1])) {
+    try {
+      const cmd = commandMap.get(cmdMatch[1]);
+      const argsText = effectiveUserText.slice(cmdMatch[0].length).trim();
+      const expanded = require("../plugins.cjs").expandCommand(cmd, argsText);
+      if (expanded) effectiveUserText = expanded;
+      emit({ stage: `command: ${cmd.name}`, note: cmd.description || "plugin command" });
+    } catch { /* command is optional */ }
+  }
+  const slash = parseSlashSkill(effectiveUserText, skills);
+  if (slash.matched) {
+    effectiveUserText = slash.text;
+    selectSkill(slash.matched, "slash");
+  }
+  if (skillsCfg.autoLoad !== false) {
+    for (const match of matchSkills(effectiveUserText, skills)) {
+      if (selectedSkills.length >= MAX_TURN_SKILLS) break;
+      selectSkill(match.skill, "router");
+    }
+  }
+  for (const sel of selectedSkills) {
+    logEvent({ kind: "skill", skill: sel.skill.name, reason: sel.reason });
+    newLog("skill_load", { skill: sel.skill.name, reason: sel.reason });
+    emit({
+      stage: `using skill: ${sel.skill.name}`,
+      note: `using skill: ${sel.skill.name}`,
+      skill: sel.skill.name,
+      reason: sel.reason,
+    });
+  }
+  if (slash.matched && !effectiveUserText.trim()) {
+    effectiveUserText = `Use the ${slash.matched.name} skill.`;
+  }
+  const skillBodies = selectedSkills.map(({ skill }) => ({
+    name: skill.name,
+    body: withKetToolMap(buildSkillLoadResult(skill).body),
+  }));
+
+  // Tier 0: Intent Gate
+  // Per-chat summary: loaded on reopen and kept through compaction as a pinned system message.
+  let history = require("./memory.cjs").withSummary(rawHistory, convSummary);
+
+  const route = await classifyIntent({
+    userText: effectiveUserText,
+    hasHistory: history.length > 0 || selectedSkills.length > 0,
+    callLocal: localHelper,
+    onEvent: emit,
+  });
+  if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
+    emit({ token: route.reply });
+    emit({ done: true });
+    return finishTurn({ ok: true, text: route.reply, toolResults: [], stopped: false, intent: route.intent });
+  }
+
+  // Memory nudge (Hermes-style): hidden system note after 10 user turns with no
+  // memory_write. Never emitted as a UI event, never delays the reply. The counter
+  // lives per session when the host provides a Map, so it survives across turns.
+  const memState = ctx && typeof ctx === "object" ? ctx : {};
+  const turnStore = memState.memTurns && typeof memState.memTurns.get === "function" ? memState.memTurns : null;
+  const prevMemTurns = turnStore ? Number(turnStore.get(sessionId)) || 0 : Number(memState._memTurns) || 0;
+  const memTurns = prevMemTurns + 1;
+  const setMemTurns = (n) => {
+    memState._memTurns = n;
+    if (turnStore) { try { turnStore.set(sessionId, n); } catch { /* ignore */ } }
+  };
+  const memNudge = require("./memory.cjs").memoryNudge({ turnsSinceWrite: memTurns, mode });
+  if (memNudge) {
+    // Wrap hidden notices in system-reminder tags (Letta-style) so small models see them as system text.
+    const note = `<system-reminder>\n${memNudge}\n</system-reminder>`;
+    history = [...history, { role: "system", content: note, text: note, pinned: true, memory: "memory_nudge" }];
+    setMemTurns(0);
+  } else {
+    setMemTurns(memTurns);
+  }
+
+  // Plugin hooks (UserPromptSubmit): user-installed context feeds, capped and best-effort.
+  if (pluginState.plugins && pluginState.plugins.length) {
+    try {
+      const { runPluginHooks } = require("../plugins.cjs");
+      const hookResults = await runPluginHooks({
+        plugins: pluginState.plugins,
+        event: "UserPromptSubmit",
+        context: { hook_event_name: "UserPromptSubmit", prompt: effectiveUserText, cwd: projectDir, session_id: sessionId },
+        timeoutMs: 5000,
+        maxChars: 4000,
+      });
+      const hookText = hookResults
+        .filter((h) => h && h.ok && h.text)
+        .map((h) => `[plugin ${h.plugin}] ${h.text}`)
+        .join("\n")
+        .slice(0, 4000);
+      if (hookText) {
+        const content = `--- Plugin hook context (UserPromptSubmit) ---\n${hookText}`;
+        history = [...history, { role: "system", content, text: content, pinned: true, pluginHook: true }];
+      }
+    } catch { /* hooks are optional context */ }
+  }
+
+  const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
+  const requestedMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
+  // Local-first latency: ordinary chat gets a concise completion budget by default;
+  // code/task loops and user-requested long-form answers retain the full configured cap.
+  const performance = require("./performance.cjs");
+  const effectiveMaxTokens = performance.budgetForTurn({
+    configured: requestedMaxTokens,
+    intent: route.intent,
+    userText: effectiveUserText,
+  });
+  const reasoningEffort = performance.reasoningEffortForTurn({ intent: route.intent, userText: effectiveUserText });
+
+  if (typeof callModel !== "function") {
+    emit({ tier: tierForEntry(entries?.[0]), model: modelLabel });
+    return finishTurn({ ok: true, text: "", toolResults: [], stopped: false });
+  }
+
+  // Tool hooks (PreToolUse / PostToolUse): same plugin list as UserPromptSubmit.
+  // Exit code 2 from a PreToolUse hook blocks the tool call; stdout text becomes context.
+  const hookPlugins = pluginState.plugins || [];
+  const makeToolHook = (event) => async ({ toolName, args, result }) => {
+    if (!hookPlugins.length) return null;
+    try {
+      const res = await require("../plugins.cjs").runPluginHooks({
+        plugins: hookPlugins,
+        event,
+        context: {
+          hook_event_name: event,
+          tool_name: toolName,
+          tool_input: args ?? {},
+          cwd: projectDir,
+          session_id: sessionId,
+          ...(event === "PostToolUse" ? { tool_response: result ?? null } : {}),
+        },
+        timeoutMs: 5000,
+        maxChars: 2000,
+      });
+      const blocked = res.find((h) => h && h.code === 2);
+      if (blocked) {
+        return { block: true, error: `Blocked by PreToolUse hook: ${String(blocked.stderr || blocked.text || "no reason given").slice(0, 300)}` };
+      }
+      const text = res
+        .filter((h) => h && h.ok && h.text)
+        .map((h) => `[plugin ${h.plugin}] ${h.text}`)
+        .join("\n")
+        .slice(0, 2000);
+      return text ? { text } : null;
+    } catch {
+      return null;
+    }
+  };
+  const preToolHook = makeToolHook("PreToolUse");
+  const postToolHook = makeToolHook("PostToolUse");
+
+  const customHandlers = {
+    computer_use: (args) => require("../computer-use.cjs").runComputerUse(args || {}, {}),
+    memory_profile: (args) => {
+      const memory = require("./memory.cjs");
+      const dir = opts.dataDir || ctx?.dataDir || dataDir || null;
+      const action = String(args?.action || "view").toLowerCase();
+      if (action === "view" || action === "list") return memory.readProfile({ dataDir: dir });
+      const confirmSensitive = args?.confirm_sensitive === true;
+      if (action === "add") return memory.addProfileEntry(args?.entry, { dataDir: dir, confirmSensitive });
+      if (action === "update") return memory.updateProfileEntry(args?.index ?? args?.match, args?.entry, { dataDir: dir, confirmSensitive });
+      if (action === "delete") return memory.deleteProfileEntry(args?.index ?? args?.match, { dataDir: dir });
+      if (action === "clear") return memory.clearProfile({ dataDir: dir });
+      return { ok: false, error: `Unknown memory_profile action: ${action}` };
+    },
+    memory_write: async (args) => {
+      const memory = require("./memory.cjs");
+      const key = String(args?.key ?? "").trim();
+      const value = String(args?.value ?? "").trim();
+      if (!key || !value) return { ok: false, error: "key and value are required" };
+      const safety = memory.validateMemoryContent(`${key}: ${value}`);
+      if (!safety.ok) return safety;
+      if (memory.detectSensitivePersonal(`${key}: ${value}`) && args?.confirm_sensitive !== true) {
+        return memory.sensitiveConfirmation(value);
+      }
+      const store = ctx?.memory;
+      if (!store || typeof store.write !== "function") return { ok: false, error: "Memory store is not available" };
+      try {
+        const res = await store.write(key, value);
+        if (res?.ok !== false && ctx && typeof ctx === "object") {
+          ctx._memTurns = 0;
+          if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
+        }
+        return res && typeof res === "object" ? res : { ok: true, key };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
+    memory_read: (args) => {
+      const store = ctx?.memory;
+      if (!store || typeof store.read !== "function") return { ok: false, error: "Memory store is not available" };
+      try {
+        return { ok: true, text: store.read(args?.key) };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
+    pc_maintenance: async (args) => {
+      const m = require("../maintenance.cjs");
+      const action = String(args?.action || "scan").toLowerCase();
+      if (action === "scan") {
+        const r = await m.scan({});
+        return { ok: true, ...r };
+      }
+      const r = await m.run({ cleaner: ctx?.cleaner, categories: ctx?.settings?.get?.().autoClean?.categories });
+      return { ok: r?.ok !== false, summary: typeof m.summarize === "function" ? m.summarize(r) : undefined, steps: r?.steps, after: r?.after };
+    },
+    clean_laptop: async (args) => {
+      const cleaner = ctx?.cleaner;
+      if (!cleaner) return { ok: false, error: "Cleaner unavailable in this build." };
+      const ids = Array.isArray(args?.categories) && args.categories.length ? args.categories : (ctx?.settings?.get?.().autoClean?.categories || []);
+      if (args?.apply === true || args?.apply === "true") {
+        const report = await cleaner.clean(ids, {});
+        return { ok: true, applied: true, report, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report) : undefined };
+      }
+      const report = await cleaner.scan(ids, {});
+      const totals = report.reduce((s, c) => ({ files: s.files + (c.files || 0), bytes: s.bytes + (c.bytes || 0) }), { files: 0, bytes: 0 });
+      return { ok: true, dryRun: true, report, totals, summary: typeof cleaner.summarize === "function" ? cleaner.summarize(report.map((c) => ({ ...c, filesRemoved: c.files, bytesFreed: c.bytes, errors: c.error ? [c.error] : [] }))) : undefined, note: "Dry run. Ask me to clean it, or confirm in the approval card." };
+    },
+    summarize_context: async (args) => {
+      const text = String(args?.text || "").trim();
+      if (!text) return { ok: false, error: "text is required" };
+      const localCall = typeof callLocal === "function" ? callLocal : null;
+      if (!localCall) return { ok: false, error: "Local Qwen is not available" };
+      try {
+        const res = await localCall({
+          messages: [{ role: "user", content: `Summarize this concisely, keeping key facts and decisions:\n\n${text.slice(0, 12000)}` }],
+          systemPrompt: "You are a context summarizer. Be concise. Keep facts, decisions, and code references.",
+          maxTokens: 512,
+        });
+        const summary = String(res?.text || res?.content || "").trim();
+        return { ok: true, summary: summary || "(no summary produced)" };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
+    search_chats: (args) =>
+      require("./memory.cjs").searchChats(args?.query, {
+        dataDir: opts.dataDir || ctx?.dataDir || dataDir || null,
+        sessions: ctx?.sessions || null,
+        limit: args?.limit,
+      }),
+    load_skill: (args) => {
+      const name = String(args?.name || "").trim().toLowerCase();
+      const skill = skillMap.get(name);
+      if (!skill) {
+        const names = skills.map((sk) => sk.name);
+        return {
+          ok: false,
+          error: names.length
+            ? `Unknown skill '${name || "(empty)"}'. Valid skills: ${names.join(", ")}`
+            : `Unknown skill '${name || "(empty)"}'. No skills are installed.`,
+        };
+      }
+      logEvent({ kind: "skill", skill: skill.name, reason: "tool" });
+      newLog("skill_load", { skill: skill.name, reason: "tool" });
+      return buildSkillLoadResult(skill);
+    },
+    web_consult: (args) =>
+      consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, signal, onEvent: emit }),
+    plan_task: async (args) => {
+      const goal = String(args?.goal || args?.task || args?.prompt || "").trim();
+      if (!goal) return { ok: false, error: "goal is required" };
+      if (!plannerCall && !serialLocalCall) {
+        return { ok: false, error: "No Planner model is set. Pick one in Settings → Models → Task models." };
+      }
+      emit({ stage: "Planning", note: "Planner is reasoning about the task" });
+      const planned = await runPlanner({
+        userText: `${goal}${args?.context ? `\n\nContext:\n${String(args.context).slice(0, 2000)}` : ""}`,
+        projectDir,
+        mode,
+        repoMap: loadRepoMap(projectDir),
+        plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
+        localCall: serialLocalCall,
+        signal,
+      });
+      if (planned.aborted || signal?.aborted) return { ok: false, aborted: true, error: "aborted" };
+      if (!planned.ok) return { ok: false, error: planned.error || "Planner gave no plan" };
+      newLog("plan", { by: planned.by, chars: planned.plan.length, via: "plan_task" });
+      return { ok: true, plan: planned.plan, by: planned.by };
+    },
+    spawn_subagent: (args) =>
+      runSubagents({
+        args,
+        maxWorkers: subagentCap,
+        projectDir,
+        mode,
+        alwaysAllowed,
+        fullAccess,
+        onAsk: ctx?.onAsk || null,
+        onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
+        callModel,
+        callFor: callForTier,
+        pluginAgents,
+        skillsCatalog,
+        profileBlock,
+        homeDir,
+        customHandlers,
+        extraTools: extraToolDefs,
+        preToolHook,
+        postToolHook,
+        onEvent: emit,
+        signal,
+        depth: 0,
+      }),
+    spawn_subagents: (args) =>
+      runSubagents({
+        args,
+        maxWorkers: subagentCap,
+        projectDir,
+        mode,
+        alwaysAllowed,
+        fullAccess,
+        onAsk: ctx?.onAsk || null,
+        onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
+        callModel,
+        callFor: callForTier,
+        pluginAgents,
+        skillsCatalog,
+        profileBlock,
+        homeDir,
+        customHandlers,
+        extraTools: extraToolDefs,
+        preToolHook,
+        postToolHook,
+        onEvent: emit,
+        signal,
+        depth: 0,
+      }),
+  };
+  // Host-provided tools (for example MCP tools from plugins): { name, description, inputSchema, handler }.
+  const extraToolList = (Array.isArray(extraTools) ? extraTools : []).filter((t) => t && t.name && typeof t.handler === "function");
+  const extraToolDefs = extraToolList.map(({ handler, ...def }) => def);
+  for (const t of extraToolList) customHandlers[t.name] = t.handler;
+
+  // Approval bridge: use ctx.onAsk when provided, else main.cjs's requestApproval card.
+  const onAsk =
+    typeof ctx?.onAsk === "function"
+      ? ctx.onAsk
+      : typeof ctx?.requestApproval === "function"
+        ? (req) => ctx.requestApproval({ name: req.toolName, args: req.args, tool: req.toolName, signal })
+        : null;
+
+  const localWorker = isLocalEntry(entries?.[0] || null);
+  const gateway = createToolGateway({
+    projectDir,
+    mode,
+    alwaysAllowed,
+    fullAccess,
+    onAsk,
+    onBeforeEdit: typeof opts.onBeforeEdit === "function" ? opts.onBeforeEdit : null,
+    onRepoMapRefresh: ctx?.onRepoMapRefresh || null,
+    customHandlers,
+    // Local models get smaller tool results (spilled to disk above the cap) for faster prompts.
+    readCharBudget: localWorker ? LOCAL_READ_CHAR_BUDGET : null,
+    persistThreshold: localWorker ? LOCAL_PERSIST_RESULT_THRESHOLD : null,
+    preToolHook,
+    postToolHook,
+  });
+
+  // Tier 0: Role Routing
+  // - Role tiers (live app): Chat replies, Planner plans, Coder/Subagent works with tools,
+  //   Local core is the quiet fallback and runs alone (one local call at a time).
+  // - Legacy path (no opts.makeCaller): cloud for no-tool chat, local for tool work, web consult for big tasks.
+  const askWebFnForRole = askWeb || ctx?.askWeb;
+  const hasTools =
+    opts.hasTools !== undefined
+      ? Boolean(opts.hasTools)
+      : route.intent === "task";
+  const isBigTask =
+    Boolean(opts.isBigTask) ||
+    /\b(refactor|redesign|architect|migrate|multi-file|across\s+files|plan\s+and\s+implement)\b/i.test(effectiveUserText);
+  const roleDecision = routeRole({
+    userText: effectiveUserText,
+    hasTools,
+    isBigTask,
+    cloudAvailable: typeof callModel === "function",
+    localAvailable: typeof callLocal === "function",
+    webConsultAvailable: !useTiers && typeof askWebFnForRole === "function",
+  });
+
+  let activeTier = roleDecision.role === "cloud" ? "cloud" : "local";
+  let fallbackFrom;
+  let backgroundCorrection;
+  let tier1;
+
+  if (!useTiers) {
+  if (roleDecision.role === "web_consult" && typeof askWebFnForRole === "function") {
+    emit({ tier: "web_consult", stage: "Consulting Frontier for step plan" });
+    try {
+      const planRes = await askWebFnForRole({
+        prompt: `Create a concise, numbered step-by-step implementation plan for:\n\n${effectiveUserText}`,
+        signal,
+      });
+      if (planRes?.ok && planRes?.text) {
+        effectiveUserText = `${effectiveUserText}\n\n[Frontier Plan]\n${planRes.text}`;
+      }
+    } catch {
+      /* proceed locally if Web Consult fails */
+    }
+    activeTier = typeof callLocal === "function" ? "local" : "cloud";
+  }
+
+  // Send every route through the same adapter (adapters.callModel) so it gets the
+  // same message format, logging and fallback. callLocal is prompt-based and must
+  // not be used as a full model for a turn.
+  const primaryCallModel = callModel;
+
+  emit({ tier: activeTier, model: activeTier === "cloud" ? modelLabel : undefined, role: activeTier });
+
+  // Tier 1: Free Cloud / Local Core Loop
+  tier1 = undefined;
+  try {
+    tier1 = await runCoreLoop({
+      userText: effectiveUserText,
+      history,
+      mode,
+      projectDir,
+      fullAccess,
+      gateway,
+      callModel: primaryCallModel,
+      onEvent: emit,
+      signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+      contextTokens: promptContextTokens,
+      maxSteps,
+      skillsCatalog,
+      skillBodies,
+      profileBlock,
+      eventLog,
+      extraTools: extraToolDefs,
+      homeDir,
+    });
+  } catch (err) {
+    if (activeTier === "cloud" && typeof callLocal === "function") {
+      activeTier = "local";
+      fallbackFrom = "cloud";
+      logEvent({ kind: "fallback", from: "cloud", to: "local", reason: String(err?.message || "error") });
+      newLog("fallback", { fallbackFrom: "cloud", from: "cloud", to: "local", reason: String(err?.message || "error") });
+      emit({
+        tier: "local",
+        fallbackFrom: "cloud",
+        stage: `Cloud failed (${err?.message || "error"}); falling back to Local Qwen`,
+      });
+      tier1 = await runCoreLoop({
+        userText: effectiveUserText,
+        history,
+        mode,
+        projectDir,
+        fullAccess,
+        gateway,
+        callModel: callLocal,
+        onEvent: emit,
+        signal,
+        images,
+        maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+        contextTokens: promptContextTokens,
+      maxSteps,
+        skillsCatalog,
+        skillBodies,
+        profileBlock,
+        eventLog,
+        extraTools: extraToolDefs,
+        homeDir,
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  // Fallback: if the chosen local worker returned nothing (e.g. unreachable), try cloud.
+  if (
+    activeTier === "local" &&
+    !signal?.aborted &&
+    typeof callModel === "function" &&
+    !(tier1?.text || "").trim()
+  ) {
+    activeTier = "cloud";
+    fallbackFrom = "local";
+    logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
+    newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
+    emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
+    // Cloud must NOT repeat writes/commands already executed by the local worker.
+    // Only when the local worker actually ran tools do we hand over that history and
+    // disable tools so cloud just finishes the answer; otherwise (e.g. offline local)
+    // cloud runs normally with its own tools.
+    const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
+    const ranTools = localToolHistory.length > 0;
+    tier1 = await runCoreLoop({
+      userText: effectiveUserText,
+      history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
+      mode,
+      projectDir,
+      fullAccess,
+      gateway,
+      callModel,
+      onEvent: emit,
+      signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+      contextTokens: promptContextTokens,
+      maxSteps,
+      skillsCatalog,
+      skillBodies,
+      profileBlock,
+      eventLog,
+      disableTools: ranTools,
+      extraTools: extraToolDefs,
+      homeDir,
+    });
+  }
+  } else {
+    // ----- Role tiers: Chat / Planner / Coder-Subagent / Local core -----
+    const localContextBudget = localEntry
+      ? promptBudgetTokens(localEntry, opts.localContextTokens ?? contextTokensFor(localEntry))
+      : promptContextTokens;
+    const localLoopCall = serialLocalCall;
+    const runLoop = (callFn, { contextTokensIn = promptContextTokens } = {}) =>
+      runCoreLoop({
+        userText: effectiveUserText,
+        history,
+        mode,
+        projectDir,
+        fullAccess,
+        gateway,
+        callModel: callFn,
+        onEvent: emit,
+        signal,
+        images,
+        maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+        contextTokens: contextTokensIn,
+        maxSteps,
+        skillsCatalog,
+        skillBodies,
+        profileBlock,
+        eventLog,
+        extraTools: extraToolDefs,
+        homeDir,
+      });
+    const emptyResult = (r) =>
+      !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
+
+    // 1) Planner: Plan mode, big tasks or an explicit plan request.
+    if ((mode === "plan" || isBigTask || isPlanRequest(effectiveUserText)) && (plannerCall || localLoopCall)) {
+      emit({ stage: "Planning", note: "Planner is writing the plan" });
+      const planned = await runPlanner({
+        userText: effectiveUserText,
+        projectDir,
+        mode,
+        repoMap: loadRepoMap(projectDir),
+        plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
+        localCall: localLoopCall,
+        signal,
+      });
+      if (planned.aborted || signal?.aborted) {
+        return finishTurn({ ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] });
+      }
+      if (planned.ok && planned.plan) {
+        emit({ tier: "planner", model: planned.model || plannerEntry?.model || localEntry?.model || modelLabel });
+        newLog("plan", { by: planned.by, chars: planned.plan.length, via: mode === "plan" ? "plan-mode" : "task" });
+        if (mode === "plan") {
+          emit({ token: planned.plan });
+          emit({ done: true });
+          return finishTurn({ ok: true, text: planned.plan, toolResults: [], stopped: false, intent: "task", tier: "planner" });
+        }
+        effectiveUserText = `${effectiveUserText}\n\n[Planner plan — follow these steps]\n${planned.plan}`;
+      } else {
+        emit({ stage: "Planner", note: "Planner gave no plan — the chat model continues" });
+      }
+    }
+
+    // 2) Pick the caller: respect explicit user override (/coder, "use coder", "don't touch qwen", /local, "use qwen"),
+    //    else Coder for tool work, Chat for a plain reply, Local for image turns.
+    const { parseModelOverride } = require("./router.cjs");
+    const override = parseModelOverride(effectiveUserText);
+    const wantedEntry = override.force === "coder"
+      ? (coderEntry || chatEntry || entries?.[0])
+      : override.force === "local"
+        ? (localEntry || chatEntry || entries?.[0])
+        : (hasTools ? coderEntry || chatEntry || entries?.[0] : chatEntry || entries?.[0]);
+    const pickedLocal = override.force === "coder"
+      ? false
+      : override.force === "local"
+        ? true
+        : Boolean(wantedEntry && isLocalEntry(wantedEntry));
+    const primaryFn = override.force === "coder"
+      ? (coderCall || chatCall)
+      : override.force === "local"
+        ? (localLoopCall || chatCall)
+        : (hasTools ? coderCall : chatCall);
+    const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
+
+    if (!pickedLocal && images?.length && localLoopCall && visionEntry) {
+      // The local model is the vision helper: image turns run on local when it can see images.
+      activeTier = "local";
+      emit({ tier: "local", model: localEntry?.model || modelLabel, role: "local" });
+      try {
+        tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+    } else if (!pickedLocal) {
+      activeTier = "cloud";
+      const roleTier = hasTools && coderEntry ? "coder" : "chat";
+      emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier });
+      const cloudPrimary = firstReplyTimeout(primaryFn, 90000);
+      try {
+        tier1 = await runLoop(cloudPrimary);
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+      // Quiet takeover: when cloud fails, times out, returns nothing, or errors on a malformed
+      // tool call, let the local core model (Qwen4) continue instead of dying mid-turn —
+      // UNLESS the user explicitly forbade local Qwen for this turn.
+      const cloudFailed = emptyResult(tier1) || Boolean(tier1?.error);
+      if (!signal?.aborted && cloudFailed && localLoopCall && !override.noLocalFallback) {
+        activeTier = "local";
+        fallbackFrom = roleTier;
+        const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
+        logEvent({ kind: "fallback", from: roleTier, to: "local", reason });
+        newLog("fallback", { fallbackFrom: roleTier, from: roleTier, to: "local", reason });
+        emit({ tier: "local", fallbackFrom: roleTier, stage: `Cloud failed (${reason}); local core is taking over` });
+        try {
+          tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+        } catch (err) {
+          if (err?.aborted || signal?.aborted) throw err;
+          if (emptyResult(tier1)) throw err;
+        }
+      }
+    } else {
+      // The chosen model is the local model itself: run it (one local call at a time).
+      activeTier = "local";
+      emit({ tier: "local", model: wantedEntry?.model || modelLabel, role: "local" });
+      try {
+        tier1 = await runLoop(localLoopCall || primaryFn, { contextTokensIn: localContextBudget });
+      } catch (err) {
+        if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+      }
+      // Local returned nothing: try a cloud model, never repeat tools it already ran.
+      // Pick a real cloud caller (the Chat role can itself be the local model).
+      const cloudCandidate = [coderEntry, chatEntry, ...(Array.isArray(entries) ? entries : [])].find((e) => e && !isLocalEntry(e)) || null;
+      const cloudFallbackFn = cloudCandidate
+        ? makeRoleCaller(cloudCandidate) || (typeof callModel === "function" ? callModel : null)
+        : typeof callModel === "function" && !isLocalEntry(entries?.[0])
+          ? callModel
+          : null;
+      if (!signal?.aborted && emptyResult(tier1) && typeof cloudFallbackFn === "function") {
+        const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
+        const ranTools = localToolHistory.length > 0;
+        activeTier = "cloud";
+        fallbackFrom = "local";
+        logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
+        newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
+        emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
+        tier1 = await runCoreLoop({
+          userText: effectiveUserText,
+          history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
+          mode,
+          projectDir,
+          fullAccess,
+          gateway,
+          callModel: firstReplyTimeout(cloudFallbackFn, 45000),
+          onEvent: emit,
+          signal,
+          images,
+          maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+          contextTokens: promptContextTokens,
+      maxSteps,
+          skillsCatalog,
+          skillBodies,
+          profileBlock,
+          eventLog,
+          disableTools: ranTools,
+          extraTools: extraToolDefs,
+          homeDir,
+        });
+      }
+    }
+  }
+
+  if (
+    activeTier === "cloud" &&
+    roleDecision.backgroundReview &&
+    typeof localHelper === "function" &&
+    tier1?.text &&
+    !tier1.aborted
+  ) {
+    const review = await reviewCloudAnswer({
+      userText: effectiveUserText,
+      cloudAnswer: tier1.text,
+      callLocal: localHelper,
+    });
+    if (review.hasError && review.correction) {
+      backgroundCorrection = review.correction;
+      emit({
+        tier: "local_critic",
+        backgroundCorrection: review.correction,
+        token: `\n\n> **Local Qwen review:** ${review.correction}`,
+      });
+    }
+  }
+
+  if (tier1.aborted) return finishTurn(tier1);
+
+  const editedFilesOf = (toolResults) =>
+    Array.from(
+      new Set(
+        (toolResults || [])
+          .filter((t) => (t.name === "edit_file" || t.name === "write_file") && t.result?.ok)
+          .map((t) => String(t.args?.path || ""))
+          .filter(Boolean)
+      )
+    );
+
+  // Tier 0: Diff Critic
+  let editedFiles = editedFilesOf(tier1.toolResults);
+  let criticRes = { ok: true, issues: [], diff: "" };
+  let criticRejections = 0;
+  if (editedFiles.length > 0) {
+    criticRes = await reviewEdits({
+      userText: effectiveUserText,
+      projectDir,
+      editedFiles,
+      isVerified: Boolean(tier1.isVerified),
+      callLocal: localHelper,
+    });
+    if (!criticRes.ok) criticRejections = 1;
+    const cpId =
+      opts.checkpointId ||
+      (typeof gateway.getCheckpointId === "function" ? gateway.getCheckpointId() : null) ||
+      (typeof opts.getCheckpointId === "function" ? opts.getCheckpointId() : null) ||
+      null;
+    emit({
+      diff: {
+        files: editedFiles,
+        patch: criticRes.diff || "",
+        checkpointId: cpId,
+      },
+    });
+  }
+
+  // Tier 2: Frontier Web AI Surgical Rescue (max 2 passes per turn, real stall signals only)
+  const askWebFn = askWeb || ctx?.askWeb;
+  let escalations = 0;
+  let current = tier1;
+  // Stall signals apply to the latest pass only; accumulated results are kept for the return value.
+  let passToolResults = tier1.toolResults || [];
+  while (escalations < MAX_ESCALATIONS && typeof askWebFn === "function") {
+    if (signal?.aborted) break;
+    const stall = detectStall({
+      toolResults: passToolResults,
+      steps: current.steps || 0,
+      maxSteps,
+      emptyReplyCount: current.emptyReplies || 0,
+      stopped: current.stopped === true,
+      lastStepHadToolCalls: current.lastStepHadToolCalls === true,
+      criticRejected: editedFiles.length > 0 && criticRes.ok === false,
+      criticRejectionCount: criticRejections,
+      criticIssues: (criticRes.issues || []).join("\n"),
+    });
+    if (!stall.stalled) break;
+
+    const brief = buildEscalationBrief({
+      userText: effectiveUserText,
+      history,
+      toolResults: current.toolResults || [],
+      editedFiles,
+      stallReason: stall.reason,
+    });
+    const frontierRes = await consultFrontier({
+      args: {
+        question: brief.text,
+        files: editedFiles.length ? editedFiles : brief.filesInspected.slice(0, 6),
+        error_trace: stall.reason,
+      },
+      projectDir,
+      fullAccess,
+      askWeb: askWebFn,
+      signal,
+      onEvent: emit,
+    });
+    if (signal?.aborted || frontierRes?.aborted) {
+      return finishTurn({
+        ok: false,
+        aborted: true,
+        text: current.text || "",
+        toolResults: current.toolResults || [],
+        toolHistory: current.toolHistory || [],
+        steps: current.steps || 0,
+        stopped: current.stopped === true,
+      });
+    }
+
+    const check = frontierRes?.ok
+      ? validateAdvice(frontierRes.answer)
+      : { ok: false, reason: frontierRes?.error || "no answer" };
+    if (!check.ok) {
+      // Reject bad advice: log it, inject nothing, and continue on Tier 1.
+      logEvent({
+        kind: "escalation",
+        decision: "reject",
+        trigger: stall.kind,
+        reason: check.reason,
+        stallReason: stall.reason,
+        service: frontierRes?.service || null,
+      });
+      newLog("escalation", {
+        decision: "reject",
+        trigger: stall.kind,
+        reason: check.reason,
+        stall_reason: stall.reason,
+        service: frontierRes?.service || null,
+      });
+      emit({ stage: "Frontier", note: `Frontier advice rejected: ${check.reason}` });
+      current = { ...current, escalationRejected: check.reason, text: current.text || "" };
+      tier1 = current;
+      break;
+    }
+
+    logEvent({
+      kind: "escalation",
+      decision: "accept",
+      trigger: stall.kind,
+      reason: stall.reason,
+      service: frontierRes?.service || null,
+      adviceChars: check.text.length,
+    });
+    newLog("escalation", {
+      decision: "accept",
+      trigger: stall.kind,
+      reason: stall.reason,
+      service: frontierRes?.service || null,
+      advice_chars: check.text.length,
+    });
+
+    const rescueTurn = await runCoreLoop({
+      userText: `${effectiveUserText}\n\n${ADVISOR_TAG}\n${check.text}`,
+      history,
+      mode,
+      projectDir,
+      fullAccess,
+      gateway,
+      callModel,
+      onEvent: emit,
+      signal,
+      images,
+      maxTokens: effectiveMaxTokens,
+      reasoningEffort,
+      contextTokens: promptContextTokens,
+      maxSteps,
+      skillsCatalog,
+      skillBodies,
+      profileBlock,
+      eventLog,
+      extraTools: extraToolDefs,
+      homeDir,
+    });
+    if (rescueTurn.aborted) {
+      return finishTurn({
+        ...rescueTurn,
+        toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
+        toolHistory: [...(current.toolHistory || []), ...(rescueTurn.toolHistory || [])],
+      });
+    }
+    escalations += 1;
+    passToolResults = rescueTurn.toolResults || [];
+    current = {
+      ...rescueTurn,
+      toolResults: [...(current.toolResults || []), ...(rescueTurn.toolResults || [])],
+      toolHistory: [...(current.toolHistory || []), ...(rescueTurn.toolHistory || [])],
+      escalated: true,
+    };
+    tier1 = current;
+    const rescueEdited = editedFilesOf(rescueTurn.toolResults);
+    editedFiles = editedFilesOf(current.toolResults);
+    if (rescueEdited.length > 0) {
+      criticRes = await reviewEdits({
+        userText: effectiveUserText,
+        projectDir,
+        editedFiles,
+        isVerified: Boolean(rescueTurn.isVerified),
+        callLocal: localHelper,
+      });
+      criticRejections = criticRes.ok ? 0 : criticRejections + 1;
+    }
+  }
+
+  if ((tier1?.toolResults || []).some((t) => t && t.name === "memory_write")) {
+    ctx._memTurns = 0;
+    if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
+  }
+  // Never end a turn in total silence: if the model returned nothing visible, surface a clear
+  // message so the user can retry instead of staring at an empty bubble.
+  if (!String(tier1?.text || "").trim()) {
+    const hasTools = Array.isArray(tier1?.toolResults) && tier1.toolResults.length > 0;
+    const msg = hasTools
+      ? "The model ran tools but returned no final summary. Please retry or ask 'continue'."
+      : "The model returned an empty reply. Please retry, or check that the selected model (Coder/Chat) is reachable.";
+    tier1 = { ...(tier1 || {}), text: msg };
+    emit({ error: msg });
+  }
+  emit({ done: true });
+  const finalResult = { ...tier1, tier: activeTier };
+  if (fallbackFrom) finalResult.fallbackFrom = fallbackFrom;
+  if (backgroundCorrection) finalResult.backgroundCorrection = backgroundCorrection;
+  return finishTurn(finalResult);
+}
+
+module.exports = { runTurn };

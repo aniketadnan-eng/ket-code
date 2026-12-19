@@ -3,6 +3,7 @@
 // /chat/completions or /v1 — normalised. Errors are surfaced VERBATIM to the UI: real
 // status codes, real "connection refused", never a generic message.
 const { truncate, uid } = require("./util.cjs");
+const { stripSpecialTokens, extractToolCallsFromText, ToolCallStreamFilter } = require("./engine/parse.cjs");
 
 /** Strips /chat/completions (and stray trailing slash) to get the base URL. */
 function baseUrl(raw) {
@@ -76,7 +77,20 @@ function stripRawToolCallTags(text) {
   const L = String.fromCharCode(60), R = String.fromCharCode(62), S = String.fromCharCode(47);
   const pairRe = new RegExp(L + "tool" + R + "[\\s\\S]*?" + L + S + "tool" + R, "g");
   const bareRe = new RegExp(L + "\\s*" + S + "?" + "\\s*(?:tool_call|tool)\\s*" + R, "gi");
-  return String(text ?? "").replace(pairRe, "").replace(bareRe, "").trim();
+  return stripSpecialTokens(String(text ?? "").replace(pairRe, "").replace(bareRe, "")).trim();
+}
+
+/** Merge extra tool calls into target, skipping exact duplicates (same name + args). */
+function mergeToolCalls(target, extra) {
+  const seen = new Set((target || []).map((tc) => `${tc.name}|${JSON.stringify(tc.args ?? {})}`));
+  for (const tc of extra || []) {
+    if (!tc || !tc.name) continue;
+    const sig = `${tc.name}|${JSON.stringify(tc.args ?? {})}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    target.push({ id: tc.id ?? uid(tc.name), name: tc.name, args: tc.args ?? {} });
+  }
+  return target;
 }
 // Hermes upgrade: cap every single tool result at 12,000 chars so a huge file dump can never
 // stall the local context window.
@@ -395,10 +409,15 @@ async function complete(cfg, { signal, timeoutMs } = {}) {
     ...(parsed.usage === undefined && data.usage !== undefined ? { usage: data.usage } : {}),
     ...(parsed.usage === undefined && data.usageMetadata !== undefined ? { usage: data.usageMetadata } : {}),
   };
-  // ket-unified FIX 2 (Ask mode): tools are disabled, so any tool markup in the reply is
-  // stray noise - strip it so the user sees clean prose.
-  if (!cfg.tools?.length && parsed.text) return { ...parsed, ...meta, text: stripRawToolCallTags(parsed.text), raw: data };
-  return { ...parsed, ...meta, raw: data };
+  // Some cloud models print tool calls as raw JSON / <tool> text instead of native tool_calls.
+  // Parse those into real calls, hide the syntax from the visible text, and always drop
+  // leaked chat-template control tokens (for example the im_start marker).
+  const toolNames = new Set((cfg.tools || []).map((t) => t && t.name).filter(Boolean));
+  const ex = extractToolCallsFromText(parsed.text || "", toolNames.size ? toolNames : null);
+  let text = ex.text;
+  const toolCalls = mergeToolCalls(Array.isArray(parsed.toolCalls) ? [...parsed.toolCalls] : [], ex.toolCalls);
+  if (!(cfg.tools || []).length && text) text = stripRawToolCallTags(text);
+  return { ...parsed, ...meta, text, toolCalls, raw: data };
 }
 
 /** Streaming completion: onEvent({text?, reasoning?, tool*}) per chunk; resolves to the full
@@ -440,8 +459,12 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   // accumulate tool calls by index/id
   const tools = new Map();
   const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
+  // Hide raw JSON/XML tool-call syntax and leaked chat-template tokens from the visible stream.
+  const toolNames = new Set((cfg.tools || []).map((t) => t && t.name).filter(Boolean));
+  const streamFilter = new ToolCallStreamFilter({ validNames: toolNames.size ? toolNames : null });
+  let streamCut = false;
   try {
-    for (;;) {
+    readLoop: for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -465,7 +488,14 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
         else if (evt.delta?.stop_reason) finishReason = evt.delta.stop_reason;
         else if (evt.candidates?.[0]?.finishReason) finishReason = evt.candidates[0].finishReason;
         const parsed = parseStreamEvent(cfg.protocol, evt) ?? {};
-        if (parsed.text) { full += parsed.text; emit({ text: parsed.text }); }
+        if (parsed.text) {
+          full += parsed.text;
+          const shown = streamFilter.feed(parsed.text);
+          if (shown) emit({ text: shown });
+          // A repeated tool call (3+ identical copies) means the model is looping: cut the
+          // stream now instead of waiting for the token limit.
+          if (streamFilter.repeated) { streamCut = true; break readLoop; }
+        }
         // Also parse <tool>...</tool> blocks from the accumulated content
         parseTextToolCallsFromContent(full, tools, emit);
         if (parsed.reasoning) { reasoning += parsed.reasoning; emit({ reasoning: parsed.reasoning }); }
@@ -494,17 +524,24 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
       }
     }
   } catch (e) { mapAbort(e, timeoutMs); }
+  if (streamCut) {
+    try { await reader.cancel(); } catch { /* stream already closed */ }
+  }
+  const tailShown = streamFilter.flush();
+  if (tailShown) emit({ text: tailShown });
   if (badEvents) emit({ note: `stream: skipped ${badEvents} malformed event(s)` });
-  const toolCalls = [...tools.values()].filter((tc) => tc.name).map((tc) => {
+  const nativeCalls = [...tools.values()].filter((tc) => tc.name).map((tc) => {
     let args = {};
     try { args = JSON.parse(tc.args || "{}"); } catch { args = { _raw: tc.args }; }
     return { id: tc.id ?? uid(tc.name), name: tc.name, args };
   });
-  const empty = !full && !toolCalls.length;
+  // Text tool calls: raw JSON lines or <tool> blocks the model printed instead of native calls.
+  const extracted = extractToolCallsFromText(full, toolNames.size ? toolNames : null);
+  const toolCalls = mergeToolCalls(nativeCalls, [...streamFilter.calls, ...extracted.toolCalls]);
+  let text = stripSpecialTokens(extracted.text);
+  if (!(cfg.tools || []).length && text) text = stripRawToolCallTags(text);
+  const empty = !text.trim() && !toolCalls.length;
   if (empty && !sawData) emit({ streamUnsupported: true });
-  // ket-unified FIX 2 (Ask mode): tools disabled - strip stray tool markup from the resolved
-  // text (already-streamed chunks went out raw; what the UI finally shows is clean).
-  const text = !cfg.tools?.length && full ? stripRawToolCallTags(full) : full;
   return {
     text,
     toolCalls,
@@ -590,4 +627,4 @@ async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
   return data.text ?? "";
 }
 
-module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };
+module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };

@@ -241,8 +241,9 @@ describe("tier fallback, extra tools, per-session memory counter", () => {
     let localCalls = 0;
     let cloudCalls = 0;
     try {
+      // Coder is the default main worker now, so force Local to exercise local-failure fallback.
       const res = await runTurn({
-        userText: "What is the capital of France?",
+        userText: "/local What is the capital of France?",
         mode: "ask",
         hasTools: false,
         sessionId: "fb-1",
