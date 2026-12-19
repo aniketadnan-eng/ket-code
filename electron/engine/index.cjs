@@ -698,7 +698,7 @@ async function runTurn(opts = {}) {
   const hasTools =
     opts.hasTools !== undefined
       ? Boolean(opts.hasTools)
-      : route.intent === "task" && mode !== "ask";
+      : route.intent === "task";
   const isBigTask =
     Boolean(opts.isBigTask) ||
     /\b(refactor|redesign|architect|migrate|multi-file|across\s+files|plan\s+and\s+implement)\b/i.test(effectiveUserText);

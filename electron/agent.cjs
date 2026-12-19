@@ -665,14 +665,40 @@ function withRecoveryHint(call, result) {
     return { ...result, recoverable: true, nextStep: RECOVERY_HINT };
   } catch { return result; }
 }
-async function runTurn(opts) {
+function runPipelineConfig(settings) {
+  const pipeline = settings?.get?.()?.pipeline ?? {};
+  const rounds = pipeline.rounds ?? 3;
+  const maxSteps = pipeline.maxSteps ?? 25;
+  const rawStallSec = Number(pipeline.stallSec ?? 45);
+  const stallMs = Math.min(Math.max(Number.isFinite(rawStallSec) ? rawStallSec : 45, 20), 120) * 1000;
+  return { rounds, maxSteps, stallMs };
+}
+
+const TURN_CTX_FIELDS = ["_truthRetries", "_bailoutNudges", "_taskNudges", "webMentioned", "userText", "onUserNotify", "onWebChunk", "onWebChunkEnd", "webAttachments", "chatSession", "runSubagents"];
+function snapshotTurnContext(ctx) {
+  return new Map(TURN_CTX_FIELDS.map((key) => [key, { had: Object.prototype.hasOwnProperty.call(ctx ?? {}, key), value: ctx?.[key] }]));
+}
+function restoreTurnContext(ctx, snapshot) {
+  if (ctx && typeof ctx === "object") for (const [key, saved] of snapshot ?? []) {
+    if (saved.had) ctx[key] = saved.value;
+    else delete ctx[key];
+  }
+}
+function normalizeTurnOptions(opts = {}) { return { ...opts, userText: opts?.userText ?? "" }; }
+async function runTurn(opts = {}) {
+  opts = normalizeTurnOptions(opts);
+  const ctx = opts?.ctx;
+  const snapshot = snapshotTurnContext(ctx);
+  try { return await runTurnInner(opts); }
+  finally { restoreTurnContext(ctx, snapshot); }
+}
+
+async function runTurnInner(opts) {
   const {
-    history = [], convSummary = "", userText, mode = "ask", entries, primaryId, settings, ctx,
+    history = [], convSummary = "", userText = "", mode = "ask", entries, primaryId, settings, ctx,
     onEvent = () => {}, signal, images, routeMode = "auto", files = [], chatSession = null,
   } = opts;
-  const rounds = settings.get().pipeline.rounds ?? 3;
-  const maxSteps = settings.get().pipeline.maxSteps ?? 25;
-  const stallMs = Math.min(Math.max(Number(settings.get().pipeline.stallSec ?? 45), 20), 120) * 1000;
+  const { rounds, maxSteps, stallMs } = runPipelineConfig(settings);
   const turnTimeoutMs = turnLimitMs(settings);
   // V5.14.9: ctx is reused across turns. These three budgets are PER TURN; without this
   // reset the first exhausting turn switched the anti-fabrication and bailout nudges off
@@ -724,8 +750,9 @@ async function runTurn(opts) {
     if (!r.ok) return r;
     // ket-unified PHASE 2: local Qwen 4 low-reasoning review of the worker changes (best-effort)
     let review = null;
+    let reviewFailed = false;
     const edited = (r.agents ?? []).some((a) => (a.toolResults ?? []).some((t) => t && (t.name === "write_file" || t.name === "edit_file" || t.name === "apply_patch")));
-    if (edited) { try { review = await runLocalReview(r.agents, { entries, emit, signal }); } catch (e) { emit({ note: `local review skipped: ${e.message}` }); } }
+    if (edited) { try { review = await runLocalReview(r.agents, { entries, emit, signal }); } catch (e) { reviewFailed = true; emit({ note: `local review failed: ${e.message}` }); } }
     const failedWarnings = (r.agents ?? [])
       .filter((a) => a && (a.failed || a.status === "failed" || a.truncated))
       .map((a) => {
@@ -734,7 +761,7 @@ async function runTurn(opts) {
         return `SUBAGENT FAILED (${wName}): ${err}. Do NOT claim this worker succeeded. Either retry with a smaller single-file step or report 'FAILED: ${err}' honestly.`;
       });
     const report = sa.digest(r.agents) + (review ? "\n\nLocal review: " + review : "") + (failedWarnings.length ? "\n\n" + failedWarnings.join("\n") : "");
-    return { ok: true, report, review };
+    return { ok: true, report, review, ...(reviewFailed ? { reviewFailed: true } : {}) };
   };
   const toolResults = [];
   const approvals = [];
@@ -824,11 +851,12 @@ async function runTurn(opts) {
         : craftWebHelpPrompt({ userText, files: mentioned, history });
       const consultOpts = {
         visible: true, loginWaitMs: 300000, onUserNotify: (msg) => onEvent({ stage: "Waiting", note: msg }),
+        signal,
         ...(hasFiles ? { attachments: ctx.webAttachments, wantMedia: true, timeoutMs: 300000 } : { timeoutMs: 180000 }),
       };
       const r = ctx.webPool
-        ? await ctx.webPool.askText(prompt, consultOpts)
-        : await ctx.webConsult.ask(prompt, { ...consultOpts, autoFallback: true }); // V5.14.6: no pool here — the walk itself rotates services
+        ? await ctx.webPool.askText(prompt, { ...consultOpts, signal })
+        : await ctx.webConsult.ask(prompt, { ...consultOpts, signal, autoFallback: true }); // V5.14.6: no pool here — the walk itself rotates services
       if (r.ok && String(r.answer ?? "").trim()) {
         webAnswer = { service: r.service ?? "web AI", answer: String(r.answer) };
         if (Array.isArray(r.media) && r.media.length) {
@@ -1830,4 +1858,4 @@ function checkTaskLoopContinuation({ mode, fullAccess, taskList, nudgesUsed = 0,
   return `TASK PLAN INCOMPLETE:\n${taskList.formatForContext()}\nExecute the next pending/in_progress step now, or call task_plan(update) to mark it 'blocked' with a reason.`;
 }
 
-module.exports = { summarizeToolReceipts, compactToolReceipts, formatHistoryMessage, stripToolXml, createReadDedupTracker, turnLimitMs, turnLimitLabel, withRecoveryHint, namedAskFailText, namedEscalateTarget, namedAskNoCallText, runTurn, systemPrompt, parseTextToolCalls, parseMentions, STAGE_BY_TOOL, truncateDeep, normalizeToolArgs, closestToolName, isTrivialLocalQuestion, parseDecision, routeWebFirst, routeForMode, WEBFIRST_DEFAULTS, WEB_TOOLS, callWithFallbacks, withStallWatchdog, isPureNamedAsk, applyNamedAsk, namedAskFinalText, namedAskNoCallText, namedFastQuestion, namedFastGemini, NAMED_FAST, REVIEWER_SAMPLING, REVIEWER_MAX_TOKENS, buildReviewPayload, runLocalReview, checkTaskLoopContinuation, healthNote, healthSkip };
+module.exports = { summarizeToolReceipts, compactToolReceipts, formatHistoryMessage, stripToolXml, createReadDedupTracker, turnLimitMs, turnLimitLabel, runPipelineConfig, normalizeTurnOptions, snapshotTurnContext, restoreTurnContext, withRecoveryHint, namedAskFailText, namedEscalateTarget, namedAskNoCallText, runTurn, systemPrompt, parseTextToolCalls, parseMentions, STAGE_BY_TOOL, truncateDeep, normalizeToolArgs, closestToolName, isTrivialLocalQuestion, parseDecision, routeWebFirst, routeForMode, WEBFIRST_DEFAULTS, WEB_TOOLS, callWithFallbacks, withStallWatchdog, isPureNamedAsk, applyNamedAsk, namedAskFinalText, namedAskNoCallText, namedFastQuestion, namedFastGemini, NAMED_FAST, REVIEWER_SAMPLING, REVIEWER_MAX_TOKENS, buildReviewPayload, runLocalReview, checkTaskLoopContinuation, healthNote, healthSkip };
