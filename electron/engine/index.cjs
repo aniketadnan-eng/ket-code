@@ -271,6 +271,13 @@ async function runTurn(opts = {}) {
       : callLocal;
 
   const mainEntry = (useTiers ? coderEntry || chatEntry : null) || entries?.[0] || null;
+  // Weak-model mode: lean harder on verification when the worker is a small/local model, the
+  // user flipped the setting, or the model name looks like a compact one. Surfaced to the loop
+  // as `weakModel` so it can append a "verify everything / chunk the work" steer.
+  const coderModelName = String(coderEntry?.model || chatEntry?.model || mainEntry?.model || "").toLowerCase();
+  const weakModel = Boolean(s?.agent?.weakModel)
+    || isLocalEntry(coderEntry)
+    || /\b(qwen|llama|gemma|phi|mistral|local|deepseek-lite|qwq|tiny|mini|small|1b|3b|7b)\b/.test(coderModelName);
   const effectiveContextTokens = contextTokens ?? contextTokensFor(mainEntry);
   // Local models get a lean prompt budget (old tool results compacted) so calls stay fast.
   const promptContextTokens = promptBudgetTokens(mainEntry, effectiveContextTokens);
@@ -812,6 +819,7 @@ async function runTurn(opts = {}) {
       eventLog,
       extraTools: extraToolDefs,
       homeDir,
+      weakModel,
     });
   } catch (err) {
     if (activeTier === "cloud" && allowLocal && typeof callLocal === "function") {
@@ -845,6 +853,7 @@ async function runTurn(opts = {}) {
         eventLog,
         extraTools: extraToolDefs,
         homeDir,
+        weakModel,
       });
     } else {
       throw err;
@@ -891,6 +900,7 @@ async function runTurn(opts = {}) {
       disableTools: ranTools,
       extraTools: extraToolDefs,
       homeDir,
+      weakModel,
     });
   }
   } else {
@@ -922,6 +932,7 @@ async function runTurn(opts = {}) {
         eventLog,
         extraTools: extraToolDefs,
         homeDir,
+        weakModel,
       });
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
@@ -1065,6 +1076,7 @@ async function runTurn(opts = {}) {
           disableTools: ranTools,
           extraTools: extraToolDefs,
           homeDir,
+          weakModel,
         });
       }
     }
@@ -1248,6 +1260,7 @@ async function runTurn(opts = {}) {
       eventLog,
       extraTools: extraToolDefs,
       homeDir,
+      weakModel,
     });
     if (rescueTurn.aborted) {
       return finishTurn({

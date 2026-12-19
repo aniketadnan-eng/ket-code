@@ -131,7 +131,7 @@ class SelfImprove {
       const aText = fs.readFileSync(a.get(rel), "utf8");
       if (aText === bText) continue;
       const ops = lineDiff(aText, bText, { maxLines: 5000, maxEdits: 4000 });
-      files.push({ rel, status: "changed", stats: diffStats(ops), hunks: true ? require("./util.cjs").diffHunks(ops, 3) : [] });
+      files.push({ rel, status: "changed", stats: diffStats(ops), hunks: require("./util.cjs").diffHunks(ops, 3) });
     }
     for (const rel of a.keys()) if (!b.has(rel)) files.push({ rel, status: "deleted", stats: { add: 0, del: 1 }, hunks: [] });
     const touchesMain = files.some((f) => f.rel.startsWith("electron/"));

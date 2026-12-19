@@ -19,6 +19,20 @@ const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
 const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
 const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
+const { loadLearnings, capture: captureLearning } = require("../learnings.cjs");
+
+/** Turn a truth-guard id into a reusable, plain-language lesson for future runs. */
+function lessonForGuard(guard) {
+  switch (guard) {
+    case "A": return "Before saying you created, edited, wrote, or saved a file, actually call write_file or edit_file and confirm it returned ok.";
+    case "B": return "Only report that tests or a build passed after run_command returns exit code 0; do not claim a command succeeded otherwise.";
+    case "C": return "Run the actual read/search/test/subagent tool calls before reporting code-audit findings; never claim results you did not observe.";
+    case "TRUTH_TEST": return "Re-run the test command after your last edit and confirm exit code 0 before saying tests passed.";
+    case "TRUTH_WEB_CONSULT": return "When the user asks for web_consult, call the web_consult tool before answering.";
+    case "TRUTH_READ": return "Call read_file on each file before claiming you read all of them; state exactly which files you read.";
+    default: return "Confirm every claim with a real tool result before stating it.";
+  }
+}
 
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
@@ -294,6 +308,7 @@ async function runCoreLoop({
   disableTools = false,
   extraTools = [],
   systemPromptExtra = "",
+  weakModel = false,
   homeDir,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
@@ -313,9 +328,20 @@ async function runCoreLoop({
     return { ok: false, aborted: true, text: "", toolResults: [], toolHistory: [] };
   }
 
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt: systemPromptExtra, ...(homeDir ? { homeDir } : {}) });
+  // Hermes-style learning: recall past lessons and (optionally) a small-model steer, then
+  // append them so every loop sees them. Captured lessons come from grounding corrections.
+  let extraPrompt = String(systemPromptExtra || "");
+  const lessons = loadLearnings({ projectDir, homeDir });
+  if (lessons.length) {
+    extraPrompt += "\n\n# Lessons from past runs (apply these automatically)\n" +
+      lessons.slice(-12).map((l) => `- ${l.text}`).join("\n");
+  }
+  if (weakModel) {
+    extraPrompt += "\n\n# Small-model mode\nYou are a compact model. Verify every factual claim with a real tool result before stating it. Break multi-step work into <=3-step chunks via task_plan. Prefer running a command to confirm an outcome over assuming it. If unsure, read or search first — never guess.";
+  }
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt, ...(homeDir ? { homeDir } : {}) });
   // Cloud models never receive personal profile/memory/persona blocks — local models only.
-  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt: systemPromptExtra, includePersonal: false, ...(homeDir ? { homeDir } : {}) });
+  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt, includePersonal: false, ...(homeDir ? { homeDir } : {}) });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
@@ -618,6 +644,8 @@ async function runCoreLoop({
         const truth = checkPostToolTruth(text, { userPrompt: userText, toolResults: stepResults });
         const corrective = (fab && fab.corrective) || (truth && truth.corrective);
         if (corrective) {
+          // Hermes-style: remember the mistake as a reusable lesson for future runs.
+          try { captureLearning({ projectDir, homeDir, text: lessonForGuard(fab?.guard || truth?.guard || "truth"), tag: "truth" }); } catch { /* ignore */ }
           groundingSteerUsed = true;
           messages.push({ role: "assistant", content: text, text });
           messages.push({ role: "user", content: corrective, text: corrective });

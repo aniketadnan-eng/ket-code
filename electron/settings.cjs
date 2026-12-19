@@ -31,6 +31,10 @@ const DEFAULTS_SPEC = {
     // V5.14.7 Claude-Code-style parallel sub-agents (spawn_subagents tool)
     subagents: { enabled: S("bool", true), max: S("int", 1, { min: 1, max: 6 }) },
   },
+  // V5.14.18: weak-model mode. When the worker is a small/local model (or the user flips this),
+  // the harness leans harder on verification, chunks work into <=3 steps, and appends a
+  // "verify everything" steer. Auto-detected too, so this is only an explicit override.
+  agent: { weakModel: S("bool", false) },
   // V5.14.8: the composer's model pick (a model entry id, or "auto"). It MUST live in the
   // schema: sanitize() drops unknown keys, so before this every save stripped the pick and
   // the app booted back into "auto" after each restart.
