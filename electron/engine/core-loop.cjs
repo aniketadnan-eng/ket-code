@@ -8,6 +8,7 @@ const { toolDefsForDepth } = require("./tools.cjs");
 const {
   compactOlderMessages,
   compactMessagesForBudget,
+  estimateContextTokens,
   normalizePathKey,
   contextTokensFor,
   LOOP_READ_LIMIT,
@@ -286,6 +287,8 @@ async function runCoreLoop({
   skillsCatalog = "",
   skillBodies = [],
   profileBlock = "",
+  // Optional local-model summarizer: async (text) => summary. Only used on long tool loops.
+  summarizeOlder = null,
   eventLog = null,
   disableTools = false,
   extraTools = [],
@@ -310,6 +313,8 @@ async function runCoreLoop({
   }
 
   const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt: systemPromptExtra, ...(homeDir ? { homeDir } : {}) });
+  // Cloud models never receive personal profile/memory/persona blocks — local models only.
+  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt: systemPromptExtra, includePersonal: false, ...(homeDir ? { homeDir } : {}) });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
@@ -387,12 +392,73 @@ async function runCoreLoop({
     return isContextLengthError(s);
   };
 
+  // Long-task drift guard: when the context grows large, the local summary model compresses
+  // older tool output into one pinned "Summary of earlier work" note. Recent results stay
+  // intact, so the cloud coder keeps the current state and stays on track. Runs at most once
+  // per 5 steps, is one local call at a time, and is skipped when no local summarizer is passed
+  // (for example with "use coder"). On failure the loop just continues with normal compaction.
+  const SUMMARIZE_EVERY_STEPS = 5;
+  const SUMMARIZE_KEEP_TOOL_RESULTS = 8;
+  const SUMMARIZE_MAX_INPUT = 12000;
+  let summaryStepMark = 0;
+  const maybeSummarizeOlder = async () => {
+    if (typeof summarizeOlder !== "function") return;
+    if (signal?.aborted) return;
+    if (steps - summaryStepMark < SUMMARIZE_EVERY_STEPS) return;
+    const est = estimateContextTokens(messages, systemPrompt, tools);
+    const threshold = Math.max(4000, Math.floor(effectiveContextTokens * 0.45));
+    if (est < threshold) return;
+    const toolIdxs = [];
+    messages.forEach((m, i) => {
+      if (m && m.role === "tool" && m.pinned !== true && !m.skill && m.name !== "load_skill") toolIdxs.push(i);
+    });
+    if (toolIdxs.length <= SUMMARIZE_KEEP_TOOL_RESULTS + 2) return;
+    const oldIdxs = toolIdxs.slice(0, toolIdxs.length - SUMMARIZE_KEEP_TOOL_RESULTS);
+    const chunks = [];
+    let chars = 0;
+    for (const i of oldIdxs) {
+      const t = String(messages[i].content ?? messages[i].text ?? "");
+      if (!t.trim()) continue;
+      const room = SUMMARIZE_MAX_INPUT - chars;
+      if (room <= 0) break;
+      const label = messages[i].name ? `[${messages[i].name}] ` : "";
+      const piece = `${label}${t.length > room ? t.slice(0, room) : t}`;
+      chunks.push(piece);
+      chars += piece.length;
+    }
+    if (!chunks.length) return;
+    summaryStepMark = steps;
+    emit({ stage: "Summarizing", note: "Local model is compressing older tool output" });
+    let summary = "";
+    try {
+      summary = String((await summarizeOlder(chunks.join("\n\n"))) || "").trim();
+    } catch {
+      summary = "";
+    }
+    if (signal?.aborted || !summary) return;
+    for (const i of oldIdxs) {
+      const m = messages[i];
+      const stub = `[older ${m.name || "tool"} result summarized by the local model in the summary note]`;
+      messages[i] = { ...m, content: stub, text: stub };
+    }
+    const note = `--- Summary of earlier work (written by the local summary model; verify before trusting) ---\n${summary.slice(0, 2500)}`;
+    const firstUser = messages.findIndex((m) => m && m.role === "user");
+    messages.splice(firstUser >= 0 ? firstUser : 0, 0, {
+      role: "system",
+      content: note,
+      text: note,
+      pinned: true,
+      localSummary: true,
+    });
+  };
+
   while (steps < maxSteps) {
     if (signal?.aborted) {
       return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
     }
     steps += 1;
     streamedThisStep = false;
+    await maybeSummarizeOlder();
     const callStartedAt = Date.now();
     let reply;
     const onTextDelta = (delta) => {
@@ -408,6 +474,7 @@ async function runCoreLoop({
     const callOnce = (force = false) => callModel({
       messages: callMessages(force),
       systemPrompt,
+      systemPromptCloud,
       tools,
       signal,
       depth,
@@ -643,6 +710,7 @@ async function runCoreLoop({
           tools: [],
         }),
         systemPrompt,
+        systemPromptCloud,
         tools: [],
         signal,
         depth,

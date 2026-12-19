@@ -4,6 +4,7 @@
 // status codes, real "connection refused", never a generic message.
 const { truncate, uid } = require("./util.cjs");
 const { stripSpecialTokens, extractToolCallsFromText, ToolCallStreamFilter } = require("./engine/parse.cjs");
+const { stripPersonalContext } = require("./engine/context-files.cjs");
 
 /** Strips /chat/completions (and stray trailing slash) to get the base URL. */
 function baseUrl(raw) {
@@ -221,8 +222,47 @@ function geminiBody({ model, messages, tools, maxTokens, temperature, stream, sy
   return body;
 }
 
+const PERSONAL_CONTEXT_RE = /<untrusted_user_profile>|--- (?:User Profile|User Persona|User Rules|User Instructions|Long-term memory)\b|Remembered facts from previous sessions/;
+
+/** True only for the local inference port (the local model). Any other endpoint is treated as cloud. */
+function isPersonalSafeEndpoint(cfg = {}) {
+  if (cfg.local === true) return true;
+  try {
+    const u = new URL(String(cfg.url || "").includes("://") ? cfg.url : `http://${cfg.url}`);
+    const host = u.hostname.toLowerCase();
+    const localHost = host === "127.0.0.1" || host === "localhost" || host === "::1";
+    return localHost && u.port === "8080";
+  } catch {
+    return false;
+  }
+}
+
+/** Network-boundary guard: never send personal profile/memory blocks to a cloud endpoint. */
+function sanitizeCloudRequest(cfg) {
+  if (!cfg || isPersonalSafeEndpoint(cfg)) return cfg;
+  let changed = false;
+  let system = cfg.system;
+  if (typeof system === "string" && PERSONAL_CONTEXT_RE.test(system)) {
+    system = stripPersonalContext(system);
+    changed = true;
+  }
+  let messages = cfg.messages;
+  if (Array.isArray(messages)) {
+    messages = messages.map((m) => {
+      if (!m || typeof m !== "object" || m.role !== "system") return m;
+      const txt = String(m.text ?? m.content ?? "");
+      if (!PERSONAL_CONTEXT_RE.test(txt)) return m;
+      changed = true;
+      const clean = stripPersonalContext(txt);
+      return { ...m, text: clean, ...(typeof m.content === "string" ? { content: clean } : {}) };
+    });
+  }
+  return changed ? { ...cfg, system, messages } : cfg;
+}
+
 const LOCAL_ONLY_KEYS = ["top_k", "min_p", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs"];
 function requestBody(cfg) {
+  cfg = sanitizeCloudRequest(cfg);
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
   // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
   // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
@@ -627,4 +667,4 @@ async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
   return data.text ?? "";
 }
 
-module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };
+module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, sanitizeCloudRequest, isPersonalSafeEndpoint, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };

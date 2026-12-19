@@ -135,7 +135,7 @@ function parseModelOverride(userText = "") {
   if (!s) return { force: null, noLocalFallback: false };
   const forceCoder =
     /^\/coder\b/i.test(s) ||
-    /\b(?:use\s+coder|only\s+use\s+coder|switch\s+to\s+coder|don'?t\s+touch\s+qwen|no\s+local(?:\s+model|\s+qwen)?|not\s+local(?:\s+model|\s+qwen)?)\b/i.test(s);
+    /\b(?:use\s+coder(?:\s+only)?|only\s+use\s+coder|switch\s+to\s+coder|don'?t\s+(?:use|touch)\s+(?:local|qwen)|do\s+not\s+use\s+(?:local|qwen)|no\s+(?:using\s+)?(?:local(?:\s+model|\s+qwen)?|qwen(?:\.?\s*local)?)|not\s+local(?:\s+model|\s+qwen)?)\b/i.test(s);
   if (forceCoder) return { force: "coder", noLocalFallback: true };
   const forceLocal =
     /^\/(?:local|qwen)\b/i.test(s) ||

@@ -127,17 +127,41 @@ function discoverMemoryFiles(projectDir) {
 }
 
 /** All context files in prompt order: project (nearest first), user files, project memory. */
-function discoverContextFiles({ projectDir = "", homeDir = os.homedir() } = {}) {
+function discoverContextFiles({ projectDir = "", homeDir = os.homedir(), includeUserFiles = true } = {}) {
   return [
     ...discoverProjectFiles(projectDir, homeDir),
-    ...discoverGlobalFiles(homeDir),
+    ...(includeUserFiles ? discoverGlobalFiles(homeDir) : []),
     ...discoverMemoryFiles(projectDir),
   ];
 }
 
+/**
+ * Remove personal blocks from a prompt: the user profile/memory wrapper, long-term memory,
+ * user-level rules/persona files (SOUL.md, rules.md, ~/.claude/CLAUDE.md) and legacy remembered
+ * facts. Used before any text goes to a cloud model — project/code context stays intact.
+ */
+function stripPersonalContext(text) {
+  let s = String(text ?? "");
+  if (!s) return "";
+  s = s.replace(/<untrusted_user_profile>[\s\S]*?<\/untrusted_user_profile>/gi, "");
+  s = s.replace(/\n\nRemembered facts from previous sessions \(durable[^\n]*\n[\s\S]*?(?=\n\nAGENTS\.md Rules|\n\nTOOL PROTOCOL|\n\nTools:|$)/g, "");
+  const PERSONAL_TITLE = /^--- (?:User Profile\b|Long-term memory\b|User Rules \(|User Persona \(|User Instructions \()/i;
+  const SECTION_TITLE = /^--- .+ ---\s*$/;
+  const out = [];
+  let skipping = false;
+  for (const line of s.split(/\r?\n/)) {
+    if (SECTION_TITLE.test(line)) {
+      skipping = PERSONAL_TITLE.test(line);
+      if (skipping) continue;
+    }
+    if (!skipping) out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Render the context-file prompt block. Empty string when nothing is found. */
-function buildContextPromptBlock({ projectDir = "", homeDir = os.homedir() } = {}) {
-  const files = discoverContextFiles({ projectDir, homeDir });
+function buildContextPromptBlock({ projectDir = "", homeDir = os.homedir(), includeUserFiles = true } = {}) {
+  const files = discoverContextFiles({ projectDir, homeDir, includeUserFiles });
   if (!files.length) return "";
   const parts = [];
   let total = 0;
@@ -164,4 +188,5 @@ module.exports = {
   discoverMemoryFiles,
   discoverContextFiles,
   buildContextPromptBlock,
+  stripPersonalContext,
 };

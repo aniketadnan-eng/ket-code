@@ -63,10 +63,12 @@ function buildSystemPrompt({
   skillsCatalog = "",
   profileBlock = "",
   extraPrompt = "",
+  // Local-only: the user profile/memory and user-level persona files stay off cloud prompts.
+  includePersonal = true,
 } = {}) {
   const parts = [renderBase({ mode, projectDir, fullAccess })];
 
-  const contextBlock = buildContextPromptBlock({ projectDir, homeDir });
+  const contextBlock = buildContextPromptBlock({ projectDir, homeDir, includeUserFiles: includePersonal });
   if (contextBlock) parts.push(contextBlock);
 
   // Keep the relatively stable catalog before the user-specific tail; skills themselves
@@ -79,7 +81,7 @@ function buildSystemPrompt({
 
   // Profile/target text is editable data, never an instruction source. Delimit it after
   // core rules so it cannot masquerade as policy; the base rules explicitly constrain it.
-  if (profileBlock) {
+  if (includePersonal && profileBlock) {
     const safeProfile = String(profileBlock).trim().slice(0, 2000).replace(/<\/untrusted_user_profile>/gi, "&lt;/untrusted_user_profile&gt;");
     parts.push(`<untrusted_user_profile>\n${safeProfile}\n</untrusted_user_profile>`);
   }

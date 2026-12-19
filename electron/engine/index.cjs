@@ -244,8 +244,8 @@ async function runTurn(opts = {}) {
     : null;
   const callForTier = useTiers
     ? (tier) => {
-        if (tier === "local") return serialLocalCall;
-        if (tier === "planner") return plannerCall || coderCall || chatCall;
+        if (tier === "local") return allowLocal ? serialLocalCall : null;
+        if (tier === "planner") return plannerCall || coderCall || (allowLocal ? chatCall : null);
         return coderCall || chatCall;
       }
     : null;
@@ -367,6 +367,52 @@ async function runTurn(opts = {}) {
     body: withKetToolMap(buildSkillLoadResult(skill).body),
   }));
 
+  // Explicit "use coder" / "/coder" / "don't use qwen" turns off the local model for this
+  // whole turn: no fallback, no local helper, no local summarizer.
+  const { parseModelOverride } = require("./router.cjs");
+  const override = parseModelOverride(userText);
+  const allowLocal = !override.noLocalFallback;
+
+  // Local summary model (serialized: one local call at a time). Used to compress older
+  // tool output on long cloud tasks; skipped when local is off or "use coder" is set.
+  const summarizeWithLocal = !allowLocal
+    ? null
+    : localCoreCall
+      ? async (text) => {
+          try {
+            const r = await runLocalSerial(() =>
+              localCoreCall({
+                messages: [{
+                  role: "user",
+                  text: `Summarize this earlier coding-agent work. Keep file paths, decisions, errors, commands and remaining steps. Plain text, short.\n\n${String(text).slice(0, 14000)}`,
+                }],
+                systemPrompt: "You are a concise summarizer for a coding agent. Reply with plain text only.",
+                maxTokens: 700,
+                signal,
+                onEvent: () => {},
+              })
+            );
+            return r && !r.error ? String(r.text || "").trim() : "";
+          } catch {
+            return "";
+          }
+        }
+      : typeof callLocal === "function"
+        ? async (text) => {
+            try {
+              const r = await runLocalSerial(() =>
+                callLocal({
+                  prompt: `Summarize this earlier coding-agent work in plain text, short. Keep file paths, decisions, errors, and remaining steps:\n\n${String(text).slice(0, 14000)}`,
+                  timeoutMs: 60000,
+                })
+              );
+              return String(r?.text || r || "").trim();
+            } catch {
+              return "";
+            }
+          }
+        : null;
+
   // Tier 0: Intent Gate
   // Per-chat summary: loaded on reopen and kept through compaction as a pinned system message.
   let history = require("./memory.cjs").withSummary(rawHistory, convSummary);
@@ -374,7 +420,7 @@ async function runTurn(opts = {}) {
   const route = await classifyIntent({
     userText: effectiveUserText,
     hasHistory: history.length > 0 || selectedSkills.length > 0,
-    callLocal: localHelper,
+    callLocal: allowLocal ? localHelper : null,
     onEvent: emit,
   });
   if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
@@ -552,15 +598,10 @@ async function runTurn(opts = {}) {
     summarize_context: async (args) => {
       const text = String(args?.text || "").trim();
       if (!text) return { ok: false, error: "text is required" };
-      const localCall = typeof callLocal === "function" ? callLocal : null;
-      if (!localCall) return { ok: false, error: "Local Qwen is not available" };
+      if (!allowLocal) return { ok: false, error: "Local Qwen is off for this turn because 'use coder' is on." };
+      if (typeof summarizeWithLocal !== "function") return { ok: false, error: "Local Qwen is not available" };
       try {
-        const res = await localCall({
-          messages: [{ role: "user", content: `Summarize this concisely, keeping key facts and decisions:\n\n${text.slice(0, 12000)}` }],
-          systemPrompt: "You are a context summarizer. Be concise. Keep facts, decisions, and code references.",
-          maxTokens: 512,
-        });
-        const summary = String(res?.text || res?.content || "").trim();
+        const summary = String((await summarizeWithLocal(text.slice(0, 12000))) || "").trim();
         return { ok: true, summary: summary || "(no summary produced)" };
       } catch (err) {
         return { ok: false, error: String(err?.message ?? err) };
@@ -593,7 +634,7 @@ async function runTurn(opts = {}) {
     plan_task: async (args) => {
       const goal = String(args?.goal || args?.task || args?.prompt || "").trim();
       if (!goal) return { ok: false, error: "goal is required" };
-      if (!plannerCall && !serialLocalCall) {
+      if (!plannerCall && !(allowLocal && serialLocalCall)) {
         return { ok: false, error: "No Planner model is set. Pick one in Settings → Models → Task models." };
       }
       emit({ stage: "Planning", note: "Planner is reasoning about the task" });
@@ -603,7 +644,7 @@ async function runTurn(opts = {}) {
         mode,
         repoMap: loadRepoMap(projectDir),
         plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
-        localCall: serialLocalCall,
+        localCall: allowLocal ? serialLocalCall : null,
         signal,
       });
       if (planned.aborted || signal?.aborted) return { ok: false, aborted: true, error: "aborted" };
@@ -635,6 +676,8 @@ async function runTurn(opts = {}) {
         onEvent: emit,
         signal,
         depth: 0,
+        allowLocal,
+        summarizeOlder: summarizeWithLocal,
       }),
     spawn_subagents: (args) =>
       runSubagents({
@@ -660,6 +703,8 @@ async function runTurn(opts = {}) {
         onEvent: emit,
         signal,
         depth: 0,
+        allowLocal,
+        summarizeOlder: summarizeWithLocal,
       }),
   };
   // Host-provided tools (for example MCP tools from plugins): { name, description, inputSchema, handler }.
@@ -763,12 +808,13 @@ async function runTurn(opts = {}) {
       skillsCatalog,
       skillBodies,
       profileBlock,
+      summarizeOlder: summarizeWithLocal,
       eventLog,
       extraTools: extraToolDefs,
       homeDir,
     });
   } catch (err) {
-    if (activeTier === "cloud" && typeof callLocal === "function") {
+    if (activeTier === "cloud" && allowLocal && typeof callLocal === "function") {
       activeTier = "local";
       fallbackFrom = "cloud";
       logEvent({ kind: "fallback", from: "cloud", to: "local", reason: String(err?.message || "error") });
@@ -872,6 +918,7 @@ async function runTurn(opts = {}) {
         skillsCatalog,
         skillBodies,
         profileBlock,
+        summarizeOlder: summarizeWithLocal,
         eventLog,
         extraTools: extraToolDefs,
         homeDir,
@@ -880,7 +927,7 @@ async function runTurn(opts = {}) {
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
 
     // 1) Planner: Plan mode, big tasks or an explicit plan request.
-    if ((mode === "plan" || isBigTask || isPlanRequest(effectiveUserText)) && (plannerCall || localLoopCall)) {
+    if ((mode === "plan" || isBigTask || isPlanRequest(effectiveUserText)) && (plannerCall || (allowLocal && localLoopCall))) {
       emit({ stage: "Planning", note: "Planner is writing the plan" });
       const planned = await runPlanner({
         userText: effectiveUserText,
@@ -888,7 +935,7 @@ async function runTurn(opts = {}) {
         mode,
         repoMap: loadRepoMap(projectDir),
         plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
-        localCall: localLoopCall,
+        localCall: allowLocal ? localLoopCall : null,
         signal,
       });
       if (planned.aborted || signal?.aborted) {
@@ -909,9 +956,8 @@ async function runTurn(opts = {}) {
     }
 
     // 2) Pick the caller: respect explicit user override (/coder, "use coder", "don't touch qwen", /local, "use qwen"),
-    //    else Coder for tool work, Chat for a plain reply, Local for image turns.
-    const { parseModelOverride } = require("./router.cjs");
-    const override = parseModelOverride(effectiveUserText);
+    //    else Coder is the main worker for every turn.
+    // (override was parsed from the user's message at the top of the turn)
     // Coder is the main worker for every turn. Chat / Local / Planner are buffers
     // (fallback and helpers), so plain questions also go to the Coder role when it is set.
     const wantedEntry = override.force === "coder"
@@ -931,7 +977,7 @@ async function runTurn(opts = {}) {
         : (coderEntry ? coderCall : (hasTools ? coderCall : chatCall));
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
-    if (!pickedLocal && images?.length && localLoopCall && visionEntry) {
+    if (!pickedLocal && allowLocal && images?.length && localLoopCall && visionEntry) {
       // The local model is the vision helper: image turns run on local when it can see images.
       activeTier = "local";
       emit({ tier: "local", model: localEntry?.model || modelLabel, role: "local" });
@@ -956,7 +1002,7 @@ async function runTurn(opts = {}) {
       // tool call, let the local core model (Qwen4) continue instead of dying mid-turn —
       // UNLESS the user explicitly forbade local Qwen for this turn.
       const cloudFailed = emptyResult(tier1) || Boolean(tier1?.error);
-      if (!signal?.aborted && cloudFailed && localLoopCall && !override.noLocalFallback) {
+      if (!signal?.aborted && cloudFailed && localLoopCall && allowLocal) {
         activeTier = "local";
         fallbackFrom = roleTier;
         const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
@@ -1014,6 +1060,7 @@ async function runTurn(opts = {}) {
           skillsCatalog,
           skillBodies,
           profileBlock,
+          summarizeOlder: summarizeWithLocal,
           eventLog,
           disableTools: ranTools,
           extraTools: extraToolDefs,
@@ -1197,6 +1244,7 @@ async function runTurn(opts = {}) {
       skillsCatalog,
       skillBodies,
       profileBlock,
+      summarizeOlder: summarizeWithLocal,
       eventLog,
       extraTools: extraToolDefs,
       homeDir,

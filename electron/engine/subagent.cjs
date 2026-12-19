@@ -67,6 +67,9 @@ async function runSubagents({
   maxWorkers = MAX_WORKERS,
   // Long tasks: give a worker the same step budget as the parent turn (default MAX_STEPS).
   maxSteps = MAX_STEPS,
+  // False when the user said "use coder" — no local Qwen fallback or summarizer in workers.
+  allowLocal = true,
+  summarizeOlder = null,
 }) {
   if (depth >= 1) {
     return { ok: false, error: "Nested sub-agent spawning is disabled (depth >= 1)" };
@@ -114,12 +117,13 @@ async function runSubagents({
     const agentDef = wantAgent
       ? (Array.isArray(pluginAgents) ? pluginAgents : []).find((a) => a && String(a.name || "").toLowerCase() === wantAgent)
       : null;
-    const helperGoal = `You are Cloud Coder, the main worker. You do the whole task yourself with tools.\nPlanner and Local Qwen are helpers and buffers only: use them when useful, but never wait for them or hand off your work.\nFollow the goal step by step until the task is complete and checked. Do not stop early, do not stop at a plan, and never reply "Stopped.".\nCall tools through the tool interface only. Never print a tool call as JSON text (like {"name":"read_file","arguments":{}}) or output chat-template tokens in your reply.\nDo not just list files. Read them and reason about them.\nIf context gets too long, use summarize_context to compress it.`;
+    const helperGoal = `You are Cloud Coder, the full coder and main worker. You do the whole task yourself with tools: read, edit, run commands, and verify.\nPlanner and Local Qwen are helpers and buffers only. Local Qwen reads images, summarizes, and keeps personal profile/memory (never code) — it is not a second coder. Never wait for a helper or hand off your work.\nFollow the goal step by step until the task is complete and checked. Do not stop early, do not stop at a plan, and never reply "Stopped.".\nCall tools through the tool interface only. Never print a tool call as JSON text (like {"name":"read_file","arguments":{}}) or output chat-template tokens in your reply.\nDo not just list files. Read them and reason about them.\nIf context gets too long, older tool output can be summarized by the local model; use summarize_context when needed.`;
     const systemPromptExtra = [helperGoal, agentDef
       ? `--- Agent role: ${agentDef.name} ---\n${String(agentDef.body || "").slice(0, 4000)}`
       : ""].filter(Boolean).join("\n\n");
     // Cloud worker failed -> the local core model takes over (calls are serialised by the caller).
-    const localFallback = typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
+    // Disabled when the user said "use coder".
+    const localFallback = allowLocal && typeof callFor === "function" && tier !== "local" ? callFor("local") : null;
     const childHandlers = {};
     for (const [name, fn] of Object.entries(customHandlers || {})) {
       if (typeof fn === "function" && !CHILD_EXCLUDED_TOOLS.has(name)) childHandlers[name] = fn;
@@ -153,6 +157,7 @@ async function runSubagents({
         signal,
         depth: depth + 1,
         maxSteps,
+        summarizeOlder: allowLocal ? summarizeOlder : null,
         systemPromptExtra,
         skillsCatalog,
         profileBlock,

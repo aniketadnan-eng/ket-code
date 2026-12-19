@@ -233,13 +233,17 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   // default pool (composer pick + fallback order); `makeCaller([entry])` lets the
   // engine call one role model (Chat, Planner, Coder/Subagent, Local).
   function makeCaller(poolEntries) {
-  return async function callModelWithPool({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, reasoningEffort = "low", onEvent: callEvent } = {}) {
+  return async function callModelWithPool({ messages, systemPrompt, systemPromptCloud, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, reasoningEffort = "low", onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
-    const fullMessages = normalizeMessages(messages, systemPrompt);
+    // Personal profile/memory/persona blocks go to LOCAL models only. A cloud entry gets the
+    // code/project system prompt without them (systemPromptCloud, or a stripped fallback).
+    const { stripPersonalContext } = require("./context-files.cjs");
+    const baseMessages = normalizeMessages(messages, null);
+    const cloudSystemPrompt = systemPromptCloud != null ? String(systemPromptCloud) : stripPersonalContext(systemPrompt || "");
 
     // HARD WIRE GUARD: never send an empty/absent user message to the network.
-    const hasUserText = fullMessages.some(
+    const hasUserText = baseMessages.some(
       (m) => m.role === "user" && (String(m.text ?? "").trim().length > 0 || (m.images?.length ?? 0) > 0)
     );
     if (!hasUserText) {
@@ -254,7 +258,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
     if (configuredPool.length === 0) {
       return { text: "Error: No model is configured — add one under the model picker.", toolCalls: [], error: true };
     }
-    const hasImages = fullMessages.some((m) => (m.images?.length ?? 0) > 0);
+    const hasImages = baseMessages.some((m) => (m.images?.length ?? 0) > 0);
     const pool = hasImages
       ? configuredPool.filter((e) => supportsVision(e, { allowCloudImages }))
       : configuredPool;
@@ -311,14 +315,18 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       };
 
       try {
+        const entrySystem = isLocalEntry(entry) ? String(systemPrompt || "") : cloudSystemPrompt;
+        const entryMessages = entrySystem
+          ? [{ role: "system", text: entrySystem }, ...baseMessages]
+          : baseMessages;
         const res = await providers.completeWithFallback(
           {
             url: entry.url,
             protocol: entry.protocol || "openai",
             model: entry.model,
             apiKey: entry.apiKey || "",
-            messages: fullMessages,
-            system: systemPrompt,
+            messages: entryMessages,
+            system: entrySystem,
             tools: toolDefs,
             maxTokens,
             sampling: { reasoning_effort: reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" } },
