@@ -1049,8 +1049,10 @@ async function runTurnInner(opts) {
 
     // ket-unified PHASE 2: local reviewer reads compact worker diffs at low reasoning (best-effort)
     let swarmReview = null;
+    let swarmReviewFailed = false;
     if (workerOut.some((w) => (w.toolResults ?? []).some((t) => t && t.name === "write_file"))) {
-      try { swarmReview = await runLocalReview(workerOut, { entries, emit, signal }); } catch { /* best-effort */ }
+      try { swarmReview = await runLocalReview(workerOut, { entries, emit, signal }); }
+      catch (e) { swarmReviewFailed = true; emit({ note: `local review failed: ${e.message}` }); }
     }
     if (swarmReview) emit({ stage: "Reviewing", note: revTrunc(swarmReview, 200) });
 
@@ -1077,7 +1079,7 @@ async function runTurnInner(opts) {
     ctx.usage?.record(primaryId);
     const mergedTools = workerOut.flatMap((w) => w.toolResults);
     const receiptTools = [...workerOut.map((w, i) => ({ name: "swarm_worker", args: { target: w.sub?.title || `worker-${i + 1}` }, ok: !w.failed })), ...mergedTools];
-    return { text: synth.text || "Workers finished, but synthesis returned nothing.", toolResults: mergedTools, approvals: [], kind, stopped: false, toolReceipt: summarizeToolReceipts(receiptTools), toolReceipts: compactToolReceipts(receiptTools) };
+    return { text: synth.text || "Workers finished, but synthesis returned nothing.", toolResults: mergedTools, approvals: [], kind, stopped: false, ...(swarmReviewFailed ? { reviewFailed: true } : {}), toolReceipt: summarizeToolReceipts(receiptTools), toolReceipts: compactToolReceipts(receiptTools) };
   }
 
   // --- 4. Tool loop ---
