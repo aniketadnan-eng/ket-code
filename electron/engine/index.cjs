@@ -1230,6 +1230,16 @@ async function runTurn(opts = {}) {
     ctx._memTurns = 0;
     if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
   }
+  // Never end a turn in total silence: if the model returned nothing visible, surface a clear
+  // message so the user can retry instead of staring at an empty bubble.
+  if (!String(tier1?.text || "").trim()) {
+    const hasTools = Array.isArray(tier1?.toolResults) && tier1.toolResults.length > 0;
+    const msg = hasTools
+      ? "The model ran tools but returned no final summary. Please retry or ask 'continue'."
+      : "The model returned an empty reply. Please retry, or check that the selected model (Coder/Chat) is reachable.";
+    tier1 = { ...(tier1 || {}), text: msg };
+    emit({ error: msg });
+  }
   emit({ done: true });
   const finalResult = { ...tier1, tier: activeTier };
   if (fallbackFrom) finalResult.fallbackFrom = fallbackFrom;

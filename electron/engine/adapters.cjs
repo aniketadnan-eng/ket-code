@@ -334,7 +334,9 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
           { signal: sig, timeoutMs: timeoutMs ?? 90000, maxRetries: 0 }
         );
 
-        const text = String(res?.text || res?.content || res?.reply || res?.message?.content || attemptStreamed || "");
+        const rawText = String(res?.text || res?.content || res?.reply || res?.message?.content || attemptStreamed || "");
+        // Treat a bare "keepalive" (or empty) reply as no content so the engine can fall back.
+        const text = /^\s*keepalive\s*$/i.test(rawText) ? "" : rawText;
         const toolCalls = (Array.isArray(res?.toolCalls) ? res.toolCalls : [])
           .map(normalizeToolCall)
           .filter(Boolean);
