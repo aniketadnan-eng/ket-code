@@ -65,6 +65,11 @@ const TOOL_SCHEMAS = {
     properties: {
       action: { type: "string" },
       tasks: { type: "array" },
+      items: { type: "array" },
+      id: { type: "string" },
+      title: { type: "string" },
+      status: { type: "string" },
+      note: { type: "string" },
     },
   },
   memory_profile: {

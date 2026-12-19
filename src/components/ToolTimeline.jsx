@@ -1,42 +1,97 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { buildSteps, planFromTools, toolActivityLabel, totalDurationMs } from "../activity.mjs";
 
-const READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
-const EDIT_TOOLS = new Set(["edit_file", "write_file", "apply_patch"]);
-
-function summarizeTools(tools) {
-  let reads = 0;
-  let edits = 0;
-  let checks = 0;
-  for (const t of tools) {
-    if (READ_TOOLS.has(t.name)) reads += 1;
-    else if (EDIT_TOOLS.has(t.name)) edits += 1;
-    else if (t.name === "run_command") checks += 1;
+/** Small status icon: circle + check when done, animated ring while running, empty circle when pending. */
+export function StatusGlyph({ status }) {
+  if (status === "done" || status === "verified") {
+    return (
+      <span className="ag ag-done" aria-label="done">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 8.4l3 3 5.8-6.8" /></svg>
+      </span>
+    );
   }
-  const parts = [];
-  if (reads) parts.push(`Explored ${reads} file${reads > 1 ? "s" : ""}`);
-  if (edits) parts.push(`${edits} edit${edits > 1 ? "s" : ""}`);
-  if (checks) parts.push(`${checks} check${checks > 1 ? "s" : ""}`);
-  if (!parts.length) parts.push(`${tools.length} tool${tools.length > 1 ? "s" : ""}`);
-  return parts.join(" · ");
+  if (status === "running") return <span className="ag ag-run" aria-label="in progress" />;
+  if (status === "failed") {
+    return (
+      <span className="ag ag-fail" aria-label="failed">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8" /></svg>
+      </span>
+    );
+  }
+  if (status === "paused") return <span className="ag ag-pause" aria-label="paused">❚❚</span>;
+  return <span className="ag ag-pending" aria-label="pending" />;
 }
 
+function useNow(active) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+/** One compact status line: spinner/check + label + live seconds (+ optional trailing chevron). */
+export function ActivityLine({ tool, note, state = "running", trailing = null, className = "" }) {
+  const active = Boolean(tool && (tool.state === "running" || tool.state === "asked"));
+  const now = useNow(active);
+  const startRef = useRef(Date.now());
+  const shown = active ? "running" : state;
+  const label = active
+    ? toolActivityLabel(tool)
+    : (note || (shown === "failed" ? "Failed" : shown === "paused" ? "Paused" : shown === "done" ? "Done" : "Working"));
+  const startedAt = Number(tool?.startedAt) || startRef.current;
+  const secs = active ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  return (
+    <span className={`act-line act-${shown}${className ? ` ${className}` : ""}`}>
+      <StatusGlyph status={shown} />
+      <span className="act-line-label" title={label}>{label}</span>
+      {active ? <span className="act-el">{secs}s</span> : null}
+      {trailing}
+    </span>
+  );
+}
+
+/** Per-message agent activity: short checklist + one live status line (click for details). */
 export function ToolTimeline({ tools = [], renderTool, forceOpen = false }) {
   const [openState, setOpen] = useState(false);
   const open = openState || forceOpen;
   if (!tools.length) return null;
 
-  const hasFail = tools.some((t) => t.state === "done" && t.result?.ok === false);
-  const running = tools.some((t) => t.state === "running");
-  const dotClass = running ? "tt-dot running" : hasFail ? "tt-dot failed" : "tt-dot done";
+  const plan = planFromTools(tools);
+  const steps = buildSteps(tools);
+  const rows = plan.length ? plan : steps;
+  const active = [...tools].reverse().find((t) => t.state === "running" || t.state === "asked") || null;
+  const failed = tools.some((t) => t.state === "denied" || (t.state === "done" && t.result && t.result.ok === false));
+  const running = Boolean(active);
+  const state = running ? "running" : failed ? "failed" : "done";
+  const totalSecs = Math.round(totalDurationMs(tools) / 1000);
+  const single = !plan.length && steps.length === 1 ? steps[0].title : "";
+  const doneNote = failed ? "Finished with errors" : (single || (totalSecs > 0 ? `Done in ${totalSecs}s` : "Done"));
+  const showList = rows.length > 1 || plan.length > 0;
 
   return (
     <div className="tool-timeline">
-      <button type="button" className="tt-head" onClick={() => setOpenState((v) => !v)}>
-        <span className="tt-left">
-          <span className={dotClass} />
-          <span className="tt-sum">{summarizeTools(tools)}</span>
-        </span>
-        <span className="tt-toggle">{open ? "Hide" : "Details"}</span>
+      {showList ? (
+        <div className="act-list">
+          {rows.map((row) => (
+            <div key={row.id} className={`act-row act-${row.status}`}>
+              <StatusGlyph status={row.status} />
+              <span className="act-title" title={row.title}>{row.title}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <button type="button" className={`tt-head act-head act-${state}`} onClick={() => setOpen((v) => !v)} aria-expanded={open} title="Click for tool details">
+        <ActivityLine
+          tool={active}
+          note={doneNote}
+          state={state}
+          className="act-head-line"
+          trailing={<span className={`tt-chev${open ? " open" : ""}`} aria-hidden="true">›</span>}
+        />
       </button>
       {open ? (
         <div className="tt-body">

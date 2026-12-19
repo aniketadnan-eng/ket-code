@@ -1,0 +1,286 @@
+"use strict";
+
+/**
+ * Lean tool definitions for Engine v2 (Tier 1 core loop).
+ * Shape matches what `providers.cjs` expects: { name, description, inputSchema }.
+ * Kept compact (~8 core tools) so free cloud models stay inside their context window.
+ */
+const ENGINE_TOOL_DEFS = [
+  {
+    name: "read_file",
+    description: "Read a text file (UTF-8). Path is relative to the project folder. Optional start_line/end_line (1-based, inclusive).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        start_line: { type: "integer", description: "First line to return (1-based)" },
+        end_line: { type: "integer", description: "Last line to return (1-based, inclusive)" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Surgical edit: replace an exact unique old_string with new_string in an existing file. Fails if old_string is missing or ambiguous; add more context or set replace_all.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        old_string: { type: "string", description: "Exact text to find in the file" },
+        new_string: { type: "string", description: "Replacement text" },
+        replace_all: { type: "boolean", description: "Replace every match instead of requiring a unique match" },
+      },
+      required: ["path", "old_string", "new_string"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Create or overwrite a text file with full content. Parent folders are created.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        content: { type: "string", description: "Full file content" },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "list_dir",
+    description: "List files and folders in a directory of the project.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string", description: "Directory relative to project root (default .)" } },
+    },
+  },
+  {
+    name: "study_repo",
+    description: "Summarise a repository or app folder: file count, sizes, and extension breakdown. Use before comparing with KetCode's own code. Read individual files with read_file.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string", description: "Directory to study" }, max_files: { type: "integer", description: "Max files to list (default 500)" } },
+    },
+  },
+  {
+    name: "grep",
+    description: "Search file contents in the project for a text pattern. Skips node_modules, .git and dist. Returns file, line and text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Text or regex to find (case-insensitive)" },
+        path: { type: "string", description: "Subdirectory to search (default project root)" },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "run_command",
+    description: "Run a shell command in the project folder on Windows (cmd.exe) and return stdout/stderr. Use for checks like `node --check file.js` or `npx vitest run <file>`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Command to run" },
+        cwd: { type: "string", description: "Working directory relative to project root (optional)" },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "task_plan",
+    description: "Record or update the task plan shown in the UI. action: set | update | complete.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "set | update | complete" },
+        tasks: { type: "array", description: "List of { title, status } steps" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "memory_profile",
+    description: "View or edit Ket's shared profile (one file shared by Ket Code, Study, Routine and Talk). action: view | add | update | delete | clear. Use add/update with entry; update/delete also accept index or match. Never store keys, passwords or file contents; ask before saving sensitive personal things.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "view | add | update | delete | clear" },
+        entry: { type: "string", description: "Profile entry text (for add/update)" },
+        index: { type: "integer", description: "0-based entry index (for update/delete)" },
+        match: { type: "string", description: "Text to match an entry (for update/delete)" },
+        confirm_sensitive: { type: "boolean", description: "Set true only after the user agrees to save a sensitive personal entry" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "memory_write",
+    description: "Save a durable fact about the user, their projects or preferences to long-term memory. Never store keys, passwords, tokens or file contents. Ask the user before saving sensitive personal things (health, money, IDs), then call again with confirm_sensitive: true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: { type: "string", description: "Short topic/key" },
+        value: { type: "string", description: "The fact to remember" },
+        confirm_sensitive: { type: "boolean", description: "Set true only after the user agrees to save a sensitive personal fact" },
+      },
+      required: ["key", "value"],
+    },
+  },
+  {
+    name: "memory_read",
+    description: "Read saved long-term facts. Omit key to list all remembered facts.",
+    inputSchema: {
+      type: "object",
+      properties: { key: { type: "string", description: "Optional key to read" } },
+    },
+  },
+  {
+    name: "search_chats",
+    description: "Search the archive of past chats (titles, running summaries and message text). Use it when the user refers to something discussed in an earlier chat. Returns matching chats with short snippets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words to search for in past chats" },
+        limit: { type: "integer", description: "Max results (default 20)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "load_skill",
+    description: "Load the full instructions of a skill by name. Skills are listed in the system prompt under Available Skills. Returns the skill body (capped at ~16k chars) and the helper files in its folder.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Skill name from the Available Skills list" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "web_consult",
+    description: "Tier 2: ask a Frontier Web AI for a surgical fix or second opinion. Include the question and optional file paths + error trace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "Question for the web AI" },
+        service: { type: "string", description: "gemini | chatgpt | zai | deepseek | copilot" },
+        files: { type: "array", description: "File paths to include (optional)" },
+        error_trace: { type: "string", description: "Error output (optional)" },
+      },
+      required: ["question"],
+    },
+  },
+  {
+    name: "plan_task",
+    description: "Ask the Planner model for a numbered step-by-step plan before a complex task. Read-only. Returns { plan }.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "What the plan must achieve" },
+        context: { type: "string", description: "Extra context (optional)" },
+      },
+      required: ["goal"],
+    },
+  },
+  {
+    name: "computer_use",
+    description:
+      "Control the Windows desktop: open apps, write text in them, press keys or click, then read the screen to see the response. Actions: list_windows; open_app {app} (for example \"notepad\" or \"chrome\"); focus_window {pid|window}; type_text {text}; press_key {key} (for example \"Enter\", \"Tab\", \"Ctrl+A\", \"Ctrl+V\"); click {x,y}; wait {ms}; read_text {pid|window} (reads the active window or the window you name); screenshot (saves a PNG and returns its path). Workflow to send a message in an app: open_app, then type_text, then press_key Enter, then wait, then read_text or screenshot to see the reply. pid/window from open_app or list_windows are optional on later calls; omit them to use the active window.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "list_windows | open_app | focus_window | type_text | press_key | click | wait | read_text | screenshot" },
+        app: { type: "string", description: "App name or full exe path for open_app (e.g. notepad, calc, chrome)" },
+        args: { description: "Optional arguments for the app (array of strings or one string)" },
+        window: { type: "string", description: "Window title (or part of it) to target" },
+        pid: { type: "integer", description: "Process id of the target window" },
+        text: { type: "string", description: "Text to type (type_text)" },
+        key: { type: "string", description: "Key or chord for press_key (e.g. Enter, Tab, Escape, Ctrl+A)" },
+        x: { type: "integer", description: "Screen x for click" },
+        y: { type: "integer", description: "Screen y for click" },
+        clicks: { type: "integer", description: "Click count (default 1)" },
+        button: { type: "string", description: "left | right | middle (default left)" },
+        ms: { type: "integer", description: "Milliseconds for wait (default 500)" },
+        wait_ms: { type: "integer", description: "For open_app: how long to wait for the window to appear" },
+        select_all: { type: "boolean", description: "For read_text: select all before reading (default true)" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "spawn_subagents",
+    description: "Run up to 4 child agents on independent sub-tasks in parallel. Each agent has { title, prompt, tier?, agent? } where tier is 'coder' (default: reads/writes code) or 'planner' (planning only), and agent optionally names a plugin/Claude agent role (see Available sub-agent roles).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agents: {
+          type: "array",
+          description: "List of { title, prompt, tier?: 'coder'|'planner' }",
+        },
+      },
+      required: ["agents"],
+    },
+  },
+  {
+    name: "pc_maintenance",
+    description: "SSD & PC maintenance. action=scan (read-only: drive health, TRIM state, free space). action=maintain (enables Storage Sense auto-cleanup, runs an SSD TRIM retrim, cleans temp/crash dumps/recycle bin, returns the health report).",
+    inputSchema: {
+      type: "object",
+      properties: { action: { type: "string", enum: ["scan", "maintain"] } },
+      required: ["action"],
+    },
+  },
+  {
+    name: "clean_laptop",
+    description: "Scan junk (temp files, caches, recycle bin) and optionally clean it. Dry-run by default; apply:true deletes (asks first).",
+    inputSchema: {
+      type: "object",
+      properties: { categories: { type: "array", items: { type: "string" } }, apply: { type: "boolean" } },
+    },
+  },
+  {
+    name: "news_fetch",
+    description: "Fetch dated recent headlines from free Google News RSS and Hacker News Algolia. Returns only items with parseable publication timestamps within the requested window. Use short, non-sensitive queries.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Topic, skill goal, or technology to look up (no private details)." },
+        window_days: { type: "integer", description: "Age limit in days (1-30, default 7)" },
+        limit: { type: "integer", description: "Headlines per source, 1-8 (default 5)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "web_search",
+    description: "Search recent/current public web pages through DuckDuckGo and return up to 8 titles, links, and snippets. Use a short, non-sensitive query; never include secrets or private details.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Short public-web search query (no secrets or private details)." },
+        limit: { type: "integer", description: "Maximum results (1-8; default 5)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "summarize_context",
+    description: "Ask Local Qwen to summarize a block of text or context. Use when context gets too long. Returns a concise summary.",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string", description: "Text or context to summarize" } },
+      required: ["text"],
+    },
+  },
+];
+
+const CHILD_EXCLUDED_TOOLS = new Set(["spawn_subagents", "spawn_subagent", "plan_task"]);
+
+function toolDefsForDepth(depth = 0, extraTools = []) {
+  const base = depth >= 1 ? ENGINE_TOOL_DEFS.filter((t) => !CHILD_EXCLUDED_TOOLS.has(t.name)) : ENGINE_TOOL_DEFS;
+  const extra = (Array.isArray(extraTools) ? extraTools : []).filter((t) => t && t.name && !base.some((b) => b.name === t.name));
+  if (!extra.length) return base;
+  return [...base, ...extra].slice(0, 64);
+}
+
+module.exports = { ENGINE_TOOL_DEFS, toolDefsForDepth, CHILD_EXCLUDED_TOOLS };

@@ -642,10 +642,16 @@ function createToolGateway({
     } else if (toolName === "grep") {
       result = executeGrep(projectDir, resolvedPath || path.resolve(projectDir), args);
     } else if (toolName === "task_plan") {
+      const tasks = Array.isArray(args.tasks) ? args.tasks : (Array.isArray(args.items) ? args.items : []);
       result = {
         ok: true,
         action: args.action,
-        tasks: Array.isArray(args.tasks) ? args.tasks : [],
+        tasks,
+        items: tasks,
+        ...(args.id !== undefined ? { id: args.id } : {}),
+        ...(args.title !== undefined ? { title: args.title } : {}),
+        ...(args.status !== undefined ? { status: args.status } : {}),
+        ...(args.note !== undefined ? { note: args.note } : {}),
       };
     } else if (toolName === "run_command") {
       result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir));

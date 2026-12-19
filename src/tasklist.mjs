@@ -46,14 +46,15 @@ const LEDGER_STEP = { pending: "pending", in_progress: "running", verified: "ver
 const PLAN_STEP = { pending: "pending", in_progress: "running", done: "verified", blocked: "failed" };
 
 function normalizeStep(raw, i, phase) {
-  const status = LEDGER_STEP[raw?.status] ?? PLAN_STEP[raw?.status] ?? "pending";
-  const files = (Array.isArray(raw?.files) ? raw.files : []).map((f) => String(f)).filter(Boolean).slice(0, 12);
+  const src = typeof raw === "string" ? { title: raw } : (raw && typeof raw === "object" ? raw : {});
+  const status = LEDGER_STEP[src.status] ?? PLAN_STEP[src.status] ?? "pending";
+  const files = (Array.isArray(src.files) ? src.files : []).map((f) => String(f)).filter(Boolean).slice(0, 12);
   return {
-    id: String(raw?.id ?? `step${i + 1}`),
-    title: String(raw?.description ?? raw?.title ?? `Step ${i + 1}`).slice(0, 220),
+    id: String(src.id ?? `step${i + 1}`),
+    title: String(src.description ?? src.title ?? `Step ${i + 1}`).slice(0, 220),
     status,
-    phase: String(raw?.phase ?? phase ?? "execute"),
-    note: String(raw?.error ?? raw?.note ?? "").slice(0, 300),
+    phase: String(src.phase ?? phase ?? "execute"),
+    note: String(src.error ?? src.note ?? "").slice(0, 300),
     files,
   };
 }
@@ -91,6 +92,7 @@ export function fromTaskPlan(items, goal = "") {
     status: "running",
     planSource: "chat",
     steps: uniqueIds(items.map((it, i) => normalizeStep(it, i, "execute"))),
+    workers: [],
     note: "",
     at: Date.now(),
   };
@@ -151,9 +153,50 @@ export function applyEvent(state, ev) {
     return { ...state, workers: [...prev, row] };
   }
 
-  if (ev.tool && ev.tool.name === "task_plan" && ev.tool.result && Array.isArray(ev.tool.result.items)) {
-    const plan = fromTaskPlan(ev.tool.result.items, state.goal);
-    return { ...plan, note: state.note, at: state.at };
+  // task_plan tool: set / update / complete / clear (Engine v2 returns `tasks`, older gateway `items`)
+  if (ev.tool && ev.tool.name === "task_plan") {
+    if (ev.tool.state === "running" || ev.tool.state === "asked") return state;
+    const a = ev.tool.args ?? {};
+    const r = ev.tool.result && typeof ev.tool.result === "object" ? ev.tool.result : {};
+    const action = String(a.action ?? r.action ?? "").toLowerCase();
+    const list = Array.isArray(r.tasks) ? r.tasks
+      : Array.isArray(r.items) ? r.items
+        : Array.isArray(a.tasks) ? a.tasks
+          : Array.isArray(a.items) ? a.items : [];
+    if (action === "set" || (!action && list.length)) {
+      if (!list.length) return state;
+      const plan = fromTaskPlan(list, state.goal);
+      return { ...plan, note: state.note, at: state.at, workers: state.workers ?? [] };
+    }
+    if (action === "update") {
+      const id = String(a.id ?? r.id ?? "");
+      const title = String(a.title ?? r.title ?? "");
+      const rawStatus = String(a.status ?? r.status ?? "");
+      const nextStatus = rawStatus ? (LEDGER_STEP[rawStatus] ?? PLAN_STEP[rawStatus] ?? rawStatus) : null;
+      const note = String(a.note ?? r.note ?? "").slice(0, 300);
+      let found = false;
+      const steps = state.steps.map((s) => {
+        if ((id && s.id === id) || (!id && title && s.title === title)) {
+          found = true;
+          return { ...s, ...(nextStatus ? { status: nextStatus } : {}), ...(note ? { note } : {}) };
+        }
+        return s;
+      });
+      const next = !found && (id || title)
+        ? [...steps, normalizeStep({ id: id || `step${steps.length + 1}`, title: title || id, status: rawStatus || "pending" }, steps.length, "execute")]
+        : steps;
+      return { ...state, status: "running", steps: uniqueIds(next), at: Date.now() };
+    }
+    if (action === "complete") {
+      return {
+        ...state,
+        status: "complete",
+        steps: state.steps.map((s) => (s.status === "failed" ? s : { ...s, status: "verified" })),
+        at: Date.now(),
+      };
+    }
+    if (action === "clear") return { ...emptyState(), workers: state.workers ?? [] };
+    return state;
   }
 
   return state;

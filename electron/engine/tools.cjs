@@ -87,12 +87,28 @@ const ENGINE_TOOL_DEFS = [
   },
   {
     name: "task_plan",
-    description: "Record or update the task plan shown in the UI. action: set | update | complete.",
+    description: "Show and update the short task checklist in the UI. action 'set' starts a plan with tasks:[{id,title,status}]; action 'update' changes one step with id (or title) and status: pending | in_progress | done | blocked; action 'complete' marks the plan done.",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", description: "set | update | complete" },
-        tasks: { type: "array", description: "List of { title, status } steps" },
+        tasks: {
+          type: "array",
+          description: "Steps for action 'set' (2-6 short steps)",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              status: { type: "string", description: "pending | in_progress | done | blocked" },
+            },
+            required: ["title"],
+          },
+        },
+        id: { type: "string", description: "Step id for action 'update'" },
+        title: { type: "string", description: "Step title to match for action 'update' (if no id)" },
+        status: { type: "string", description: "New step status for action 'update'" },
+        note: { type: "string", description: "Optional short note for action 'update'" },
       },
       required: ["action"],
     },

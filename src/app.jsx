@@ -108,6 +108,7 @@ export function App() {
   const [tasks, setTasks] = useState(TL.emptyState());
   const [showTasks, setShowTasks] = useState(true);
   const [taskCollapsed, setTaskCollapsed] = useState(false);
+  const [activeTool, setActiveTool] = useState(null);   // current running tool for the docked activity line
   // V5.14.10: compactions in the CURRENT turn (reset when a turn starts)
   const [compacts, setCompacts] = useState({ n: 0, saved: 0, pct: 0 });
   const [recording, setRecording] = useState(false);
@@ -479,6 +480,7 @@ export function App() {
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
     window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(threadMode)).catch(() => {});
     setSessionStream(thread.id, { sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
+    setActiveTool((a) => (a && a.sessionId === thread.id ? null : a));
     setCompacts({ n: 0, saved: 0, pct: 0 });
     const prevOff = offBySessionRef.current.get(thread.id);
     if (prevOff) { try { prevOff(); } catch { /* already off */ } offBySessionRef.current.delete(thread.id); }
@@ -490,7 +492,11 @@ export function App() {
     };
     const off = window.ketcode.chat.onEvent(thread.id, (ev) => {
       if (!isActiveTurn()) return;
-      if (ev.done) { setSessionStream(thread.id, null); setTasks((s2) => TL.settleWorkers(s2)); }
+      if (ev.done) {
+        setSessionStream(thread.id, null);
+        setTasks((s2) => TL.settleWorkers(s2));
+        setActiveTool((a) => (a && a.sessionId === thread.id ? null : a));
+      }
       touchStream((s) => ({ ...s, lastEvAt: Date.now() }));
       if (ev.stage) touchStream((s) => ({ ...s, stage: ev.stage, note: ev.note ?? s.note }));
       if (ev.skill) touchStream((s) => ({ ...s, skill: ev.skill }));
@@ -535,13 +541,21 @@ export function App() {
       if (ev.reasoning) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, think: (m.think ?? "") + ev.reasoning } : m)), liveThread);
       if (ev.media) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, media: [...(m.media ?? []), ...ev.media] } : m)), liveThread);
       if (ev.autonomous || ev.subagent || (ev.tool && ev.tool.name === "task_plan")) setTasks((s2) => TL.applyEvent(s2, ev));
-      if (ev.tool) patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
-        if (i !== msgs.length - 1) return mm;
-        const tools = mm.tools ?? [];
-        const j = tools.findIndex((t) => t.id === ev.tool.id || (t.name === ev.tool.name && t.state === "asked" && ev.tool.state !== "asked"));
-        const next = j >= 0 ? tools.map((t, k) => (k === j ? { ...t, ...ev.tool } : t)) : [...tools, ev.tool];
-        return { ...mm, tools: next };
-      }), liveThread);
+      if (ev.tool) {
+        const te = ev.tool;
+        const isLive = te.state === "running" || te.state === "asked";
+        if (isLive) setActiveTool({ ...te, sessionId: thread.id, startedAt: te.startedAt ?? Date.now() });
+        else setActiveTool((cur) => (cur && cur.sessionId === thread.id && (cur.id === te.id || cur.name === te.name) ? null : cur));
+        const patch = isLive ? { ...te, startedAt: te.startedAt ?? Date.now() } : te;
+        patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
+          if (i !== msgs.length - 1) return mm;
+          const tools = mm.tools ?? [];
+          const j = tools.findIndex((t) => t.id === patch.id || (t.name === patch.name && t.state === "asked" && patch.state !== "asked"));
+          const merged = j >= 0 ? { ...tools[j], ...patch } : patch;
+          const next = j >= 0 ? tools.map((t, k) => (k === j ? merged : t)) : [...tools, merged];
+          return { ...mm, tools: next };
+        }), liveThread);
+      }
       if (ev.tier) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, tier: typeof ev.tier === "string" ? { id: ev.tier, model: ev.model } : ev.tier } : m)), liveThread);
       if (ev.diff) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, diff: ev.diff } : m)), liveThread);
       if (ev.error) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, error: ev.error } : m)), liveThread);
@@ -621,6 +635,7 @@ export function App() {
       flushBatcherFor(sid);
       await window.ketcode.chat.stop(sid);
       patchMsg(sid, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
+      setActiveTool((a) => (a && a.sessionId === sid ? null : a));
       const live = liveRef.current.get(sid);
       if (live) window.ketcode.sessions.save({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs, allowCloudImages: live.allowCloudImages }).then(() => refreshSessions(live.mode ?? mode)).catch(() => {});
       turnBySessionRef.current.delete(sid);
@@ -915,6 +930,7 @@ export function App() {
                 {mode === 0 && showTasks && !TL.isEmpty(tasks) ? (
                   <TaskList
                     state={tasks}
+                    activity={activeTool && activeTool.sessionId === cur?.id ? activeTool : null}
                     running={Boolean(stream) || Boolean(orch && orch.status === "running")}
                     collapsed={taskCollapsed}
                     onPause={pauseTask}
@@ -1150,7 +1166,7 @@ export function LiveThink({ stream }) {
         {stream?.skill ? <span className="skill-chip" title="Active skill for this turn">skill: {stream.skill}</span> : null}
         <span className="el">{Math.round((Date.now() - (stream?.t0 ?? Date.now())) / 1000)}s</span>
       </div>
-      {stream?.note ? <div className="steps">{stream.note}</div> : null}
+      {stream?.note ? <div className="steps" title={stream.note}>{String(stream.note).split("\n")[0].slice(0, 160)}</div> : null}
     </div>
   );
 }
