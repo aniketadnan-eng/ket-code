@@ -1,0 +1,6 @@
+
+userData=C:\Users\Aniket\AppData\Roaming\KetCode
+PASS local entry=qwen model=swift-qwen4-35b-a3b-gsq-rco-iq3_xxs url=http://127.0.0.1:8080/v1 latency=4284ms details=reply=ok tool-roundtrip=ok
+PASS cloud entry=coder model=qwen/qwen3.8-27b url=http://localhost:20128/v1 latency=1468ms details=reply=ok tool-roundtrip=ok
+PASS web service=Gemini (web) latency=50626ms details=answer=ok
+PASS image entry=qwen model=swift-qwen4-35b-a3b-gsq-rco-iq3_xxs url=http://127.0.0.1:8080/v1 latency=1561ms details=image=ok

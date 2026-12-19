@@ -126,7 +126,6 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             </div>
           ))}
         </nav>
-        <button className="btn set-close" onClick={onClose}>Close</button>
       </aside>
       <div className="set-main">
         <div className="set-main-head">
@@ -143,8 +142,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Agent" && settings && (
         <div className="card">
           <h3>Turn time limit</h3>
-          <div className="meta" style={{ marginBottom: 10 }}>How long ONE chat turn may run. Unlimited by default — a long task is never cut off mid-way. The step budget, the 40 model-call cap and the loop breakers still stop a turn that is stuck.</div>
-          <Row label="Limit" hint="0 = Unlimited — the turn still stops on the step budget, the 40 model-call cap and the loop breakers. Compaction only makes the context smaller; it does not stop a turn.">
+          <Row label="Limit" hint="0 = unlimited; loop breakers still stop stuck turns.">
             <select
               value={TURN_PRESETS.some((p) => p.ms === (settings.pipeline?.turnTimeoutMs ?? 0)) ? (settings.pipeline?.turnTimeoutMs ?? 0) : "custom"}
               onChange={(e) => { if (e.target.value !== "custom") patchKey("pipeline.turnTimeoutMs", Number(e.target.value)); }}
@@ -153,44 +151,49 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
               <option value="custom">Custom ({msToMinutes(settings.pipeline?.turnTimeoutMs)} min)</option>
             </select>
           </Row>
-          <Row label="Custom minutes" hint="0 = unlimited · 1 to 1440 minutes">
-            <input type="number" min={0} max={1440}
-              value={limitMin ?? msToMinutes(settings.pipeline?.turnTimeoutMs)}
-              onChange={(e) => setLimitMin(e.target.value)}
-              onBlur={() => {
-                const raw = limitMin;
-                setLimitMin(null);
-                const v = Number(raw);
-                if (raw !== null && raw !== "" && Number.isFinite(v) && v >= 0) patchKey("pipeline.turnTimeoutMs", minutesToMs(v));
-              }} />
-          </Row>
+          <details className="adv">
+            <summary>Custom minutes</summary>
+            <Row label="Minutes" hint="0 = unlimited · 1–1440">
+              <input type="number" min={0} max={1440}
+                value={limitMin ?? msToMinutes(settings.pipeline?.turnTimeoutMs)}
+                onChange={(e) => setLimitMin(e.target.value)}
+                onBlur={() => {
+                  const raw = limitMin;
+                  setLimitMin(null);
+                  const v = Number(raw);
+                  if (raw !== null && raw !== "" && Number.isFinite(v) && v >= 0) patchKey("pipeline.turnTimeoutMs", minutesToMs(v));
+                }} />
+            </Row>
+          </details>
         </div>
       )}
 
       {page === "Agent" && settings && (
         <div className="card">
           <h3>Skills</h3>
-          <div className="meta" style={{ marginBottom: 10 }}>Hermes-style SKILL.md instruction packs. Personal skills live in the skills folder; workspace skills in &lt;project&gt;/.ketcode/skills override them. Skills are instructions only — they never change code or permissions.</div>
-          <Row label="Enable skills" hint="Show the skill catalog and allow load_skill and /skill-name">
+          <Row label="Enable skills" hint="Allow /skill-name and load_skill">
             <Switch on={settings.skills?.enabled !== false} onChange={(v) => patchKey("skills.enabled", v)} />
           </Row>
-          <Row label="Auto-load by keywords" hint="Load up to 2 skills when your message matches their keywords. Off = only /skill-name or load_skill.">
+          <Row label="Auto-load by keywords" hint="Load up to 2 matching skills per turn">
             <Switch on={settings.skills?.autoLoad !== false} onChange={(v) => patchKey("skills.autoLoad", v)} />
           </Row>
-          <Row label="Skills folder" hint="Empty = ~/.ketcode/skills">
-            <input type="text" defaultValue={settings.skills?.directory ?? ""} style={{ minWidth: 260 }}
-              onBlur={(e) => { if ((e.target.value ?? "") !== (settings.skills?.directory ?? "")) patchKey("skills.directory", e.target.value.trim()); }} />
-          </Row>
-          {skillsList.length === 0 ? <div className="meta">No skills loaded.</div> : (
-            <div className="snap-list">
-              {skillsList.map((sk) => (
-                <div key={sk.name} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
-                  <span className="nm">/{sk.name}</span>
-                  <span className="meta" style={{ flex: 1 }}>{sk.description}{sk.category ? ` · ${sk.category}` : ""}{sk.source === "workspace" ? " · workspace" : ""}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          <details className="adv">
+            <summary>Folder &amp; loaded skills ({skillsList.length})</summary>
+            <Row label="Skills folder" hint="Empty = ~/.ketcode/skills">
+              <input type="text" defaultValue={settings.skills?.directory ?? ""} style={{ minWidth: 260 }}
+                onBlur={(e) => { if ((e.target.value ?? "") !== (settings.skills?.directory ?? "")) patchKey("skills.directory", e.target.value.trim()); }} />
+            </Row>
+            {skillsList.length === 0 ? <div className="meta">No skills loaded.</div> : (
+              <div className="snap-list">
+                {skillsList.map((sk) => (
+                  <div key={sk.name} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
+                    <span className="nm">/{sk.name}</span>
+                    <span className="meta" style={{ flex: 1 }}>{sk.description}{sk.category ? ` · ${sk.category}` : ""}{sk.source === "workspace" ? " · workspace" : ""}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </details>
         </div>
       )}
 
@@ -209,14 +212,17 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
           </div>
           <div className="card">
             <h3>Away rule (Guardian)</h3>
-            <Row label="Put the laptop to sleep when away" hint="uses your routine: class soon, tasks today"><Switch on={settings.away.enabled} onChange={(v) => patch({ away: { enabled: v } })} /></Row>
+            <Row label="Put the laptop to sleep when away" hint="Uses your routine schedule"><Switch on={settings.away.enabled} onChange={(v) => patch({ away: { enabled: v } })} /></Row>
             <Row label="Idle minutes before acting"><input type="number" value={settings.away.idleMin} onChange={(e) => patchKey("away.idleMin", Number(e.target.value))} /></Row>
-            <Row label="Sleep when a class starts within (min)"><input type="number" value={settings.away.soonMin} onChange={(e) => patchKey("away.soonMin", Number(e.target.value))} /></Row>
-            <Row label="Match: class active now"><Switch on={settings.away.when.classActive} onChange={(v) => patchKey("away.when.classActive", v)} /></Row>
-            <Row label="Match: class starts soon"><Switch on={settings.away.when.classSoon} onChange={(v) => patchKey("away.when.classSoon", v)} /></Row>
-            <Row label="Match: any tasks left today"><Switch on={settings.away.when.anythingToday} onChange={(v) => patchKey("away.when.anythingToday", v)} /></Row>
-            <Row label="Match: always (no routine needed)"><Switch on={settings.away.when.always} onChange={(v) => patchKey("away.when.always", v)} /></Row>
-            <Row label="Sleep countdown (seconds)" hint="the on-screen card with Cancel"><input type="number" value={settings.away.countdownSec} onChange={(e) => patchKey("away.countdownSec", Number(e.target.value))} /></Row>
+            <details className="adv">
+              <summary>Trigger rules &amp; countdown</summary>
+              <Row label="Sleep when a class starts within (min)"><input type="number" value={settings.away.soonMin} onChange={(e) => patchKey("away.soonMin", Number(e.target.value))} /></Row>
+              <Row label="Match: class active now"><Switch on={settings.away.when.classActive} onChange={(v) => patchKey("away.when.classActive", v)} /></Row>
+              <Row label="Match: class starts soon"><Switch on={settings.away.when.classSoon} onChange={(v) => patchKey("away.when.classSoon", v)} /></Row>
+              <Row label="Match: any tasks left today"><Switch on={settings.away.when.anythingToday} onChange={(v) => patchKey("away.when.anythingToday", v)} /></Row>
+              <Row label="Match: always (no routine needed)"><Switch on={settings.away.when.always} onChange={(v) => patchKey("away.when.always", v)} /></Row>
+              <Row label="Sleep countdown (seconds)" hint="Cancelable on-screen card"><input type="number" value={settings.away.countdownSec} onChange={(e) => patchKey("away.countdownSec", Number(e.target.value))} /></Row>
+            </details>
           </div>
           <div className="card">
             <h3>Auto-clean (weekly)</h3>
@@ -232,17 +238,20 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Alerts" && settings && (
         <div className="card">
           <h3>Alerts & notifications</h3>
-          <Row label="Lead-time alerts (minutes before)" hint="comma separated; 0 = at the time"><input type="text" value={settings.alerts.leadMinutes.join(", ")} onChange={(e) => patchKey("alerts.leadMinutes", e.target.value.split(",").map((x) => Number(x.trim())).filter(Number.isFinite))} /></Row>
+          <Row label="Lead-time alerts (min before)" hint="Comma separated; 0 = at the time"><input type="text" value={settings.alerts.leadMinutes.join(", ")} onChange={(e) => patchKey("alerts.leadMinutes", e.target.value.split(",").map((x) => Number(x.trim())).filter(Number.isFinite))} /></Row>
           <Row label="Sound"><Switch on={settings.alerts.sound} onChange={(v) => patchKey("alerts.sound", v)} /></Row>
           <Row label="Windows toast too"><Switch on={settings.alerts.toast} onChange={(v) => patchKey("alerts.toast", v)} /></Row>
-          <Row label="Nag on overdue tasks" hint="every N minutes, up to N times"><Switch on={settings.alerts.nagOverdue} onChange={(v) => patchKey("alerts.nagOverdue", v)} /></Row>
-          <Row label="Nag every (minutes)"><input type="number" value={settings.alerts.nagEveryMin} onChange={(e) => patchKey("alerts.nagEveryMin", Number(e.target.value))} /></Row>
-          <Row label="Nag max times"><input type="number" value={settings.alerts.nagMax} onChange={(e) => patchKey("alerts.nagMax", Number(e.target.value))} /></Row>
-          <Row label="Strict cards" hint="alerts stay on screen until answered"><Switch on={settings.alerts.strict} onChange={(v) => patchKey("alerts.strict", v)} /></Row>
-          <Row label="Welcome-back summary" hint="missed alerts shown when you return"><Switch on={settings.alerts.welcomeBack} onChange={(v) => patchKey("alerts.welcomeBack", v)} /></Row>
-          <Row label="Power countdown (seconds)"><input type="number" value={settings.power.countdownSec} onChange={(e) => patchKey("power.countdownSec", Number(e.target.value))} /></Row>
-          <Row label="Max notifications per minute" hint="One queue rate-limits every card; strict task cards bypass it"><input type="number" min={1} max={30} value={settings.notifications.maxPerMin} onChange={(e) => patchKey("notifications.maxPerMin", Number(e.target.value))} /></Row>
-          <Row label="Duplicate window (seconds)" hint="identical cards inside this window are held back and summarised"><input type="number" min={5} max={600} value={settings.notifications.dedupeSec} onChange={(e) => patchKey("notifications.dedupeSec", Number(e.target.value))} /></Row>
+          <Row label="Strict cards" hint="Stay on screen until answered"><Switch on={settings.alerts.strict} onChange={(v) => patchKey("alerts.strict", v)} /></Row>
+          <details className="adv">
+            <summary>Advanced timing &amp; limits</summary>
+            <Row label="Nag on overdue tasks"><Switch on={settings.alerts.nagOverdue} onChange={(v) => patchKey("alerts.nagOverdue", v)} /></Row>
+            <Row label="Nag every (minutes)"><input type="number" value={settings.alerts.nagEveryMin} onChange={(e) => patchKey("alerts.nagEveryMin", Number(e.target.value))} /></Row>
+            <Row label="Nag max times"><input type="number" value={settings.alerts.nagMax} onChange={(e) => patchKey("alerts.nagMax", Number(e.target.value))} /></Row>
+            <Row label="Welcome-back summary" hint="Missed alerts shown when you return"><Switch on={settings.alerts.welcomeBack} onChange={(v) => patchKey("alerts.welcomeBack", v)} /></Row>
+            <Row label="Power countdown (seconds)"><input type="number" value={settings.power.countdownSec} onChange={(e) => patchKey("power.countdownSec", Number(e.target.value))} /></Row>
+            <Row label="Max notifications per minute" hint="Strict task cards bypass this limit"><input type="number" min={1} max={30} value={settings.notifications.maxPerMin} onChange={(e) => patchKey("notifications.maxPerMin", Number(e.target.value))} /></Row>
+            <Row label="Duplicate window (seconds)"><input type="number" min={5} max={600} value={settings.notifications.dedupeSec} onChange={(e) => patchKey("notifications.dedupeSec", Number(e.target.value))} /></Row>
+          </details>
         </div>
       )}
 
@@ -341,14 +350,17 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             }}>Snapshot</button>
           </Row>
           {snapshots.length > 0 && (
-            <div className="snap-list">
-              {snapshots.slice(0, 5).map((s) => (
-                <div key={s.id} className="snap-row">
-                  <span>{s.label}</span>
-                  <span className="meta">{new Date(s.at).toLocaleString()} · {s.files} files</span>
-                </div>
-              ))}
-            </div>
+            <details className="adv">
+              <summary>Recent snapshots ({snapshots.length})</summary>
+              <div className="snap-list">
+                {snapshots.slice(0, 5).map((s) => (
+                  <div key={s.id} className="snap-row">
+                    <span>{s.label}</span>
+                    <span className="meta">{new Date(s.at).toLocaleString()} · {s.files} files</span>
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
         </div>
         <div className="card">
@@ -374,25 +386,28 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             }}>Apply {selfReviewId ? selfReviewId : ""}</button>
           </Row>
           {selfReviewInfo && <div className="meta" data-testid="selfReviewInfo" style={{ whiteSpace: "pre-wrap" }}>{selfReviewInfo}</div>}
-          <Row label="Nightly suggestion notes" hint="Short notes from the nightly review (3 AM). Ket never edits code here — delete a note when you are done.">
-            <button className="btn" onClick={() => window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []))}>Refresh</button>
-          </Row>
-          {selfReviewNotes.length > 0 ? (
-            <div className="snap-list">
-              {selfReviewNotes.map((n) => (
-                <div key={n.id} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
-                  <div style={{ flex: 1, whiteSpace: "pre-wrap" }}>
-                    <div className="meta">{new Date(n.at).toLocaleString()}{n.service ? ` · ${n.service}` : ""}</div>
-                    <div>{n.text}</div>
+          <details className="adv">
+            <summary>Nightly suggestion notes ({selfReviewNotes.length})</summary>
+            <Row label="Refresh notes" hint="Short notes from the 3 AM review (read-only).">
+              <button className="btn" onClick={() => window.ketcode.selfreview?.notes?.().then((n) => setSelfReviewNotes(Array.isArray(n) ? n : []))}>Refresh</button>
+            </Row>
+            {selfReviewNotes.length > 0 ? (
+              <div className="snap-list">
+                {selfReviewNotes.map((n) => (
+                  <div key={n.id} className="snap-row" style={{ alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ flex: 1, whiteSpace: "pre-wrap" }}>
+                      <div className="meta">{new Date(n.at).toLocaleString()}{n.service ? ` · ${n.service}` : ""}</div>
+                      <div>{n.text}</div>
+                    </div>
+                    <button className="btn" onClick={async () => {
+                      const r = await window.ketcode.selfreview.deleteNote(n.id);
+                      if (r?.ok) setSelfReviewNotes((list) => list.filter((x) => x.id !== n.id));
+                    }}>Delete</button>
                   </div>
-                  <button className="btn" onClick={async () => {
-                    const r = await window.ketcode.selfreview.deleteNote(n.id);
-                    if (r?.ok) setSelfReviewNotes((list) => list.filter((x) => x.id !== n.id));
-                  }}>Delete</button>
-                </div>
-              ))}
-            </div>
-          ) : <div className="meta" style={{ marginTop: 8 }}>No nightly notes yet.</div>}
+                ))}
+              </div>
+            ) : <div className="meta" style={{ marginTop: 8 }}>No nightly notes yet.</div>}
+          </details>
         </div>
         <div className="card">
           <h3>Data (all local)</h3>
@@ -424,15 +439,18 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({}); if (r.ok) { setProfile(r); setProfileDraft(""); toast?.("Profile cleared"); } }}>Clear profile</button>
           </div>
           {profile?.entries?.length ? (
-            <div style={{ marginTop: 10 }}>
-              {profile.entries.map((entry, i) => (
-                <div key={i} className="setrow">
-                  <div className="lbl">{entry}</div>
-                  <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({ index: i }); if (r.ok) { setProfile(r); setProfileDraft(r.text ?? ""); } }}>Delete</button>
-                </div>
-              ))}
-            </div>
-          ) : <div className="meta" style={{ marginTop: 8 }}>No profile entries yet.</div>}
+            <details className="adv">
+              <summary>Manage entries ({profile.entries.length})</summary>
+              <div style={{ marginTop: 8 }}>
+                {profile.entries.map((entry, i) => (
+                  <div key={i} className="setrow">
+                    <div className="lbl">{entry}</div>
+                    <button className="btn" onClick={async () => { const r = await window.ketcode.memory.profileDelete({ index: i }); if (r.ok) { setProfile(r); setProfileDraft(r.text ?? ""); } }}>Delete</button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
         </div>
         <div className="card">
           <h3>Long-term memory</h3>
