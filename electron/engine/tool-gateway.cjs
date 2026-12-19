@@ -649,11 +649,20 @@ function createToolGateway({
       };
     } else if (toolName === "run_command") {
       result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir));
+    } else if (toolName === "news_fetch") {
+      result = await require("../news-fetch.cjs").fetchNews(args.query, {
+        windowDays: args.window_days,
+        limit: args.limit,
+      });
+    } else if (toolName === "web_search") {
+      result = await require("../ddg-search.cjs").searchDuckDuckGo(args.query, {
+        limit: args.limit,
+      });
     } else {
       const available = [
         "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "run_command",
         "task_plan", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
-        "web_consult", "plan_task", "computer_use", "spawn_subagents", "pc_maintenance", "clean_laptop", "summarize_context",
+        "web_consult", "news_fetch", "web_search", "plan_task", "computer_use", "spawn_subagents", "pc_maintenance", "clean_laptop", "summarize_context",
         ...Object.keys(customHandlers || {}),
       ];
       result = { ok: false, error: `Unknown tool: ${toolName}. Use one of: ${[...new Set(available)].join(", ")}` };

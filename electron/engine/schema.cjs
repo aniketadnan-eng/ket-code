@@ -110,6 +110,21 @@ const TOOL_SCHEMAS = {
       error_trace: { type: "string" },
     },
   },
+  news_fetch: {
+    required: ["query"],
+    properties: {
+      query: { type: "string" },
+      window_days: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
+  web_search: {
+    required: ["query"],
+    properties: {
+      query: { type: "string" },
+      limit: { type: "integer" },
+    },
+  },
   plan_task: {
     required: ["goal"],
     properties: {
