@@ -252,6 +252,13 @@ export function isBig(state) {
   return steps >= 2 || workers > 0;
 }
 
+/** One gate for the docked card and the old orchestrator strip: the card shows (and the
+ *  strip hides) only in Chat mode, when the user wants tasks, and only for a big task.
+ *  Both must use this so a plan can never be hidden in every mode. */
+export function shouldShowCard(state, { showTasks = false, inChat = false } = {}) {
+  return Boolean(inChat) && Boolean(showTasks) && isBig(state) && !isEmpty(state);
+}
+
 /** A turn ended: no worker is running any more. */
 export function settleWorkers(state) {
   const list = state.workers ?? [];

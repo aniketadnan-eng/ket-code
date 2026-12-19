@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   emptyState, fromLedger, fromTaskPlan, applyEvent, progress, groups, glyph,
-  statusLabel, canResume, isEmpty, workers, parseCompaction,
+  statusLabel, canResume, isEmpty, isBig, shouldShowCard, workers, parseCompaction,
   TURN_PRESETS, msToMinutes, minutesToMs, hydrate, settleWorkers,
 } from "../src/tasklist.mjs";
 
@@ -274,7 +274,28 @@ describe("V8 fixes (5.14.11): the card in the real app", () => {
     expect(css).toContain(".taskcard.docked{width:min(784px,100%)");
     const app = readSrc("src/app.jsx");
     expect(app.indexOf("<TaskList")).toBeLessThan(app.indexOf('<div className="composer">'));
-    // the old orchestrator strip is hidden while the card shows the same plan (no double plan)
-    expect(app).toContain("orch && !(showTasks && !TL.isEmpty(tasks))");
+  });
+
+  it("the card shows only for a big task in chat, and the strip hides by the same gate", () => {
+    const small = fromTaskPlan([{ id: 1, title: "one", status: "done" }], "g");
+    const big = fromTaskPlan([
+      { id: 1, title: "a", status: "done" },
+      { id: 2, title: "b", status: "pending" },
+    ], "g");
+    const opts = (showTasks, inChat) => ({ showTasks, inChat });
+    expect(isBig(small)).toBe(false);
+    expect(isBig(big)).toBe(true);
+    expect(shouldShowCard(big, opts(true, true))).toBe(true);
+    expect(shouldShowCard(big, opts(false, true))).toBe(false);
+    expect(shouldShowCard(big, opts(true, false))).toBe(false);
+    expect(shouldShowCard(small, opts(true, true))).toBe(false);
+    expect(shouldShowCard(emptyState(), opts(true, true))).toBe(false);
+    // app.jsx wires BOTH the card and the strip to that one gate (no double plan,
+    // and no plan hidden in every mode)
+    const app = readSrc("src/app.jsx");
+    const gate = "TL.shouldShowCard(tasks, { showTasks, inChat: mode === 0 })";
+    expect(app).toContain(`{${gate} ? (`);
+    expect(app).toMatch(/<TaskList/);
+    expect(app).toContain(`orch && !${gate}`);
   });
 });

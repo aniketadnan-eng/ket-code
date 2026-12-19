@@ -935,7 +935,7 @@ export function App() {
                 onDragLeave={(e) => e.currentTarget.classList.remove("dropzone")}
                 onDrop={(e) => { e.preventDefault(); e.currentTarget.classList.remove("dropzone"); addFiles([...(e.dataTransfer?.files ?? [])]); }}
               >
-                {mode === 0 && showTasks && TL.isBig(tasks) && !TL.isEmpty(tasks) ? (
+                {TL.shouldShowCard(tasks, { showTasks, inChat: mode === 0 }) ? (
                   <TaskList
                     state={tasks}
                     activity={activeTool && activeTool.sessionId === cur?.id ? activeTool : null}
@@ -949,7 +949,7 @@ export function App() {
                   />
                 ) : null}
                 <div className="composer">
-                  {orch && !(showTasks && TL.isBig(tasks) && !TL.isEmpty(tasks)) ? (
+                  {orch && !TL.shouldShowCard(tasks, { showTasks, inChat: mode === 0 }) ? (
                     <div className="orch-strip" id="orchStrip">
                       <div className="orch-head">
                         <span className={`orch-stage${orch.status === "running" ? " live" : ""}`}>{orch.stage || "idle"}</span>
