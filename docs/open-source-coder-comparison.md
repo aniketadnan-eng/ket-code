@@ -151,7 +151,7 @@ Generated: 2026-12-19 | Ket Code V5.14.13
 
 | Tool | Framework | Test count | Approach |
 |------|-----------|-----------|----------|
-| **Ket Code** | Vitest | 56 files / 613+ tests | Unit + integration + engine e2e + selftest + smoke |
+| **Ket Code** | Vitest | 135 files / 1203 tests | Unit + integration + engine e2e + selftest + smoke |
 | **Aider** | pytest | ~500+ tests | Unit + integration + real LLM calls in CI |
 | **Cline** | Jest + Playwright | ~200+ tests | Unit + e2e VS Code extension tests |
 | **Roo Code** | Jest + Playwright | ~250+ tests | Same as Cline + mode-specific tests |
