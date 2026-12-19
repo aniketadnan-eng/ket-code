@@ -1,5 +1,5 @@
 /* KetCode design tokens — warm dark, Claude-inspired.
-   Warm charcoal canvas, deep stone sidebar, terracotta accent, soft hairline borders.
+   Warm charcoal canvas, deep stone sidebar, modern blue accent, soft hairline borders.
    Every name is unchanged, so all views (Code, Study, Talk, Routine) pick it up. */
 :root{
   --bg-sidebar:#181817;      /* left sidebar: deep stone */
@@ -13,9 +13,9 @@
   --text:#f5f3ee;            /* warm off-white ink */
   --text-dim:#b7b3a8;
   --text-faint:#8a867c;
-  --blue:#d97757;            /* accent: terracotta (Send, focus, active, links) */
-  --blue-press:#c4633f;
-  --accent-soft:rgba(217,119,87,.14);
+  --blue:#3b82f6;            /* accent: modern blue (Send, focus, active, links) */
+  --blue-press:#2563eb;
+  --accent-soft:rgba(59,130,246,.16);
   --teal:#8fb8a0;            /* success: done states, local */
   --teal-deep:#4e8c6d;
   --teal-card:#1f2a24;       /* success / proposal card bg */
@@ -39,7 +39,7 @@
   --rt-text:#f5f3ee;
   --rt-dim:#b7b3a8;
   --rt-faint:#8a867c;
-  --rt-accent:#d97757;
+  --rt-accent:#3b82f6;
   --rt-done:#8fb8a0;
   --rt-fail:#e07a70;
   --rt-warn:#c49a52;

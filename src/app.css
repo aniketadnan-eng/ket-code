@@ -662,7 +662,7 @@ details{margin:6px 0 14px;color:var(--text-dim)}details summary{cursor:pointer;f
 @media (max-width:980px){.taskcard.docked{max-height:160px}}
 
 /* =====================================================================
-   V5.14.13 — CLAUDE-INSPIRED DARK LOOK (warm black, stone panels, terracotta accent)
+   V5.14.13 — CLAUDE-INSPIRED DARK LOOK (warm black, stone panels, modern blue accent)
    Dark stays. Appended overrides only; earlier layout rules stay as they are.
    ===================================================================== */
 :root{color-scheme:dark}
@@ -708,7 +708,7 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 .me{align-self:flex-end;background:#30302e;border:1px solid #3b3a37;padding:10px 15px;border-radius:16px 16px 4px 16px;max-width:78%;line-height:1.55}
 .bot{max-width:100%;padding:0 2px;line-height:1.62}
 
-/* composer: rounded dark card, soft shadow, terracotta send */
+/* composer: rounded dark card, soft shadow, blue send */
 .composer-wrap{border-top:1px solid var(--line);background:var(--bg-main);padding:14px 24px 18px}
 .composer{background:#2a2927;border:1px solid #3e3d39;border-radius:18px;padding:11px 12px 10px;box-shadow:0 2px 12px rgba(0,0,0,.28)}
 .composer:focus-within{border-color:#56534c;box-shadow:0 4px 18px rgba(0,0,0,.36)}
@@ -778,7 +778,7 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 .sacard .sa-dot{background:#55534e}
 .thinkblock{border-left-color:#44423d}
 .thinkblock summary{color:var(--text-faint)}
-.appr{background:#2a2320;border-color:#5a4036;border-radius:12px}
+.appr{background:#1e2530;border-color:#3a4a63;border-radius:12px}
 .appr .t{color:var(--text-dim)}
 .appr .tool{color:#e3947a}
 .appr pre{background:#171614;border-color:var(--line);color:var(--text)}
@@ -792,7 +792,7 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 /* ---- task card / orchestrator strip ---- */
 .taskcard{background:#262523;border-color:var(--line)}
 .tl-badge{border-color:var(--line);color:var(--text-dim);background:#1f1e1d}
-.tl-b-running{color:#e3947a;border-color:#5a4036;background:#2a2320}
+.tl-b-running{color:#7ab0f0;border-color:#3a4a63;background:#1e2530}
 .tl-b-complete{color:var(--teal);border-color:#3c4a41;background:#1f2a24}
 .tl-bar{background:#1f1e1d}
 .tl-worker{background:#1f1e1d;border-color:var(--line)}
@@ -927,8 +927,8 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 #projectBtn{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:220px;padding:0 11px !important;border:1px solid var(--line) !important;border-radius:999px !important;background:var(--bg-card) !important;color:var(--text-dim) !important;font-size:12px !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #projectBtn:hover{background:var(--bg-hover) !important;color:var(--text) !important}
 .proj-ic{font-size:11px;opacity:.7}
-.fa-badge{display:inline-flex;align-items:center;gap:6px;border:1px solid #5a4036;background:var(--accent-soft);color:#e8a58a;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:none;white-space:nowrap}
-.fa-badge:hover{background:rgba(217,119,87,.22)}
+.fa-badge{display:inline-flex;align-items:center;gap:6px;border:1px solid #3a4a63;background:var(--accent-soft);color:#9dc0f5;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:none;white-space:nowrap}
+.fa-badge:hover{background:rgba(59,130,246,.22)}
 .fa-dot{width:6px;height:6px;border-radius:50%;background:var(--blue)}
 #tasksBtn{height:28px;width:28px;border-radius:8px}
 
@@ -1060,7 +1060,7 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 .role-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .role-name{font-weight:600;font-size:13px;color:#faf9f5}
 .role-tag{font-size:9.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);border:1px solid var(--line);border-radius:999px;padding:1px 7px}
-.role-card.set .role-tag{color:#e9a186;border-color:#5a4036;background:var(--accent-soft)}
+.role-card.set .role-tag{color:#9dc0f5;border-color:#3a4a63;background:var(--accent-soft)}
 .role-card select{width:100%;height:34px;border-radius:8px;background:#1b1a18;border:1px solid #403d38;padding:0 8px;font-size:12.5px;color:var(--text);outline:none}
 .role-card select:focus{border-color:#5a554d}
 .role-hint{font-size:11.5px;line-height:1.45;color:var(--text-faint)}
@@ -1075,7 +1075,7 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
 .mrow2 .url{font-size:11px;min-width:0}
 .mkind{font-size:9.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--text-faint);flex:none}
 .mkind.local{color:#a5c9b3;border-color:#3c5a4b;background:#1f2a24}
-.mkind.cloud{color:#e9a186;border-color:#5a4036;background:var(--accent-soft)}
+.mkind.cloud{color:#9dc0f5;border-color:#3a4a63;background:var(--accent-soft)}
 .mrow-actions{display:flex;gap:4px;flex:none;align-items:center}
 .btn-sm2{height:26px;padding:0 9px;font-size:11.5px;border-radius:7px}
 .danger-btn.btn-sm2{padding:0 9px;font-size:11.5px;border-radius:7px}
@@ -1116,7 +1116,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .bg-card,.card{box-shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px rgba(0,0,0,.25)}
 /* Nicer hover lift on primary buttons */
 .btn-new,.sugg{transition:background var(--t) var(--ease),transform .12s var(--ease),box-shadow var(--t)}
-.btn-new:hover{box-shadow:0 6px 18px rgba(217,119,87,.25)}
+.btn-new:hover{box-shadow:0 6px 18px rgba(59,130,246,.25)}
 .sugg:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.25)}
 /* Sidebar items */
 .sess,.mode{transition:background var(--t) var(--ease),color var(--t),transform .12s var(--ease)}
