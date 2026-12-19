@@ -238,13 +238,10 @@ function requestBody(cfg) {
     if (localInferenceEndpoint) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
     if (sampling) {
       sampling = { ...sampling };
-      // Only PolyStrata (:8080 / qwen4 model) keeps llama.cpp-style extensions (FIX 1).
-      // Generic local ports keep top_p (0.8) and explicit reasoning_effort, while
-      // OmniRoute and cloud routes also strip reasoning_effort.
+      // Keep local sampler policy narrow: generic local engines still get top_p and an
+      // explicit effort, but only PolyStrata targets accept llama.cpp/Qwen extension keys.
       for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
-      if (!localInferenceEndpoint) {
-        delete sampling.reasoning_effort;
-      }
+      if (!localInferenceEndpoint) delete sampling.reasoning_effort;
     }
   }
   const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1

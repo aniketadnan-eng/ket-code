@@ -77,7 +77,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
     expect(cfg.sampling.top_k).toBe(20);                // copy semantics: the caller cfg is never mutated
   });
 
-  it("a local (non-PolyStrata) inference endpoint keeps top_p and reasoning_effort but strips llama.cpp-only keys (FIX 1)", () => {
+  it("generic local inference keeps local top_p/effort policy and strips PolyStrata-only keys", () => {
     const body = requestBody({
       url: "http://127.0.0.1:1234/v1/chat/completions", // local, not :8080, model not qwen4/polystrata
       protocol: "openai",

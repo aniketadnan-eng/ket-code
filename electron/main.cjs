@@ -196,11 +196,22 @@ function requestApproval({ name, args, tool, signal, sessionId = null }) {
   const win = state.window;
   const id = `ap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { approvals.delete(id); resolve(false); }, 5 * 60000);
-    approvals.set(id, { resolve, timer });
-    const onAbort = () => { if (approvals.has(id)) { clearTimeout(timer); approvals.delete(id); resolve(false); } };
+    let timer;
+    let settled = false;
+    const onAbort = () => finish(false);
+    const finish = (granted) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      approvals.delete(id);
+      resolve(Boolean(granted));
+    };
+    timer = setTimeout(() => finish(false), 5 * 60000);
+    approvals.set(id, { resolve: finish, timer });
+    if (signal?.aborted) { finish(false); return; }
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (!win || win.isDestroyed()) { clearTimeout(timer); approvals.delete(id); resolve(false); return; }
+    if (!win || win.isDestroyed()) { finish(false); return; }
     win.webContents.send("approval:request", { id, name, args, tool, sessionId });
   });
 }

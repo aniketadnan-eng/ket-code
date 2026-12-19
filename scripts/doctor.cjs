@@ -414,14 +414,21 @@ async function runDoctor(opts = {}) {
     ? { localEntry: opts.localEntry || selectProviders(entries, opts.settings).localEntry, cloudEntry: opts.cloudEntry || selectProviders(entries, opts.settings).cloudEntry }
     : selectProviders(entries, opts.settings);
   const secretsAll = entries.map((e) => e && e.apiKey).filter(Boolean);
+  const print = typeof opts.print === "function" ? opts.print : (line) => console.log(line);
+  const progress = typeof opts.progress === "function" ? opts.progress : (opts.print ? () => {} : print);
 
+  // Emit progress before each potentially slow live probe. The initial userData line is
+  // bootstrap output, not completion; these markers prevent a caller from rerunning doctor.
+  progress("RUNNING doctor local provider probe; wait for PASS/FAIL/WARN before retrying.");
   const local = await runModelProvider("local", localEntry, opts, secretsAll);
+  progress("RUNNING doctor cloud provider probe; wait for PASS/FAIL/WARN before retrying.");
   const cloud = await runModelProvider("cloud", cloudEntry, opts, secretsAll);
+  progress("RUNNING doctor web consult probe; wait for PASS/FAIL/WARN before retrying.");
   const web = await runWebProvider(opts, secretsAll);
+  progress("RUNNING doctor image probe; wait for PASS/FAIL/WARN before retrying.");
   const image = await runImageCheck(opts, local, localEntry, secretsAll);
   const results = [local, cloud, web, image];
   const lines = results.map(formatLine);
-  const print = typeof opts.print === "function" ? opts.print : (line) => console.log(line);
   for (const line of lines) print(line);
   const ok = local.status === "PASS" && cloud.status === "PASS" && image.status !== "FAIL";
   const exitCode = ok ? 0 : 1;
@@ -586,6 +593,7 @@ async function main() {
           sessionId: "doctor",
         }),
       print: (line) => console.log(line),
+      progress: (line) => console.log(line),
     });
   } catch (err) {
     console.log(`FAIL doctor error=${redactSecrets(String(err?.message || err), entries.map((e) => e.apiKey))}`);

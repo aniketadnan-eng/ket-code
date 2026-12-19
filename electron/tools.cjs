@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { exec } = require("node:child_process");
 const { truncate, capToolOutput, readJson, writeJsonAtomic, fmtWhen } = require("./util.cjs");
+const { formatCommandResult } = require("./command-result.cjs");
 const power = require("./power.cjs");
 const webgen = require("./webgen.cjs");
 const { craftConsultPrompt } = require("./webprompt.cjs");
@@ -283,12 +284,7 @@ const BUILTIN_TOOLS = [
       const timeout = Math.min(Math.max((timeout_sec ?? 120) * 1000, 1000), 600000);
       return new Promise((resolve) => {
         exec(String(command), { cwd: cwdAbs, windowsHide: true, timeout, maxBuffer: 4_000_000, encoding: "utf8" }, (err, stdout, stderr) => {
-          resolve({
-            ok: !err || Boolean(stdout || stderr),
-            exit: err ? (err.code ?? 1) : 0,
-            stdout: truncate(String(stdout ?? ""), 16000),
-            stderr: truncate(String(stderr ?? ""), 8000),
-          });
+          resolve(formatCommandResult(err, stdout, stderr));
         });
       });
     },

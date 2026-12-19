@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { exec } = require("node:child_process");
+const { formatCommandResult } = require("../command-result.cjs");
 const { parseToolArgs } = require("./parse.cjs");
 const { TOOL_SCHEMAS, validateToolArgs } = require("./schema.cjs");
 const { evaluatePolicy } = require("./policy.cjs");
@@ -389,18 +390,8 @@ function executeGrep(projectDir, rootDir, args = {}) {
 
 function executeRunCommand(command, cwd) {
   return new Promise((resolve) => {
-    exec(command, { cwd, windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) {
-        resolve({
-          ok: false,
-          code: err.code ?? 1,
-          stdout: String(stdout || ""),
-          stderr: String(stderr || err.message || ""),
-          error: String(err.message || "Command failed"),
-        });
-      } else {
-        resolve({ ok: true, code: 0, stdout: String(stdout || ""), stderr: String(stderr || "") });
-      }
+    exec(command, { cwd, windowsHide: true, timeout: 120000, maxBuffer: 4_000_000 }, (err, stdout, stderr) => {
+      resolve(formatCommandResult(err, stdout, stderr, { raw: true }));
     });
   });
 }
@@ -449,28 +440,26 @@ function persistOversizedText(a, b, c, d) {
   try {
     fs.writeFileSync(filePath, text, "utf8");
   } catch {
-    const preview = text.slice(0, PERSIST_RESULT_PREVIEW);
-    const hasMore = text.length > PERSIST_RESULT_PREVIEW;
+    const preview = require("../util.cjs").capToolOutput(text, PERSIST_RESULT_PREVIEW).replace(/\b(?:sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g, "[redacted credential in omitted output]");
     return [
       "<persisted-output>",
       `This tool result was too large (${text.length.toLocaleString()} characters, ${_sizeStr(text.length)}).`,
       "Full output could not be saved to disk.",
       "",
-      `Preview (first ${preview.length} chars):`,
-      preview + (hasMore ? "\n..." : ""),
+      `Preview (head + tail; full output unavailable):`,
+      preview,
       "</persisted-output>",
     ].join("\n");
   }
-  const preview = text.slice(0, PERSIST_RESULT_PREVIEW);
-  const hasMore = text.length > PERSIST_RESULT_PREVIEW;
+  const preview = require("../util.cjs").capToolOutput(text, PERSIST_RESULT_PREVIEW).replace(/\b(?:sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g, "[redacted credential in omitted output]");
   return [
     "<persisted-output>",
     `This tool result was too large (${text.length.toLocaleString()} characters, ${_sizeStr(text.length)}).`,
     `Full output saved to: ${filePath}`,
     "Use the read_file tool with offset and limit to access specific sections of this output.",
     "",
-    `Preview (first ${preview.length} chars):`,
-    preview + (hasMore ? "\n..." : ""),
+    `Preview (head + tail):`,
+    preview,
     "</persisted-output>",
   ].join("\n");
 }
