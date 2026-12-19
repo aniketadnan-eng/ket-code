@@ -142,7 +142,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Agent" && settings && (
         <div className="card">
           <h3>Turn time limit</h3>
-          <Row label="Limit" hint="0 = unlimited; loop breakers still stop stuck turns.">
+          <Row label="Limit" hint="Compaction only makes the context smaller; it does not stop a turn. A runaway turn stops at the 40 model-call cap, the step budget or the minutes limit below (0 = unlimited).">
             <select
               value={TURN_PRESETS.some((p) => p.ms === (settings.pipeline?.turnTimeoutMs ?? 0)) ? (settings.pipeline?.turnTimeoutMs ?? 0) : "custom"}
               onChange={(e) => { if (e.target.value !== "custom") patchKey("pipeline.turnTimeoutMs", Number(e.target.value)); }}

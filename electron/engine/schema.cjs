@@ -215,8 +215,9 @@ function validateToolArgs(toolName, args) {
     return { ok: false, error: `Arguments for ${toolName} must be an object` };
   }
 
+  const ALLOW_EMPTY_STRING = new Set(["new_string", "content"]);
   for (const req of schema.required || []) {
-    if (args[req] === undefined || args[req] === null || args[req] === "") {
+    if (args[req] === undefined || args[req] === null || (!ALLOW_EMPTY_STRING.has(req) && args[req] === "")) {
       return { ok: false, error: `Missing required argument '${req}' for ${toolName}` };
     }
   }

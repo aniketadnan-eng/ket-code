@@ -364,6 +364,7 @@ async function runCoreLoop({
   let stepWarned = false;
   let streamedThisStep = false;
   let contextRetryUsed = false;
+  let malformedToolRetryUsed = false;
   let bailoutNudgeFired = false;
   const callMessages = (force = false) => compactMessagesForBudget(messages, {
     contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
@@ -440,6 +441,16 @@ async function runCoreLoop({
     lastStepHadToolCalls = calls.length > 0;
 
     if (reply?.error) {
+      const looksLikeMalformedTool = /could not execute tool|required field|missing required|invalid tool|tool call.*(?:error|invalid|malformed)/i.test(text);
+      if (looksLikeMalformedTool && !malformedToolRetryUsed && !disableTools && steps < maxSteps) {
+        malformedToolRetryUsed = true;
+        messages.push({
+          role: "user",
+          content: `[SYSTEM NOTICE] Your previous tool call failed validation: ${text.slice(0, 300)}. Re-issue the tool call with all required fields as a valid JSON object (for edit_file include path, old_string, and new_string).`,
+        });
+        emit({ stage: "Retry", note: "Malformed tool call — retrying once with schema hint" });
+        continue;
+      }
       lastError = text;
       finalText = text;
       if (!streamedThisStep) emit({ error: text });

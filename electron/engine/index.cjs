@@ -933,10 +933,10 @@ async function runTurn(opts = {}) {
         if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
         tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
       }
-      // Quiet takeover: cloud failed, timed out or returned nothing -> the local core model continues.
-      // For tool tasks the local model is much weaker and tends to wander, so do not
-      // fall back silently; surface the failure instead of a garbage answer.
-      if (!signal?.aborted && emptyResult(tier1) && localLoopCall && !hasTools) {
+      // Quiet takeover: when cloud fails, times out, returns nothing, or errors on a malformed
+      // tool call, let the local core model (Qwen4) continue instead of dying mid-turn.
+      const cloudFailed = emptyResult(tier1) || Boolean(tier1?.error);
+      if (!signal?.aborted && cloudFailed && localLoopCall) {
         activeTier = "local";
         fallbackFrom = roleTier;
         const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
