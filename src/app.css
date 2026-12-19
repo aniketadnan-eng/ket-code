@@ -15,7 +15,9 @@ input,select,textarea{font:inherit;color:inherit}
 button,a,input,select,textarea,label,[role="button"],.icon-btn,.btn-new,.sess,.mode,.sugg,.foot-btn,.seg button,.bb-toggle,.fa-badge,.jump,.del{-webkit-app-region:no-drag}
 
 /* ---------- SIDEBAR ---------- */
-.sidebar{width:var(--sidebar-w);flex:none;background:var(--bg-sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px;gap:10px;overflow:hidden;transition:width var(--t) var(--ease),padding var(--t) var(--ease),opacity var(--t)}
+.sidebar{width:var(--sidebar-w);flex:none;background:var(--bg-sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px;gap:10px;overflow:hidden;transition:width var(--t) var(--ease),padding var(--t) var(--ease),opacity var(--t);position:relative}
+.sb-resize-handle{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:ew-resize;z-index:20;background:transparent}
+.sb-resize-handle:hover{background:var(--accent,#7c5cff);opacity:.35;border-radius:4px}
 .app.collapsed .sidebar{width:0;padding:12px 0;opacity:0;border-right-color:transparent}
 .sb-head{display:flex;align-items:center;gap:10px;min-width:240px}
 .logo{width:26px;height:26px;border-radius:8px;background:#f0f4fc;display:grid;place-items:center;overflow:hidden}

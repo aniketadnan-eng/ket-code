@@ -870,66 +870,7 @@ async function runTurn(opts) {
     } catch { /* best-effort */ }
   }
 
-  // --- 2b. Hermes closed-loop execution engine (Cloud Hermes -> Local Qwen Critic -> Frontier Consult) ---
-  const pipelineEngine = settings.get().pipeline?.engine || "builtin";
-  const useHermesEngine = kind === "task" && pipelineEngine === "hermes" && !ctx.disableHermes && !ctx.forceBuiltinSubagents;
-  if (useHermesEngine) {
-    const { runHermesClosedLoop } = require("./hermes-loop.cjs");
-    const loopRes = await runHermesClosedLoop({
-      userText,
-      instructorNote,
-      webAnswer,
-      projectDir: ctx.projectDir,
-      entries,
-      settingsObj: settings.get(),
-      ctx,
-      providers,
-      emit,
-      signal,
-      klog,
-    });
-
-    if (loopRes.stopped) {
-      return { text: loopRes.text || "Stopped.", toolResults: loopRes.toolResults || [], approvals: [], kind, stopped: true };
-    }
-
-    if (loopRes.ok) {
-      klog("hermes:ok", `session=${loopRes.sessionId || "n/a"} tools=${loopRes.toolResults.length} files=${loopRes.modifiedFiles.length}`);
-      const receiptTools = [
-        { name: "hermes_coder", args: { target: loopRes.coderEntry?.model || "hermes" }, ok: true },
-        ...loopRes.toolResults,
-      ];
-      return {
-        text: loopRes.text,
-        toolResults: loopRes.toolResults,
-        approvals: [],
-        kind,
-        stopped: false,
-        modifiedFiles: loopRes.modifiedFiles,
-        toolReceipt: summarizeToolReceipts(receiptTools),
-        toolReceipts: compactToolReceipts(receiptTools),
-      };
-    }
-
-    klog("hermes:fail", loopRes.error || "unknown error", { spawnFailed: Boolean(loopRes.spawnFailed) });
-    if (!loopRes.spawnFailed) {
-      emit({ stage: "Error", note: truncate(String(loopRes.error || "Hermes run failed"), 140) });
-      const receiptTools = [
-        { name: "hermes_coder", args: { target: loopRes.coderEntry?.model || "hermes" }, ok: false },
-        ...(loopRes.toolResults || []),
-      ];
-      return {
-        text: `Hermes failed: ${loopRes.error}${loopRes.text ? "\n\n" + loopRes.text : ""}`,
-        toolResults: loopRes.toolResults || [],
-        approvals: [],
-        kind,
-        stopped: false,
-        toolReceipt: summarizeToolReceipts(receiptTools),
-        toolReceipts: compactToolReceipts(receiptTools),
-      };
-    }
-    emit({ stage: "Fallback", note: "Hermes binary not found — using built-in agent loop" });
-  }
+  // Hermes CLI path removed: KetCode commits to Engine v2 only.
 
   // --- 3. Swarm mode (optional): split the task, run worker models in parallel, synthesize ---
   const isSequentialOrWebConsult = /\b(?:web_consult|web[\s_-]+(?:ai[\s_-]+)?consult|consult[\s]+(?:a[\s]+)?web[\s_-]*ai|ask[\s]+(?:a[\s]+)?web[\s_-]*ai)\b/i.test(userText) || /\b(?:edit|fix|debug|patch|update)\b[\s\S]*\b(?:test|re-?run|verify|run_command)\b/i.test(userText);

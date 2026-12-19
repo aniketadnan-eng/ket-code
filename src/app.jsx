@@ -59,6 +59,8 @@ const ROUTES = [
 export function App() {
   const [mode, setMode] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
+  const [sidebarW, setSidebarW] = useState(() => { try { const v = Number(localStorage.getItem("ket-sidebar-w")); return v > 180 && v < 520 ? v : 272; } catch { return 272; } });
+  const [isResizing, setIsResizing] = useState(false);
   const [attachFiles, setAttachFiles] = useState([]);   // V5.14.5: pasted/attached files → uploaded to the web AI
   const [models, setModels] = useState([]);          // keystore entries (no key material)
   const [modelPick, setModelPick] = useState("auto");
@@ -132,6 +134,9 @@ export function App() {
   const boxRef = useRef(null);
   const msgsRef = useRef(null);
   const nearBottomRef = useRef(true);
+  const userLockedRef = useRef(false);
+  const lastUserScrollAtRef = useRef(0);
+  useEffect(() => { try { localStorage.setItem("ket-sidebar-w", String(sidebarW)); } catch {} }, [sidebarW]);
   const [, forceTick] = useState(0);
   const toastRefs = useRef({});
   const liveRef = useRef(createLiveSessions());   // sessionId -> latest session object (background turns + saves)
@@ -453,6 +458,8 @@ export function App() {
     if (!text && !files.length) return;
     setBox(""); setAttachFiles([]); setStatus(files.length ? "Uploading to the web AI…" : "Thinking…");
     nearBottomRef.current = true;
+    userLockedRef.current = false;
+    lastUserScrollAtRef.current = 0;
     let thread = cur;
     if (!thread) {
       thread = { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: files.length ? (files[0].name || "Files") : text.slice(0, 40), mode, msgs: [], allowCloudImages };
@@ -644,12 +651,18 @@ export function App() {
   // always scroll back up once the reply has finished
   useEffect(() => {
     const el = msgsRef.current;
-    if (el && stream && nearBottomRef.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stream) return;
+    if (userLockedRef.current) return;
+    if (Date.now() - lastUserScrollAtRef.current < 400) return;
+    if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
   });
   function onScroll() {
     const el = msgsRef.current;
     if (!el) return;
-    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    lastUserScrollAtRef.current = Date.now();
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    nearBottomRef.current = atBottom;
+    userLockedRef.current = !atBottom;
     forceTick((x) => x + 1);
   }
 
@@ -732,7 +745,8 @@ export function App() {
     <>
       <div className="titlebar-drag" />
       <div className={`app${collapsed ? " collapsed" : ""}`} id="app">
-        <aside className="sidebar">
+        <aside className="sidebar" style={{ width: collapsed ? undefined : sidebarW, transition: isResizing ? "none" : undefined }}>
+          {!collapsed && <div className="sb-resize-handle" onMouseDown={(e) => { e.preventDefault(); setIsResizing(true); const onMove = (ev) => setSidebarW(Math.min(520, Math.max(180, ev.clientX))); const onUp = () => { setIsResizing(false); document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); }; document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp); }} />}
           <div className="sb-head">
             <div className="logo"><img src="assets/ket-mascot.png" alt="" /></div>
             <div className="sb-title">Ket Code</div>
@@ -872,7 +886,7 @@ export function App() {
                       </div>
                     )}
                   </div>
-                  {!nearBottomRef.current && <button className="jump" onClick={() => { nearBottomRef.current = true; const el = msgsRef.current; if (el) el.scrollTop = el.scrollHeight; }}>↓ Bottom</button>}
+                  {!nearBottomRef.current && <button className="jump" onClick={() => { userLockedRef.current = false; lastUserScrollAtRef.current = 0; nearBottomRef.current = true; const el = msgsRef.current; if (el) el.scrollTop = el.scrollHeight; }}>↓ Bottom</button>}
                 </div>
               </div>
 

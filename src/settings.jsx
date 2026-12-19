@@ -118,15 +118,9 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Agent" && settings && (
         <div className="card">
           <h3>Execution engine</h3>
-          <div className="meta" style={{ marginBottom: 10 }}>Which loop does the coding work. Hermes CLI runs the wired closed-loop pipeline; Built-in runs Ket's native agent loop.</div>
-          <Row label="Engine" hint={settings.pipeline?.engine === "hermes"
-            ? "Hermes CLI (closed-loop): cloud coder edits and tests, local Qwen reviews the diff, frontier help steps in on failures."
-            : "Built-in Agent Loop: Ket's own loop does the coding, reviews and fixes."}>
-            <select value={settings.pipeline?.engine ?? "v2"} onChange={(e) => patchKey("pipeline.engine", e.target.value)}>
-              <option value="v2">Engine v2 (3-Tier Fast)</option>
-              <option value="builtin">Built-in Agent Loop (Fallback)</option>
-              <option value="hermes">Hermes CLI (Legacy / Optional)</option>
-            </select>
+          <div className="meta" style={{ marginBottom: 10 }}>Ket runs on Engine v2 only (3-Tier Fast). The Hermes CLI and built-in loops are removed.</div>
+          <Row label="Engine" hint="Engine v2: Chat replies, Planner plans, Coder works with tools, Local core supports.">
+            <span className="meta">v2</span>
           </Row>
         </div>
       )}

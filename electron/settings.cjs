@@ -16,7 +16,7 @@ const DEFAULTS_SPEC = {
     rounds: S("int", 3, { min: 1, max: 30 }),
     maxSteps: S("int", 25, { min: 1, max: 100 }),
     maxTokens: S("int", 8192, { min: 256, max: 65536 }),
-    engine: S("enum", "v2", { enum: ["v2", "builtin", "hermes"] }),
+    engine: S("enum", "v2", { enum: ["v2"] }),
     swarm: S("bool", false),
     // V5.14.2: a provider that emits nothing for this long counts as stalled -> retry,
     // then walk to the next model (never a silent dead end)

@@ -2,6 +2,8 @@
 
 const { buildSystemPrompt } = require("./prompt.cjs");
 const { createVerifyState } = require("./verify-state.cjs");
+let _checkUnplannedBailout = null;
+try { _checkUnplannedBailout = require("../breakers.cjs").checkUnplannedBailout; } catch { _checkUnplannedBailout = null; }
 const { toolDefsForDepth } = require("./tools.cjs");
 const {
   compactOlderMessages,
@@ -340,6 +342,7 @@ async function runCoreLoop({
   let stepWarned = false;
   let streamedThisStep = false;
   let contextRetryUsed = false;
+  let bailoutNudgeFired = false;
   const callMessages = (force = false) => compactMessagesForBudget(messages, {
     contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
     maxTokens,
@@ -446,7 +449,14 @@ async function runCoreLoop({
       finalText = text;
       finished = true;
       if (!text.trim()) emptyReplies += 1;
-      const nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });
+      let nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });
+      if (!nudge.shouldNudge && !bailoutNudgeFired && mode !== "ask" && typeof _checkUnplannedBailout === "function") {
+        const corrective = _checkUnplannedBailout(text, { mode, toolResults });
+        if (corrective) {
+          bailoutNudgeFired = true;
+          nudge = { shouldNudge: true, reason: "unplanned_bailout", prompt: corrective };
+        }
+      }
       if (nudge.shouldNudge && steps < maxSteps) {
         messages.push({ role: "assistant", content: text, text });
         messages.push({ role: "user", content: nudge.prompt, text: nudge.prompt });

@@ -181,7 +181,7 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
           (points || []).map((p, i) => (i + 1) + ". " + p).join("\n"),
         ].join("\n");
         const entries = entriesFor(stores);
-        const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
+        const useV2 = true;
         const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
         const ctx = agentContext();
         const adapters = useV2

@@ -377,7 +377,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // so ONE poisoned empty reply silently kills EVERY later message in the session
   // ("after a problem, no messages come from my models"). Drop empty bot messages here;
   // providers.cjs drops them defensively too.
-  const useV2 = stores.settings.get()?.pipeline?.engine === "v2";
+  const useV2 = true;
   // Local models get smaller historical tool results so prompt reads stay fast.
   const firstIsLocal = useV2 && require("./engine/adapters.cjs").isLocalEntry(entries[0]);
   const localHistoryCaps = firstIsLocal
