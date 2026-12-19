@@ -37,3 +37,12 @@ Date: 2026-12-18
 - Very long prompts can still make the cloud coder slow to start.
 - The `ket-code-patching` skill is useful for Ket's own code, but should not be auto-loaded for unrelated projects.
 - Local Qwen should stay limited to chat and memory, not complex edits.
+
+## PolyStrata tuning for Qwen 4 (2026-12-19)
+- Server: strata-poly.exe, model swift-qwen4-35b-a3b-gsq-rco-iq3_xxs, RTX 5060 8GB + Ryzen 9 8940HX, 32GB RAM.
+- Host RAM pressure (avail < 3072 MiB soft floor) was releasing engine buffers during large prompts.
+- Reduced --max-context from 131072 to 65536 to halve KV-cache memory and ease pressure.
+- Result: strata-poly working set ~10.3 GB (down from ~13.2 GB); health ok; max_context 65536.
+- Verified OpenAI tool calling still works after restart.
+- Qwen 4 verified capable of tool calling; can serve as the sole model if cloud roles are pointed at local qwen.
+- Backup: C:/Users/Aniket/Desktop/ket-patch-backups/polystrata-config-*.json

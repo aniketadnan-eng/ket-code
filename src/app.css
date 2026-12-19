@@ -11,6 +11,8 @@ input,select,textarea{font:inherit;color:inherit}
 
 /* ---------- TITLE BAR (frameless: titleBarOverlay draws the window buttons) ---------- */
 .titlebar-drag{position:fixed;top:0;left:0;right:0;height:36px;-webkit-app-region:drag;z-index:40;pointer-events:none}
+/* Keep every interactive element clickable even when it sits under the drag strip */
+button,a,input,select,textarea,label,[role="button"],.icon-btn,.btn-new,.sess,.mode,.sugg,.foot-btn,.seg button,.bb-toggle,.fa-badge,.jump,.del{-webkit-app-region:no-drag}
 
 /* ---------- SIDEBAR ---------- */
 .sidebar{width:var(--sidebar-w);flex:none;background:var(--bg-sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px;gap:10px;overflow:hidden;transition:width var(--t) var(--ease),padding var(--t) var(--ease),opacity var(--t)}
@@ -1099,3 +1101,34 @@ body{background:var(--bg-main);color:var(--text);font:14.5px/1.55 var(--font)}
   .msgs{gap:18px}
   .sugg{width:190px}
 }
+
+/* ---------- MODERN POLISH ---------- */
+/* Smooth, subtle scrollbars */
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px;border:2px solid transparent;background-clip:content-box}
+*::-webkit-scrollbar-thumb:hover{background:var(--text-faint);background-clip:content-box}
+/* Focus rings for keyboard users */
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:var(--radius-btn)}
+/* Softer, deeper shadows on cards/modals */
+.bg-card,.card{box-shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px rgba(0,0,0,.25)}
+/* Nicer hover lift on primary buttons */
+.btn-new,.sugg{transition:background var(--t) var(--ease),transform .12s var(--ease),box-shadow var(--t)}
+.btn-new:hover{box-shadow:0 6px 18px rgba(217,119,87,.25)}
+.sugg:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.25)}
+/* Sidebar items */
+.sess,.mode{transition:background var(--t) var(--ease),color var(--t),transform .12s var(--ease)}
+.mode:hover,.sess:hover{transform:translateX(1px)}
+/* Topbar polish */
+.topbar{backdrop-filter:blur(8px);background:rgba(33,32,30,.72)}
+/* Toasts */
+.toast{backdrop-filter:blur(10px);border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.45)}
+/* Modals/scrim */
+.scrim{backdrop-filter:blur(4px)}
+/* Inputs */
+.search input:focus{outline:none}
+.search:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px var(--accent-soft)}
+/* Empty state */
+.empty{opacity:.6;font-size:13px;padding:8px 0}
+/* Smooth view switching */
+.view{transition:opacity .15s var(--ease)}
