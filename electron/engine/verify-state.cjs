@@ -33,7 +33,14 @@ function createVerifyState() {
    * finishes a step without tool calls.
    * @returns {{ shouldNudge: boolean, reason?: string, prompt?: string }}
    */
-  function checkNudge({ hadToolCallsInTurn, text }) {
+  // Narration-only stop: the model said it would use a tool but called none.
+  // Only fires when the user actually asked for work, and the promise names an action.
+  // "let me know" or "I'll assist you" in a chat answer must NOT trigger a second reply.
+  const ACTION_REQUEST_RE =
+    /\b(?:fix|edit|write|create|add|remove|delete|update|change|rename|move|run|test|build|install|check|read|find|search|grep|inspect|review|debug|refactor|open|list|show|look at|apply|implement|commit|clean|summari[sz]e|analy[sz]e)\b/i;
+  const NARRATION_RE =
+    /\b(?:let me(?: now)? (?:check|look|read|run|search|find|inspect|open|try|test|fix|edit|update|write|create|execute|do)|i(?:'ll| will)(?: now)? (?:check|look|read|run|search|find|inspect|open|try|test|fix|edit|update|write|create|execute|do)|next,? i (?:will|am going to))\b/i;
+  function checkNudge({ hadToolCallsInTurn, text, userText = "" }) {
     if (nudgeFired) return { shouldNudge: false };
 
     if (editedFiles.size > 0 && !verified) {
@@ -46,8 +53,12 @@ function createVerifyState() {
       };
     }
 
-    // Narration-only stop: model produced text but never called any tool at all
-    if (!hadToolCallsInTurn && String(text || "").trim().length > 0 && /\b(let me|i will|i'll|next,? i)\b/i.test(text)) {
+    if (
+      !hadToolCallsInTurn &&
+      String(text || "").trim().length > 0 &&
+      ACTION_REQUEST_RE.test(String(userText || "")) &&
+      NARRATION_RE.test(text)
+    ) {
       nudgeFired = true;
       return {
         shouldNudge: true,

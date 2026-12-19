@@ -586,7 +586,7 @@ async function runCoreLoop({
       finalText = lengthPrefix ? `${lengthPrefix}${text}` : text;
       finished = true;
       if (!text.trim()) emptyReplies += 1;
-      let nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text });
+      let nudge = verify.checkNudge({ hadToolCallsInTurn: toolResults.length > 0, text, userText });
       if (!nudge.shouldNudge && !bailoutNudgeFired && mode !== "ask" && typeof _checkUnplannedBailout === "function") {
         const corrective = _checkUnplannedBailout(text, { mode, toolResults });
         if (corrective) {

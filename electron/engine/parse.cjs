@@ -55,18 +55,51 @@ function repairJson(str) {
 
   for (const cand of attempts) {
     // trailing commas
-    let t = cand.replace(/,(\s*[}\]])/g, "$1");
-    // single-quoted strings -> double-quoted strings
-    t = t.replace(/'([^']*)'/g, '"$1"');
-    // unquoted keys: key: -> "key":
-    t = t.replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/g, '$1"$2"$3');
-    try {
-      return JSON.parse(t);
-    } catch {
-      // continue
+    const clean = cand.replace(/,(\s*[}\]])/g, "$1");
+    // single-quoted strings -> double-quoted strings, unquoted keys -> quoted keys
+    const relaxed = clean.replace(/'([^']*)'/g, '"$1"').replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/g, '$1"$2"$3');
+    for (const base of clean === relaxed ? [clean] : [clean, relaxed]) {
+      const closed = closeTruncatedJson(base);
+      for (const variant of closed && closed !== base ? [base, closed] : [base]) {
+        try {
+          return JSON.parse(variant);
+        } catch {
+          // continue
+        }
+      }
     }
   }
   return null;
+}
+
+/**
+ * Models often cut a JSON object one brace short (for example a tool call printed in a
+ * fence). Append the missing closing quote/brackets so it can still be parsed.
+ */
+function closeTruncatedJson(str) {
+  const s = String(str ?? "").trim();
+  if (!s || (s[0] !== "{" && s[0] !== "[")) return null;
+  const stack = [];
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{" || ch === "[") stack.push(ch);
+    else if (ch === "}" || ch === "]") stack.pop();
+  }
+  if (stack.length === 0 && !inStr) return null;
+  let out = s.replace(/[,\s]+$/, "");
+  if (out.endsWith(":")) out = out.slice(0, -1);
+  if (inStr) out += '"';
+  for (let i = stack.length - 1; i >= 0; i -= 1) out += stack[i] === "{" ? "}" : "]";
+  return out;
 }
 
 function parseToolArgs(rawArgs, schema) {
@@ -260,6 +293,15 @@ function extractToolCallsFromText(text, validNames) {
     return whole;
   });
 
+  // 1b) Fenced JSON blocks that are tool calls (even if cut one brace short).
+  s = s.replace(/```(?:json|jsonc)?[ \t]*\r?\n([\s\S]*?)```/gi, (whole, inner) => {
+    let obj = null;
+    try { obj = JSON.parse(inner.trim()); } catch { obj = repairJson(inner); }
+    const tc = parseToolCallObject(obj, known);
+    if (tc) { add(tc); return ""; }
+    return whole;
+  });
+
   // 2) Raw JSON tool-call objects anywhere in the text (own line or inline).
   let out = "";
   let i = 0;
@@ -275,6 +317,17 @@ function extractToolCallsFromText(text, validNames) {
           add(tc);
           i = end;
           continue;
+        }
+      } else if (end < 0) {
+        // A cut-off JSON object (one closing brace short): repair the tail and use it.
+        const tail = s.slice(i);
+        if (/^\{\s*"(?:name|tool|function|arguments|args)"/.test(tail)) {
+          const rep = repairJson(tail);
+          const tc = rep && typeof rep === "object" ? parseToolCallObject(rep, known) : null;
+          if (tc) {
+            add(tc);
+            break;
+          }
         }
       }
     }
@@ -295,6 +348,15 @@ function extractToolCallsFromText(text, validNames) {
     out = out.replace(XML_TOOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n").trim();
   }
   return { text: out, toolCalls: calls };
+}
+
+/** True when fenced content looks like an attempted tool call (known tool name or args key). */
+function looksLikeToolCallFence(inner, known) {
+  const s = String(inner ?? "");
+  const names = normalizeNameSet(known);
+  const m = /["']?(?:name|tool|function)["']?\s*:\s*["']([A-Za-z_][\w.-]*)["']/.exec(s);
+  if (m && names && names.has(m[1])) return true;
+  return /["']?(?:arguments|args|parameters)["']?\s*:/.test(s) && /["']?(?:name|tool)["']?\s*:/.test(s);
 }
 
 /**
@@ -485,6 +547,8 @@ class ToolCallStreamFilter {
         const ex = extractToolCallsFromText(inner, this.known);
         if (ex.toolCalls.length) {
           ex.toolCalls.forEach((tc) => this._add(tc));
+        } else if (looksLikeToolCallFence(inner, this.known)) {
+          // Unparseable tool-call fence: hide it instead of leaking raw JSON to chat.
         } else {
           out += block; // ordinary fenced code/prose: show it
         }
