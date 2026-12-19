@@ -34,11 +34,9 @@ const DEFAULTS_SPEC = {
   // V5.14.8: the composer's model pick (a model entry id, or "auto"). It MUST live in the
   // schema: sanitize() drops unknown keys, so before this every save stripped the pick and
   // the app booted back into "auto" after each restart.
-  models: { pick: S("str", "auto"), fallbackOrder: S("strArr", []), dailyCap: S("int", 0, { min: 0, max: 100000 }) },
+  models: { pick: S("str", "auto"), fallbackOrder: S("strArr", []), dailyCap: S("int", 0, { min: 0, max: 100000 }), zeroSpendMode: S("bool", true) },
   alerts: {
     leadMinutes: S("intArr", [30, 10, 5, 0]),
-    preAlertMin: S("int", 20, { min: 0, max: 120 }),
-    overdueCapMin: S("int", 15, { min: 5, max: 120 }),
     extendMin: S("int", 15, { min: 5, max: 120 }),
     sound: S("bool", true),
     toast: S("bool", true),
@@ -46,7 +44,6 @@ const DEFAULTS_SPEC = {
     nagEveryMin: S("int", 15, { min: 1, max: 180 }),
     nagMax: S("int", 3, { min: 0, max: 10 }),
     strict: S("bool", true),          // task alerts wait to be answered, no auto-hide
-    fullscreen: S("bool", false),     // "start now" alerts take the whole screen until answered
     welcomeBack: S("bool", true),
   },
   away: {
@@ -66,7 +63,6 @@ const DEFAULTS_SPEC = {
   voice: {
     stt: S("enum", "local", { enum: ["local", "provider"] }),
     providerModelId: S("str", ""),
-    modelId: S("str", ""),
     // V5.14.2: set once the user accepts the one-time offline model download (the
     // network guard allowlists huggingface.co only with this flag — it was unknown to
     // the schema before, so consent could never actually be stored)
@@ -79,21 +75,13 @@ const DEFAULTS_SPEC = {
   monitor: {
     enabled: S("bool", false),            // opt-in: foreground-app tracking during task slots
     screenshots: S("bool", false),        // opt-in: local screenshots during task slots
-    workApps: S("strArr", []),
   },
-  window: { closeToTray: S("bool", true), startAtLogin: S("bool", false) },
+  window: { closeToTray: S("bool", true) },
   // Hermes-style SKILL.md skills: enabled, custom folder (empty = ~/.ketcode/skills), keyword auto-load
   skills: {
     enabled: S("bool", true),
     directory: S("str", ""),
     autoLoad: S("bool", true),
-  },
-  agents: {
-    enabled: S("bool", true),
-    
-    // V5.14.1: the escalation used to run for 15 minutes with the chat showing nothing —
-    // 5 minutes default, clamped 60-900 s (legacy, unused since Z Code was removed)
-    timeoutSec: S("int", 300, { min: 60, max: 900 }),
   },
   webconsult: {
     enabled: S("bool", true),

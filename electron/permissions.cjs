@@ -148,10 +148,11 @@ function checkPermission({ filePath, operation, workspaceDir, fullAccess = false
     // Check if pattern matches
     const testPath = isExternal ? path.relative(workspaceDir, filePath) : filePath;
     if (matchGlob(rule.pattern, testPath)) {
-      // Full access mode: upgrade "ask" to "allow" for writes within workspace
-      // BUT never bypass deny, and never bypass ask for dangerous/external
+      // Full access is convenience for ordinary workspace edits, never a bypass for
+      // credential/private-key protection. Sensitive-path rules are unconditional.
       let action = rule.action;
-      if (fullAccess && action === "ask" && operation === "write" && !isExternal) {
+      const protectedPath = /(^|\/)(?:\.env(?:\..*)?|secrets|credentials)(?:\/|$)|(^|\/)(?:[^/]+\.(?:pem|key)|id_rsa[^/]*|id_ed25519[^/]*)$/i.test(normPath);
+      if (fullAccess && action === "ask" && operation === "write" && !isExternal && !protectedPath) {
         action = "allow";
       }
       // Dangerous operations always ask even in fullAccess

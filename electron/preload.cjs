@@ -189,6 +189,8 @@ contextBridge.exposeInMainWorld("ketcode", {
   },
   plugins: {
     list: () => ipcRenderer.invoke("plugins:list"),
+    install: () => ipcRenderer.invoke("plugins:install"),
+    remove: (id) => ipcRenderer.invoke("plugins:remove", id),
     mcpStart: (name) => ipcRenderer.invoke("mcp:start", name),
     mcpStop: (name) => ipcRenderer.invoke("mcp:stop", name),
   },

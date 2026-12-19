@@ -406,12 +406,18 @@ describe("providers: empty assistant messages + reasoning-only replies", () => {
   });
 });
 
-// ---- settings default ---------------------------------------------------------------------
-describe("settings: agent escalation timeout default", () => {
-  it("defaults to 300 s (was a silent 15-minute hang)", () => {
-    const { defaults } = req("settings.cjs");
-    expect(defaults().agents.timeoutSec).toBe(300);
-    expect(defaults().agents.enabled).toBe(true);
+// ---- settings schema ----------------------------------------------------------------------
+describe("settings schema removes retired controls", () => {
+  it("drops legacy agent-escalation settings with no runtime consumer", () => {
+    const { defaults, sanitize, DEFAULTS_SPEC } = req("settings.cjs");
+    expect(defaults()).not.toHaveProperty("agents");
+    const old = sanitize(DEFAULTS_SPEC, { agents: { enabled: true, timeoutSec: 300 }, alerts: { fullscreen: true, preAlertMin: 20, overdueCapMin: 15 }, voice: { modelId: "obsolete" }, window: { startAtLogin: true }, monitor: { workApps: ["editor"] } });
+    expect(old).not.toHaveProperty("agents");
+    expect(old.alerts).not.toHaveProperty("fullscreen");
+    expect(old.alerts).not.toHaveProperty("preAlertMin");
+    expect(old.voice).not.toHaveProperty("modelId");
+    expect(old.window).not.toHaveProperty("startAtLogin");
+    expect(old.monitor).not.toHaveProperty("workApps");
   });
 });
 

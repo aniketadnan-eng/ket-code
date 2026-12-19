@@ -258,6 +258,7 @@ async function runCoreLoop({
   maxSteps = MAX_STEPS,
   depth = 0,
   maxTokens = DEFAULT_MAX_TOKENS,
+  reasoningEffort = "low",
   contextTokens,
   images = [],
   skillsCatalog = "",
@@ -385,6 +386,7 @@ async function runCoreLoop({
       signal,
       depth,
       maxTokens,
+      reasoningEffort,
       onEvent: emit,
       onTextDelta,
     });
@@ -580,6 +582,7 @@ async function runCoreLoop({
         signal,
         depth,
         maxTokens,
+        reasoningEffort,
         onEvent: emit,
         onTextDelta: (delta) => {
           if (!delta) return;

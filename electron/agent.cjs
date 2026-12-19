@@ -34,7 +34,7 @@ const { createTaskList } = require("./tasklist.cjs");
 const { compactMessages, shouldCompactProactively, isContextLengthError } = require("./compaction.cjs");
 const KNOWN_SERVICES = ["gemini", "chatgpt", "zai", "deepseek", "copilot"];
 
-const WEB_TOOLS = ["web_consult", "web_generate_code", "web_image", "web_login", "self_review", "self_review_apply"];
+const WEB_TOOLS = ["web_consult", "web_search", "news_fetch", "web_fetch", "web_generate_code", "web_image", "web_login", "self_review", "self_review_apply"];
 
 const MENTION_EXT = new Set([".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".css", ".html", ".py", ".ps1", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".sh", ".bat", ".cmd", ".sql", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".xml", ".svg"]);
 

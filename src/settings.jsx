@@ -18,6 +18,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [routineCfg, setRoutineCfg] = useState(null);
   const [appInfo, setAppInfo] = useState(null);
   const [plugins, setPlugins] = useState([]);
+  const [removingPluginId, setRemovingPluginId] = useState(null);
   const [skillsList, setSkillsList] = useState([]);
   const [voices, setVoices] = useState([]);
   const [voiceBusy, setVoiceBusy] = useState(null);   // the STT model download progress
@@ -29,12 +30,18 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [limitMin, setLimitMin] = useState(null); // V5.14.12: the minutes box writes on blur, not on every key
   const [profile, setProfile] = useState(null);
   const [profileDraft, setProfileDraft] = useState("");
+  const [targetDraft, setTargetDraft] = useState("");
   const [facts, setFacts] = useState([]);      // long-term facts saved by the agent (memory_write)
   const loadedTabs = useRef(new Set());
 
   async function loadProfile() {
     const r = await window.ketcode.memory?.profileGet?.();
-    if (r) { setProfile(r); setProfileDraft(r.text ?? ""); }
+    if (r) {
+      setProfile(r);
+      setProfileDraft(r.text ?? "");
+      const target = (r.entries ?? []).find((entry) => /^current target\s*:/i.test(entry));
+      setTargetDraft(target ? target.replace(/^current target\s*:\s*/i, "") : "");
+    }
   }
   useEffect(() => {
     if (page === "Memory") {
@@ -397,6 +404,18 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Memory" && (
         <>
         <div className="card">
+          <h3>Your current target</h3>
+          <div className="meta" style={{ marginBottom: 10 }}>This is a durable, editable goal used to personalize coaching and suggestions. Keep it concrete; you can change or clear it any time.</div>
+          <Row label="Target"><input aria-label="Current target" value={targetDraft} maxLength={300} placeholder="e.g. become confident building and shipping useful apps" onChange={(e) => setTargetDraft(e.target.value)} /></Row>
+          <button className="btn primary" onClick={async () => {
+            const entries = (profile?.entries ?? []).filter((entry) => !/^current target\s*:/i.test(entry));
+            if (targetDraft.trim()) entries.push(`Current target: ${targetDraft.trim()}`);
+            const r = await window.ketcode.memory.profileSave(entries.join("\n"));
+            if (r.ok) { setProfile(r); setProfileDraft(r.text ?? ""); toast?.(targetDraft.trim() ? "Target saved for personalization" : "Target cleared"); }
+            else toast?.(r.error ?? "Could not save target");
+          }}>Save target</button>
+        </div>
+        <div className="card">
           <h3>Shared profile</h3>
           <div className="meta" style={{ marginBottom: 10 }}>One profile shared by Ket Code, Study, Routine and Talk. It may change how Ket talks and helps, never its code or permissions. Cap: {profile?.cap ?? 2000} characters. Never store keys, passwords or file contents.</div>
           <textarea rows={9} style={{ width: "100%" }} value={profileDraft} onChange={(e) => setProfileDraft(e.target.value)} />
@@ -441,15 +460,34 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
 
       {page === "Plugins" && (
         <div className="card">
-          <h3>Plugins <span className="meta">(Claude Code format)</span></h3>
-          <div className="meta" style={{ marginBottom: 10 }}>Drop plugins into <code>%LOCALAPPDATA%\KetCode\plugins\&lt;name&gt;\</code> with <code>.claude-plugin/plugin.json</code>, skills/, commands/, agents/, hooks/, .mcp.json. Restart Ket to load them.</div>
-          {plugins.length === 0 ? <div className="empty">No plugins installed.</div> : plugins.map((p) => (
+          <h3>Plugins <span className="meta">Skills · commands · agents · MCP</span></h3>
+          <div className="meta" style={{ marginBottom: 10 }}>Add a plugin folder or a standalone Markdown skill from your computer. Ket normalizes standalone skills into its supported layout. Review plugins you trust: MCP servers and hooks can run code when started or used.</div>
+          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+            <button className="btn primary" onClick={async () => {
+              const r = await window.ketcode.plugins.install();
+              if (r?.ok) { const list = await window.ketcode.plugins.list(); setPlugins(list); toast(r.converted ? `Added ${r.plugin?.name ?? r.id} — wrapped standalone SKILL.md as a Ket skill` : `Added ${r.plugin?.name ?? r.id}`); }
+              else if (!r?.canceled) toast(r?.error ?? "Could not add plugin");
+            }}>＋ Add plugin / skill</button>
+            <button className="btn" onClick={async () => setPlugins(await window.ketcode.plugins.list())}>Refresh</button>
+          </div>
+          {plugins.length === 0 ? <div className="empty">No plugins installed yet. Add a local plugin folder to get started.</div> : plugins.map((p) => (
             <div key={p.id} className="mrow2">
               <span className="nm">{p.name}</span>
               <span className="url">{p.version} · {p.skills.length} skills · {p.commands.length} commands · {Object.keys(p.mcpServers).length} MCP</span>
               {Object.keys(p.mcpServers).map((name) => (
                 <button key={name} className="btn" onClick={async () => { const r = await window.ketcode.plugins.mcpStart(name); toast(r.ok ? `MCP ${name}: ${r.tools?.length ?? 0} tools` : r.error); }}>{name} ▶</button>
               ))}
+              {removingPluginId === p.id ? <>
+                <span className="meta">Remove installed copy?</span>
+                <button className="btn danger" onClick={async () => {
+                  const r = await window.ketcode.plugins.remove(p.id);
+                  setRemovingPluginId(null);
+                  if (r.ok) { setPlugins(await window.ketcode.plugins.list()); toast(`Removed ${p.name}`); }
+                  else toast(r.error ?? "Could not remove plugin");
+                }}>Confirm remove</button>
+                <button className="btn" onClick={() => setRemovingPluginId(null)}>Cancel</button>
+              </> : <button className="btn" onClick={() => setRemovingPluginId(p.id)}>Remove</button>}
+              {p.errors?.length > 0 && <div className="meta" style={{ flexBasis: "100%", color: "var(--danger, #f66)" }}>Some items could not load: {p.errors.join(" · ")}</div>}
             </div>
           ))}
         </div>

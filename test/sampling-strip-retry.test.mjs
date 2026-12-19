@@ -48,7 +48,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
     expect(body.temperature).toBe(0.5);
     expect(body.top_p).toBe(0.9);
     expect(body.presence_penalty).toBe(1.5);
-    expect(body.reasoning_effort).toBe("low"); // not a local-only key - stays on the wire
+    expect(body.reasoning_effort).toBeUndefined(); // unknown upstream capability: do not send an unverified effort value
     expect(body.top_k).toBeUndefined();            // the 502 shape: the llama.cpp param must NOT reach a cloud endpoint
     expect(body.reasoning_budget_tokens).toBeUndefined();
     expect(body.chat_template_kwargs).toBeUndefined();
@@ -77,7 +77,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
     expect(cfg.sampling.top_k).toBe(20);                // copy semantics: the caller cfg is never mutated
   });
 
-  it("FIX 1: a local (non-PolyStrata) endpoint also loses the llama.cpp-only keys", () => {
+  it("a local (non-PolyStrata) inference endpoint retains local sampler keys", () => {
     const body = requestBody({
       url: "http://127.0.0.1:1234/v1/chat/completions", // local, not :8080, model not qwen4/polystrata
       protocol: "openai",
@@ -86,9 +86,9 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
       sampling: { top_k: 20, chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "off" },
     });
     expect(body.top_p).toBe(0.8); // LOCAL_SAMPLING_DEFAULTS still fills untouched fields
-    expect(body.top_k).toBeUndefined(); // strict rule: ONLY PolyStrata keeps top_k
-    expect(body.chat_template_kwargs).toBeUndefined();
-    expect(body.reasoning_effort).toBe("off"); // not one of the four stripped keys - stays on the wire
+    expect(body.top_k).toBe(20);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.reasoning_effort).toBe("none"); // provider-compatible API field for non-thinking mode
   });
 
   it("FIX 2: PolyStrata port 8080 NON-THINKING keeps top_k 20 and enforces presence_penalty 1.5", () => {
@@ -106,7 +106,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
     expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
-  it("FIX 2: PolyStrata port 8080 THINKING keeps top_k 20 and enforces presence_penalty 0.3", () => {
+  it("FIX 2: PolyStrata port 8080 THINKING keeps top_k 20 and enforces presence_penalty 0", () => {
     const body = requestBody({
       url: "http://127.0.0.1:8080/v1/chat/completions",
       protocol: "openai",
@@ -115,7 +115,7 @@ describe("ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bo
       sampling: { chat_template_kwargs: { enable_thinking: true } },
     });
     expect(body.top_k).toBe(20);
-    expect(body.presence_penalty).toBe(0.3);
+    expect(body.presence_penalty).toBe(0);
     expect(body.temperature).toBe(1.0);
     expect(body.top_p).toBe(0.95);
     expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });

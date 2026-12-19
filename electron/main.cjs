@@ -370,6 +370,12 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     if (secret && !entries.some((e) => e.id === secret.id)) entries.push(secret);
   }
   if (!entries.length) throw new Error('No model configured — click "+ New" under the box to add one.');
+  if (stores.settings.get().models?.zeroSpendMode !== false) {
+    const { filterZeroCost, explainBlocked } = require("./cost-guard.cjs");
+    const allowed = filterZeroCost(entries);
+    if (!allowed.length) throw new Error(explainBlocked(entries));
+    entries.splice(0, entries.length, ...allowed);
+  }
   const session = stores.sessions.get(sessionId);
   const cloudImagesAllowed = typeof allowCloudImages === "boolean" ? allowCloudImages : session?.allowCloudImages === true;
   // A failed/stopped turn leaves an EMPTY bot message in the session. Many providers —
@@ -961,6 +967,7 @@ function registerIpc() {
         protocol: src.protocol || "openai",
         model: String(def.model),
         apiKey: src.apiKey,
+        costTier: src.costTier ?? "unknown",
         type: "single",
       });
       touched.push(`${name} → ${saved.model}`);
@@ -970,7 +977,12 @@ function registerIpc() {
     stores.settings.set({ pipeline: { roles } });
     return { ok: true, touched, roles };
   });
-  ipcMain.handle("models:test", async (_e, cfg) => require("./providers.cjs").testModel(cfg));
+  ipcMain.handle("models:test", async (_e, cfg) => {
+    if (stores.settings.get().models?.zeroSpendMode !== false && !require("./cost-guard.cjs").filterZeroCost([cfg]).length) {
+      return { ok: false, error: require("./cost-guard.cjs").explainBlocked([cfg]) };
+    }
+    return require("./providers.cjs").testModel(cfg);
+  });
 
   // sessions
   ipcMain.handle("sessions:list", (_e, mode) => stores.sessions.list(mode));
@@ -1243,7 +1255,58 @@ function registerIpc() {
   });
 
   // plugins + mcp
+  const refreshPlugins = () => {
+    state.plugins = require("./plugins.cjs").loadAll({ pluginsDir: path.join(stores.dir, "plugins"), disabled: stores.settings.get().plugins.disabled });
+    return state.plugins.plugins;
+  };
   ipcMain.handle("plugins:list", () => state.plugins?.plugins ?? []);
+  ipcMain.handle("plugins:install", async () => {
+    const picked = await dialog.showOpenDialog(state.window, { title: "Add a plugin folder or Markdown skill", properties: ["openDirectory", "openFile"], filters: [{ name: "Plugin / skill files", extensions: ["md", "json"] }] });
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true };
+    const selected = path.resolve(picked.filePaths[0]);
+    const selectedIsFile = fs.existsSync(selected) && fs.statSync(selected).isFile();
+    const source = selectedIsFile ? path.dirname(selected) : selected;
+    const isMarkdownSkill = selectedIsFile && path.extname(selected).toLowerCase() === ".md";
+    if (selectedIsFile && !isMarkdownSkill) return { ok: false, error: "Only a Markdown skill file or a plugin folder can be added." };
+    const id = path.basename(isMarkdownSkill ? selected.slice(0, -3) : source).replace(/[^a-zA-Z0-9._-]/g, "-");
+    if (!id || id === "." || id === "..") return { ok: false, error: "Invalid plugin folder name" };
+    const destination = path.join(stores.dir, "plugins", id);
+    if (fs.existsSync(destination)) return { ok: false, error: `A plugin named ${id} is already installed. Remove it first.` };
+    const parsed = require("./plugins.cjs").loadOne(source, { id });
+    const looseSkill = isMarkdownSkill ? selected : ["SKILL.md", "skill.md"].map((name) => path.join(source, name)).find((file) => fs.existsSync(file) && fs.statSync(file).isFile());
+    if (!parsed.skills.length && !parsed.commands.length && !parsed.agents.length && !Object.keys(parsed.mcpServers).length && !parsed.hooks.length && !looseSkill) {
+      return { ok: false, error: "No supported skills, commands, agents, hooks, or MCP servers were found. A single SKILL.md is supported and will be wrapped as a Ket skill." };
+    }
+    try {
+      await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+      if (isMarkdownSkill) await fs.promises.mkdir(destination, { recursive: false });
+      else await fs.promises.cp(source, destination, { recursive: true, errorOnExist: true, force: false });
+      // Compatibility shim: accept a standalone .md skill or a folder containing SKILL.md
+      // and normalize it to the skills/<id>/SKILL.md layout expected by Ket skill loaders.
+      if (looseSkill) require("./plugins.cjs").installStandaloneSkill({ pluginDir: destination, skillFile: looseSkill, name: id });
+      refreshPlugins();
+      return { ok: true, id, plugin: state.plugins.plugins.find((p) => p.id === id), converted: Boolean(looseSkill && !parsed.skills.length) };
+    } catch (e) {
+      await fs.promises.rm(destination, { recursive: true, force: true }).catch(() => {});
+      return { ok: false, error: String(e?.message ?? e) };
+    }
+  });
+  ipcMain.handle("plugins:remove", async (_e, id) => {
+    const safeId = String(id ?? "");
+    if (!/^[a-zA-Z0-9._-]+$/.test(safeId) || safeId === "." || safeId === "..") return { ok: false, error: "Invalid plugin id" };
+    const root = path.resolve(path.join(stores.dir, "plugins"));
+    const target = path.resolve(root, safeId);
+    if (path.dirname(target) !== root) return { ok: false, error: "Invalid plugin path" };
+    try {
+      for (const [name, client] of state.mcp ?? []) {
+        const owned = (state.plugins?.plugins ?? []).some((p) => p.id === safeId && Object.hasOwn(p.mcpServers, name));
+        if (owned) { await client.stop().catch(() => {}); state.mcp.delete(name); }
+      }
+      await fs.promises.rm(target, { recursive: true, force: true });
+      refreshPlugins();
+      return { ok: true };
+    } catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
+  });
   ipcMain.handle("mcp:start", async (_e, serverName) => {
     const def = Object.values(state.plugins?.plugins ?? []).flatMap((p) => Object.values(p.mcpServers)).find((s) => s.name === serverName);
     if (!def) return { ok: false, error: "No such MCP server" };

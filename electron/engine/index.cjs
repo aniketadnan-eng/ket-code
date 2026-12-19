@@ -428,7 +428,16 @@ async function runTurn(opts = {}) {
   }
 
   const configuredMax = Number(maxTokens ?? s?.pipeline?.maxTokens ?? 0);
-  const effectiveMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
+  const requestedMaxTokens = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : DEFAULT_MAX_TOKENS;
+  // Local-first latency: ordinary chat gets a concise completion budget by default;
+  // code/task loops and user-requested long-form answers retain the full configured cap.
+  const performance = require("./performance.cjs");
+  const effectiveMaxTokens = performance.budgetForTurn({
+    configured: requestedMaxTokens,
+    intent: route.intent,
+    userText: effectiveUserText,
+  });
+  const reasoningEffort = performance.reasoningEffortForTurn({ intent: route.intent, userText: effectiveUserText });
 
   if (typeof callModel !== "function") {
     emit({ tier: tierForEntry(entries?.[0]), model: modelLabel });
@@ -746,6 +755,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
+      reasoningEffort,
       contextTokens: promptContextTokens,
       maxSteps,
       skillsCatalog,
@@ -778,6 +788,7 @@ async function runTurn(opts = {}) {
         signal,
         images,
         maxTokens: effectiveMaxTokens,
+      reasoningEffort,
         contextTokens: promptContextTokens,
       maxSteps,
         skillsCatalog,
@@ -822,6 +833,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
+      reasoningEffort,
       contextTokens: promptContextTokens,
       maxSteps,
       skillsCatalog,
@@ -852,6 +864,7 @@ async function runTurn(opts = {}) {
         signal,
         images,
         maxTokens: effectiveMaxTokens,
+      reasoningEffort,
         contextTokens: contextTokensIn,
         maxSteps,
         skillsCatalog,
@@ -975,6 +988,7 @@ async function runTurn(opts = {}) {
           signal,
           images,
           maxTokens: effectiveMaxTokens,
+      reasoningEffort,
           contextTokens: promptContextTokens,
       maxSteps,
           skillsCatalog,
@@ -1156,6 +1170,7 @@ async function runTurn(opts = {}) {
       signal,
       images,
       maxTokens: effectiveMaxTokens,
+      reasoningEffort,
       contextTokens: promptContextTokens,
       maxSteps,
       skillsCatalog,

@@ -42,7 +42,7 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fc-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "a.js"), "const x = 1;\n", "utf8");
-    execSync("git add a.js && git commit -m init", { cwd: tmp, stdio: "pipe" });
+    execSync('git add a.js && git -c user.name="KetCode Test" -c user.email="ketcode-test@example.invalid" commit -m init', { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "a.js"), "const x = 2;\n", "utf8");
 
     const callLocal = vi.fn(async () => ({ text: "OK" }));
@@ -75,7 +75,7 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-e2e-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "app.js"), "const val = 1;\n", "utf8");
-    execSync("git add app.js && git commit -m init", { cwd: tmp, stdio: "pipe" });
+    execSync('git add app.js && git -c user.name="KetCode Test" -c user.email="ketcode-test@example.invalid" commit -m init', { cwd: tmp, stdio: "pipe" });
 
     const events = [];
     let step = 0;

@@ -764,6 +764,22 @@ const BUILTIN_TOOLS = [
     },
   },
   {
+    name: "news_fetch", approval: "write", group: "web",
+    description: "Fetch dated recent headlines from free Google News RSS and Hacker News Algolia. Returns only items with parseable publication timestamps within the requested window. Use short, non-sensitive queries. This is a first-pass news feed, not exhaustive web search.",
+    inputSchema: { type: "object", properties: { query: { type: "string", description: "Topic, skill goal, or technology to look up (no private details)." }, window_days: { type: "number", description: "Age limit in days (1-30, default 7)" }, limit: { type: "number", description: "Headlines per source, 1-8 (default 5)" } }, required: ["query"] },
+    async run({ query, window_days, limit }, ctx) {
+      return require("./news-fetch.cjs").fetchNews(query, { signal: ctx.signal, windowDays: window_days, limit });
+    },
+  },
+  {
+    name: "web_search", approval: "write", group: "web",
+    description: "Search recent/current public web pages through DuckDuckGo and return up to 5 titles, links, and snippets. Use a short, non-sensitive query; never include secrets, private messages, or personal identifiers. Search does not fetch/open the result pages.",
+    inputSchema: { type: "object", properties: { query: { type: "string", description: "Short public-web search query; do not include private or sensitive details." }, limit: { type: "number", description: "Maximum results (1-8; default 5)" } }, required: ["query"] },
+    async run({ query, limit }, ctx) {
+      return require("./ddg-search.cjs").searchDuckDuckGo(query, { signal: ctx.signal, limit });
+    },
+  },
+  {
     name: "web_fetch", approval: "write", group: "web",
     description: "Fetch a web page URL and return readable text (100 KB cap).",
     inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },

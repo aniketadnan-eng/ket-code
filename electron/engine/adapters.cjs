@@ -254,7 +254,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   // default pool (composer pick + fallback order); `makeCaller([entry])` lets the
   // engine call one role model (Chat, Planner, Coder/Subagent, Local).
   function makeCaller(poolEntries) {
-  return async function callModelWithPool({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, onEvent: callEvent } = {}) {
+  return async function callModelWithPool({ messages, systemPrompt, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, reasoningEffort = "low", onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
     const fullMessages = normalizeMessages(messages, systemPrompt);
@@ -342,6 +342,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
             system: systemPrompt,
             tools: toolDefs,
             maxTokens,
+            sampling: { reasoning_effort: reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" } },
           },
           (ev) => {
             if (ev?.error) streamError = String(ev.error);

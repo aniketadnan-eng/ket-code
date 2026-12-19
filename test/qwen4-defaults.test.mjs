@@ -31,7 +31,7 @@ describe("Hermes: Qwen4 PolyStrata sampling defaults", () => {
     expect(body.top_p).toBe(0.8);
     expect(body.top_k).toBe(20);
     expect(body.presence_penalty).toBe(1.5);
-    expect(body.reasoning_effort).toBe("off");
+    expect(body.reasoning_effort).toBe("none");
     expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
     expect(body.reasoning_budget_tokens).toBeUndefined(); // chat mode carries no thinking budget
   });
@@ -40,15 +40,82 @@ describe("Hermes: Qwen4 PolyStrata sampling defaults", () => {
     const body = requestBody({ ...QWEN_CFG, sampling: { temperature: 0.2 } });
     expect(body.temperature).toBe(0.7); // FIX 2: non-thinking temperature is ENFORCED - the caller cannot override it
     expect(body.top_p).toBe(0.8); // untouched fields stay at the PolyStrata chat default
-    expect(body.reasoning_effort).toBe("off");
+    expect(body.reasoning_effort).toBe("none");
     expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
   it("a local qwen4 endpoint is a PolyStrata target by MODEL NAME (FIX 1) and gets the enforced non-thinking dials", () => {
     const body = requestBody({ ...QWEN_CFG, url: "http://127.0.0.1:1234/v1" });
     expect(body.temperature).toBe(0.7); // the qwen4 model name marks it PolyStrata -> enforced dials override the caller 0.4
-    expect(body.reasoning_effort).toBe("off");
+    expect(body.reasoning_effort).toBe("none");
     expect(body.reasoning_budget_tokens).toBeUndefined();
+  });
+
+  it("ordinary chat keeps reasoning off even when tool schemas are present and preserves the small cap", () => {
+    const body = requestBody({
+      ...QWEN_CFG,
+      maxTokens: 1200,
+      tools: [{ name: "read_file", description: "read", inputSchema: { type: "object", properties: {} } }],
+      sampling: { reasoning_effort: "off" },
+    });
+    expect(body.reasoning_effort).toBe("none");
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.max_tokens).toBe(1200);
+    expect(body.temperature).toBe(0.7);
+    expect(body.top_p).toBe(0.8);
+    expect(body.top_k).toBe(20);
+    expect(body.presence_penalty).toBe(1.5);
+    expect(body.min_p).toBe(0);
+    expect(body.repetition_penalty).toBe(1);
+  });
+
+  it.each(["low", "xhigh"])("an explicit %s effort enables PolyStrata thinking even without tools", (effort) => {
+    const body = requestBody({ ...QWEN_CFG, sampling: { reasoning_effort: effort } });
+    expect(body.reasoning_effort).toBe(effort);
+    expect(body.chat_template_kwargs.enable_thinking).toBe(true);
+  });
+
+  it("coding turns keep Qwen reasoning enabled at the configured low effort", () => {
+    const body = requestBody({
+      ...QWEN_CFG,
+      tools: [{ name: "read_file", description: "read", inputSchema: { type: "object", properties: {} } }],
+      sampling: { reasoning_effort: "low" },
+    });
+    expect(body.chat_template_kwargs.enable_thinking).toBe(true);
+    expect(body.reasoning_effort).toBe("low");
+    expect(body.temperature).toBe(1.0);
+    expect(body.top_p).toBe(0.95);
+    expect(body.presence_penalty).toBe(0);
+    expect(body.min_p).toBe(0);
+    expect(body.repetition_penalty).toBe(1);
+  });
+
+  it("non-PolyStrata local inference endpoints retain local sampler defaults", () => {
+    const body = requestBody({
+      ...QWEN_CFG,
+      url: "http://127.0.0.1:9090/v1",
+      model: "local-other-model",
+      sampling: { min_p: 0, repetition_penalty: 1, chat_template_kwargs: { enable_thinking: true } },
+    });
+    expect(body.top_k).toBe(20);
+    expect(body.min_p).toBe(0);
+    expect(body.repetition_penalty).toBe(1);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
+  });
+
+  it("unknown cloud-compatible routes strip local extensions and unverified reasoning values, including with tools", () => {
+    const body = requestBody({
+      ...QWEN_CFG,
+      url: "http://127.0.0.1:20128/v1",
+      model: "upstream-unknown-model",
+      tools: [{ name: "read_file", description: "read", inputSchema: { type: "object", properties: {} } }],
+      sampling: { reasoning_effort: "xhigh", chat_template_kwargs: { enable_thinking: true }, top_k: 20, min_p: 0, repetition_penalty: 1 },
+    });
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.chat_template_kwargs).toBeUndefined();
+    expect(body.top_k).toBeUndefined();
+    expect(body.min_p).toBeUndefined();
+    expect(body.repetition_penalty).toBeUndefined();
   });
 
   it("a cloud endpoint is never touched by the local defaults", () => {

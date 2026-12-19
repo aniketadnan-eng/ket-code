@@ -245,7 +245,7 @@ describe("Task 3: engine event log", () => {
       expect(success).toBeTruthy();
       expect(success.provider).toBe("Backup model");
       expect(success.requested_model).toBe("backup-model");
-      expect(success.max_tokens).toBe(8192);
+      expect(success.max_tokens).toBe(1200); // concise chat budget cap applied before provider call
       expect(success.finish_reason).toBe("stop");
       expect(success.http_status).toBe(200);
       expect(success.usage).toEqual({ prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 });

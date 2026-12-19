@@ -72,12 +72,12 @@ describe("Bug B + C: sampling isolation (OmniRoute vs PolyStrata)", () => {
   });
   it("PolyStrata :8080 non-thinking: presence_penalty 1.5, temp 0.7, top_p 0.8, top_k 20, effort off", () => {
     const b = body(POLY_URL, POLY_MODEL, undefined);
-    expect([b.presence_penalty, b.temperature, b.top_p, b.top_k, b.reasoning_effort]).toEqual([1.5, 0.7, 0.8, 20, "off"]);
+    expect([b.presence_penalty, b.temperature, b.top_p, b.top_k, b.reasoning_effort]).toEqual([1.5, 0.7, 0.8, 20, "none"]);
     expect(b.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
-  it("PolyStrata :8080 thinking: presence_penalty 0.3, temp 1.0, top_p 0.95, top_k 20; caller cannot weaken the dials", () => {
+  it("PolyStrata :8080 thinking: presence_penalty 0, temp 1.0, top_p 0.95, top_k 20; caller cannot weaken the dials", () => {
     const b = body(POLY_URL, POLY_MODEL, { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: "low", reasoning_budget_tokens: 512, presence_penalty: 0, temperature: 0.1 });
-    expect([b.presence_penalty, b.temperature, b.top_p, b.top_k]).toEqual([0.3, 1, 0.95, 20]);
+    expect([b.presence_penalty, b.temperature, b.top_p, b.top_k]).toEqual([0, 1, 0.95, 20]);
     expect([b.reasoning_effort, b.reasoning_budget_tokens]).toEqual(["low", 512]);
     expect(b.chat_template_kwargs.enable_thinking).toBe(true);
   });

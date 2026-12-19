@@ -34,9 +34,12 @@ const LOCAL_SAMPLING_DEFAULTS = Object.freeze({ top_p: 0.8, top_k: 20 });
 // orchestrator endpoint (127.0.0.1:8080): instant Q&A replies with zero thinking delay
 // (enable_thinking false + effort "off" + Qwen 4 non-thinking sampling). The local diff
 // reviewer overrides these per-request with its own low-reasoning spec (see agent.cjs).
-const POLYSTRATA_SAMPLING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5, reasoning_effort: "off", chat_template_kwargs: { enable_thinking: false } });
+const POLYSTRATA_SAMPLING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5, min_p: 0, repetition_penalty: 1, reasoning_effort: "off", chat_template_kwargs: { enable_thinking: false } });
 const POLYSTRATA_URL_RE = /127\.0\.0\.1:8080|\[::1\]:8080/;
 function isPolyStrata(url) { return POLYSTRATA_URL_RE.test(String(url ?? "")); }
+function isOmniRouteEndpoint(url) {
+  try { return new URL(String(url ?? "")).port === "20128"; } catch { return /127\\.0\\.0\\.1:20128|localhost:20128/i.test(String(url ?? "")); }
+}
 
 // ket-unified FIX 1: "PolyStrata target" = a LOCAL endpoint that is the inference port 8080,
 // OR any model explicitly named qwen4 / polystrata ON A LOCAL endpoint (the model-name fallback
@@ -50,11 +53,11 @@ function isPolyStrataTarget({ url, model } = {}) {
 
 // ket-unified FIX 2: Qwen 4 anti-loop sampling. The four dials (temperature, top_p, top_k,
 // presence_penalty) are ENFORCED per thinking mode - the caller cannot override them - and the
-// caller's chat_template_kwargs.enable_thinking picks the mode. Non-thinking: presence_penalty
-// 1.5 kills repetition loops; thinking: a light 0.3 keeps Qwen 4 from repeating while leaving
-// reasoning free. Other caller fields (reasoning_effort, reasoning_budget_tokens) ride through.
-const QWEN4_NON_THINKING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5 });
-const QWEN4_THINKING = Object.freeze({ temperature: 1.0, top_p: 0.95, top_k: 20, presence_penalty: 0.3 });
+// caller's chat_template_kwargs.enable_thinking picks the mode. Non-thinking uses
+// presence_penalty 1.5; thinking uses 0 to preserve the configured reasoning distribution.
+// Other caller fields (reasoning_effort, reasoning_budget_tokens) ride through.
+const QWEN4_NON_THINKING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5, min_p: 0, repetition_penalty: 1 });
+const QWEN4_THINKING = Object.freeze({ temperature: 1.0, top_p: 0.95, top_k: 20, presence_penalty: 0, min_p: 0, repetition_penalty: 1 });
 function polyStrataSampling(sampling) {
   const caller = sampling && typeof sampling === "object" ? sampling : {};
   const ctk = caller.chat_template_kwargs && typeof caller.chat_template_kwargs === "object" ? caller.chat_template_kwargs : {};
@@ -130,7 +133,9 @@ function openaiBody({ model, messages, tools, toolChoice, maxTokens, temperature
     if (sampling.top_p != null) body.top_p = sampling.top_p;
     if (sampling.top_k != null) body.top_k = sampling.top_k;
     if (sampling.presence_penalty != null) body.presence_penalty = sampling.presence_penalty;
-    if (sampling.reasoning_effort != null) body.reasoning_effort = sampling.reasoning_effort;
+    if (sampling.min_p != null) body.min_p = sampling.min_p;
+    if (sampling.repetition_penalty != null) body.repetition_penalty = sampling.repetition_penalty;
+    if (sampling.reasoning_effort != null) body.reasoning_effort = sampling.reasoning_effort === "off" ? "none" : sampling.reasoning_effort;
     if (sampling.reasoning_budget_tokens != null) body.reasoning_budget_tokens = sampling.reasoning_budget_tokens;
     if (sampling.chat_template_kwargs != null) body.chat_template_kwargs = sampling.chat_template_kwargs; // ket-unified PHASE 2: per-request thinking toggle (local engines honor it; the cloud strip removes it on non-local endpoints)
   }
@@ -202,31 +207,49 @@ function geminiBody({ model, messages, tools, maxTokens, temperature, stream, sy
   return body;
 }
 
-const LOCAL_ONLY_KEYS = ["top_k", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs"];
+const LOCAL_ONLY_KEYS = ["top_k", "min_p", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs"];
 function requestBody(cfg) {
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
   // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
   // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
   let sampling = cfg.sampling;
-  if (isPolyStrataTarget({ url: cfg.url, model: cfg.model })) {
+  const polyStrataTarget = isPolyStrataTarget({ url: cfg.url, model: cfg.model });
+  if (polyStrataTarget) {
     const hasTools = Array.isArray(cfg.tools) && cfg.tools.length > 0;
-    const baseSampling = hasTools
+    const requestedEffort = String(sampling?.reasoning_effort ?? "").toLowerCase();
+    // For quick chat, explicitly disabling reasoning must also disable Qwen's template
+    // thinking mode; otherwise it silently burns the chat token budget on hidden thoughts.
+    const effortDisablesThinking = requestedEffort === "off" || requestedEffort === "none";
+    const enableThinking = effortDisablesThinking
+      ? false
+      : (hasTools || Boolean(requestedEffort) || sampling?.chat_template_kwargs?.enable_thinking === true);
+    const baseSampling = hasTools || sampling?.reasoning_effort != null
       ? {
           ...(sampling || {}),
-          chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: true },
-          reasoning_effort: sampling?.reasoning_effort ?? "low",
+          chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: enableThinking },
+          reasoning_effort: sampling?.reasoning_effort ?? (hasTools ? "low" : "off"),
         }
       : sampling;
     sampling = polyStrataSampling(baseSampling);
     if (cfg.protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; }
   } else {
-    if (isLocalEndpoint(cfg.url)) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
-    if (sampling) { sampling = { ...sampling }; for (const k of LOCAL_ONLY_KEYS) delete sampling[k]; }
+    const localEndpoint = isLocalEndpoint(cfg.url);
+    const localInferenceEndpoint = localEndpoint && !isOmniRouteEndpoint(cfg.url);
+    if (localInferenceEndpoint) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
+    if (sampling) {
+      sampling = { ...sampling };
+      // Keep llama.cpp/Qwen extensions on actual local inference endpoints. A local
+      // OmniRoute proxy is different: its upstream is cloud and is not inferable here.
+      if (!localInferenceEndpoint) {
+        for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
+        delete sampling.reasoning_effort;
+      }
+    }
   }
   const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1
     ? [...cfg.tools].sort((a, b) => String(a?.name ?? "").localeCompare(String(b?.name ?? "")))
     : cfg.tools;
-  const thinkingActive = isPolyStrataTarget({ url: cfg.url, model: cfg.model }) && sampling?.chat_template_kwargs?.enable_thinking === true;
+  const thinkingActive = polyStrataTarget && sampling?.chat_template_kwargs?.enable_thinking === true;
   const maxTokens = thinkingActive && (!cfg.maxTokens || cfg.maxTokens < 4096) ? 4096 : cfg.maxTokens;
   const c = (sampling === cfg.sampling && tools === cfg.tools && maxTokens === cfg.maxTokens) ? cfg : { ...cfg, sampling, tools, maxTokens };
   if (cfg.protocol === "anthropic") return anthropicBody(c);

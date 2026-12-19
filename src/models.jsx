@@ -24,6 +24,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   const [url, setUrl] = useState(edit?.url ?? "");
   const [key, setKey] = useState("");
   const [model, setModel] = useState(edit?.model ?? "");
+  const [costTier, setCostTier] = useState(edit?.costTier ?? "unknown");
   const [type, setType] = useState(edit?.type === "manual" ? "Manual (per role)" : "Single API");
   const [protocol, setProtocol] = useState(edit?.protocol ?? "openai");
   const [showKey, setShowKey] = useState(false);
@@ -54,7 +55,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   async function test() {
     setSt({ cls: "", text: "Testing…" });
     try {
-      const r = await window.ketcode.models.test({ url, protocol, apiKey: key, model });
+      const r = await window.ketcode.models.test({ url, protocol, apiKey: key, model, costTier });
       if (r.ok) setSt({ cls: "ok", text: `Reply: ${r.reply.slice(0, 80)}` });
       else setSt({ cls: "bad", text: r.error || "Test failed" });
     } catch (e) { setSt({ cls: "bad", text: e.message }); }
@@ -62,7 +63,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   async function save() {
     if (!url) { setSt({ cls: "bad", text: "URL is required." }); return; }
     try {
-      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model });
+      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier });
       onSaved();
       onClose();
     } catch (e) { setSt({ cls: "bad", text: e.message }); }
@@ -87,6 +88,15 @@ export function ModelDialog({ edit, onClose, onSaved }) {
               <input id="f-model" list="mlist" placeholder="model id" value={model} onChange={(e) => setModel(e.target.value)} />
               <datalist id="mlist">{mlist.map((mm) => <option key={mm} value={mm} />)}</datalist>
             </div>
+          </div>
+          <div className="f"><label>Cost classification</label>
+            <select value={costTier} onChange={(e) => setCostTier(e.target.value)}>
+              <option value="unknown">Unknown — blocked by Zero-spend mode</option>
+              <option value="local">Local inference — no cloud billing</option>
+              <option value="free">Free-tier cloud model</option>
+              <option value="paid">Paid — blocked by Zero-spend mode</option>
+            </select>
+            <div className="hint">Only mark Free tier if this exact API/model is genuinely free and has no billable fallback. A local proxy like OmniRoute may still route to paid models.</div>
           </div>
           <details>
             <summary>Advanced</summary>
@@ -270,7 +280,7 @@ export function ModelsPage({ models, onModels, toast }) {
               <span className="dragbtn" title="Drag to reorder the fallback list">⠿</span>
               <span className="nm">{m.name}</span>
               <span className={`mkind ${m.local ? "local" : "cloud"}`}>{m.local ? "Local" : "Cloud"}</span>
-              <span className="url">{m.url}{m.model ? ` · ${m.model}` : ""} · {m.protocol}</span>
+              <span className="url">{m.url}{m.model ? ` · ${m.model}` : ""} · {m.protocol} · cost: {m.costTier ?? "unknown"}</span>
               <div className="mrow-actions">
                 <button className="btn btn-sm2" onClick={() => move(m.id, -1)} title="Earlier in fallback">↑</button>
                 <button className="btn btn-sm2" onClick={() => move(m.id, 1)} title="Later in fallback">↓</button>
@@ -288,6 +298,14 @@ export function ModelsPage({ models, onModels, toast }) {
             <h3>Limits & routing</h3>
             <p className="card-sub">Keep usage under control and choose how helpers split tasks.</p>
           </div>
+        </div>
+        <div className="setrow">
+          <div><div className="lbl">Zero-spend guard</div><div className="hint2">Only run confirmed local models and entries marked Free tier. Unknown/paid models are skipped. Free providers can still change their terms.</div></div>
+          <Switch on={settings.models.zeroSpendMode !== false} onChange={(v) => {
+            const modelsNext = { ...settings.models, zeroSpendMode: v };
+            setSettings({ ...settings, models: modelsNext });
+            window.ketcode.settings.set({ models: { zeroSpendMode: v } });
+          }} />
         </div>
         <div className="setrow">
           <div><div className="lbl">Daily cap per model</div><div className="hint2">Requests per model per day; 0 = unlimited. A capped model is skipped automatically.</div></div>

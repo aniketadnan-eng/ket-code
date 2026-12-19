@@ -27,6 +27,21 @@ function listDirSafe(dir) {
   catch { return []; }
 }
 
+/** Convert a plain Markdown skill into Ket/Claude's supported plugin skill layout. */
+function installStandaloneSkill({ pluginDir, skillFile, name } = {}) {
+  const source = path.resolve(String(skillFile ?? ""));
+  const root = path.resolve(String(pluginDir ?? ""));
+  const safeName = String(name ?? path.basename(source, path.extname(source))).replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 80);
+  if (!safeName || safeName === "." || safeName === "..") throw new Error("Invalid skill name");
+  const stat = fs.statSync(source);
+  if (!stat.isFile() || stat.size <= 0 || stat.size > 200_000) throw new Error("Skill file must be a non-empty Markdown file under 200 KB");
+  const destDir = path.join(root, "skills", safeName);
+  fs.mkdirSync(destDir, { recursive: true });
+  const dest = path.join(destDir, "SKILL.md");
+  fs.copyFileSync(source, dest);
+  return { name: safeName, path: dest, bytes: stat.size };
+}
+
 function loadOne(dir, { id } = {}) {
   const errors = [];
   let manifest = null, manifestDir = null;
@@ -300,4 +315,4 @@ function loadProjectMcp(projectDir) {
   return out;
 }
 
-module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands, loadAgents, loadProjectMcp };
+module.exports = { loadAll, loadOne, expandCommand, parseFrontmatter, runPluginHooks, loadCommands, loadAgents, loadProjectMcp, installStandaloneSkill };

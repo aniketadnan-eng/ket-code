@@ -561,7 +561,7 @@ export function App() {
     try {
       const turnResult = await window.ketcode.chat.send({
         sessionId: thread.id, mode: threadMode, text: text || (files.length ? `Please look at my attached file(s) — ${files.map((f) => f.name).join(", ")}` : ""),
-        modelId: activeModel?.id, permMode, routeMode, allowCloudImages,
+        modelId: activeModel?.id, permMode, routeMode: opts.routeMode ?? routeMode, allowCloudImages,
         files: files.map((f) => ({ name: f.name, mime: f.mime, b64: f.b64, size: f.size })),
         images: files.filter((f) => /^image\//.test(f.mime)).map((f) => ({ mime: f.mime, data: f.b64 })),
       });
@@ -1033,6 +1033,10 @@ export function App() {
                         }}>↩ Undo last task</button>
                     ) : null}
                     <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                      <button className="btn" id="dailyCoach" title="Use your saved profile and fresh web research to create one focused daily question" onClick={() => send(
+                        "Be my concise daily growth coach. Use my saved profile, goals, preferences, and recent conversation to identify what matters to me now. First call news_fetch with a short query derived from my saved target (no private details) for dated Google News RSS and Hacker News items from the last 7 days. Then use web_search only if you need broader sources. Give up to 3 items with the exact returned dates and links; do not invent recency or citations. Then ask me ONE highly personalized question that helps me understand the most useful development and make progress toward my target. Finish with one realistic action I can do in 15 minutes today. Keep it encouraging, specific, and brief. If fresh sources are unavailable, say so plainly and ask a useful goal-focused question without pretending you checked the news.",
+                        { routeMode: "web" },
+                      )}>✦ Daily coach</button>
                       <div className="route-seg" id="routeSeg" title="Web Help = ask a free web AI first · Self = your models only, never web AI">
                         {ROUTES.map(([v, label, hint]) => (
                           <button key={v} className={routeMode === v ? "on" : ""} title={hint}

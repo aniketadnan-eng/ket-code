@@ -2,7 +2,6 @@
 // (model ships with the app; no download, no consent dialog needed) with provider STT as a
 // fallback for users who configure one. Provider path uses the OpenAI-compatible
 // /audio/transcriptions interface.
-const { utilityProcess } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const providers = require("./providers.cjs");
@@ -44,6 +43,8 @@ class STTService {
     if (this.ready) return this.ready;
     this.ready = new Promise((resolve, reject) => {
       if (!this.available) { reject(new Error("The offline voice model is not bundled in this build.")); return; }
+      // Load Electron lazily so path/model discovery remains testable in plain Node.
+      const { utilityProcess } = require("electron");
       const child = utilityProcess.fork(path.join(__dirname, "stt-worker.mjs"), [], {
         serviceName: "ket-stt",
         env: { ...process.env, KET_STT_MODELS: this.modelPath },

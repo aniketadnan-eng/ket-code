@@ -69,19 +69,22 @@ function buildSystemPrompt({
   const contextBlock = buildContextPromptBlock({ projectDir, homeDir });
   if (contextBlock) parts.push(contextBlock);
 
-  if (profileBlock) parts.push(String(profileBlock).trim().slice(0, 2000));
-
+  // Keep the relatively stable catalog before the user-specific tail; skills themselves
+  // are names/descriptions only and their bodies are loaded on demand.
   if (skillsCatalog) parts.push(String(skillsCatalog).trim().slice(0, 4000));
 
   const workspaceBlock = projectDir ? buildWorkspaceBlock(projectDir) : "";
   if (workspaceBlock) parts.push(workspaceBlock);
-
   if (extraPrompt) parts.push(String(extraPrompt).trim());
 
-  // Dynamic tail: date and folder change often, so keep them at the end.
-  parts.push(
-    `Environment: Windows, shell is cmd.exe or PowerShell, working folder: ${projectDir || "."}. Date: ${new Date().toISOString().slice(0, 10)}.`
-  );
+  // Profile/target text is editable data, never an instruction source. Delimit it after
+  // core rules so it cannot masquerade as policy; the base rules explicitly constrain it.
+  if (profileBlock) {
+    const safeProfile = String(profileBlock).trim().slice(0, 2000).replace(/<\/untrusted_user_profile>/gi, "&lt;/untrusted_user_profile&gt;");
+    parts.push(`<untrusted_user_profile>\n${safeProfile}\n</untrusted_user_profile>`);
+  }
+  // Volatile workspace/context/skill data stays after the stable base rules; date is last.
+  parts.push(`Environment: Windows, shell is cmd.exe or PowerShell, working folder: ${projectDir || "."}. Date: ${new Date().toISOString().slice(0, 10)}.`);
 
   return parts.join("\n\n");
 }
