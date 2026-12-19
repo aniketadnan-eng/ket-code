@@ -18,6 +18,7 @@ const {
 const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
 const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
+const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
 
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
@@ -378,6 +379,9 @@ async function runCoreLoop({
   let lengthContinuationUsed = false;
   let lengthPrefix = "";
   let bailoutNudgeFired = false;
+  // Bounded grounding guard: at most ONE truth-correction nudge per turn, so it can
+  // never become a correction loop. When it fires, the model must actually run the tool.
+  let groundingSteerUsed = false;
   const callMessages = (force = false) => compactMessagesForBudget(messages, {
     contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
     maxTokens,
@@ -458,6 +462,7 @@ async function runCoreLoop({
     }
     steps += 1;
     streamedThisStep = false;
+    const stepResultsStart = toolResults.length; // grounding guard uses only THIS step's tool activity
     await maybeSummarizeOlder();
     const callStartedAt = Date.now();
     let reply;
@@ -594,6 +599,34 @@ async function runCoreLoop({
           nudge = { shouldNudge: true, reason: "unplanned_bailout", prompt: corrective };
         }
       }
+
+      // Grounding guard (Hermes/OpenHands-style): if the final answer claims work it never
+      // did — wrote/edited a file without calling write_file/edit_file, claimed tests passed
+      // without a run_command, claimed a full codebase read with <4 reads, or claimed a
+      // web_consult the user explicitly asked for — send ONE corrective nudge and continue.
+      if (!groundingSteerUsed && !nudge.shouldNudge && steps < maxSteps && !disableTools && mode !== "ask") {
+        const stepResults = toolResults.slice(stepResultsStart);
+        const ledger = { writes: 0, commands: 0, receipts: [] };
+        for (const t of stepResults) {
+          if (!t) continue;
+          const ok = t.result && t.result.ok !== false && !t.result.denied;
+          if ((t.name === "write_file" || t.name === "edit_file") && ok) ledger.writes += 1;
+          if (t.name === "run_command" && !t.result?.denied) ledger.commands += 1;
+          ledger.receipts.push({ name: t.name, ok, path: t.args?.path ?? t.args?.file_path ?? null, exitCode: t.result?.exitCode ?? null });
+        }
+        const fab = checkAntiFabrication(text, ledger, { toolsEnabled: true, mode, userText, toolCallsThisTurn: stepResults.length });
+        const truth = checkPostToolTruth(text, { userPrompt: userText, toolResults: stepResults });
+        const corrective = (fab && fab.corrective) || (truth && truth.corrective);
+        if (corrective) {
+          groundingSteerUsed = true;
+          messages.push({ role: "assistant", content: text, text });
+          messages.push({ role: "user", content: corrective, text: corrective });
+          emit({ stage: "Grounding", note: `Truth guard fired (${fab?.guard || truth?.guard || "unknown"})` });
+          finished = false;
+          continue;
+        }
+      }
+
       if (nudge.shouldNudge && steps < maxSteps) {
         messages.push({ role: "assistant", content: text, text });
         messages.push({ role: "user", content: nudge.prompt, text: nudge.prompt });

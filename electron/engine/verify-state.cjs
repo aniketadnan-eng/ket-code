@@ -18,8 +18,10 @@ function createVerifyState() {
     if (toolName === "edit_file" || toolName === "write_file") {
       if (result.ok !== false && args.path) {
         editedFiles.add(String(args.path));
-        verified = false; // New edit invalidates prior verification
+        verified = false; // New edit invalidates prior verification — must re-check
       }
+    } else if (toolName === "read_file" || toolName === "list_dir" || toolName === "grep") {
+      // Reading does not count as verification of an edit.
     } else if (toolName === "run_command") {
       const exitCode = result.exitCode ?? result.code ?? result.exit;
       const hasExitStatus = exitCode != null;

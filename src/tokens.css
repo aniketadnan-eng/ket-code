@@ -1,47 +1,90 @@
-/* KetCode design tokens — warm dark, Claude-inspired.
-   Warm charcoal canvas, deep stone sidebar, modern blue accent, soft hairline borders.
-   Every name is unchanged, so all views (Code, Study, Talk, Routine) pick it up. */
+/* KetCode design tokens — modern, minimal, blue.
+   Clean dark canvas, deep slate surfaces, a single confident blue accent (Claude-like
+   blue, opencode-restraint), soft hairline borders, generous spacing. Every token name is
+   unchanged, so all views (Code, Study, Talk, Routine) and the overlay pick it up. */
+
 :root{
-  --bg-sidebar:#181817;      /* left sidebar: deep stone */
-  --bg-main:#21201e;         /* main canvas: warm charcoal */
-  --bg-card:#2a2927;         /* cards, raised surfaces */
-  --bg-input:#1d1c1a;        /* search, inputs, wells */
-  --bg-modal:#2b2a27;        /* modal surface */
-  --bg-hover:#302e2b;        /* hover fill */
-  --line:#363430;            /* hairline borders */
-  --line-soft:#2c2b28;       /* softer dividers inside cards */
-  --text:#f5f3ee;            /* warm off-white ink */
-  --text-dim:#b7b3a8;
-  --text-faint:#8a867c;
-  --blue:#3b82f6;            /* accent: modern blue (Send, focus, active, links) */
-  --blue-press:#2563eb;
-  --accent-soft:rgba(59,130,246,.16);
-  --teal:#8fb8a0;            /* success: done states, local */
-  --teal-deep:#4e8c6d;
-  --teal-card:#1f2a24;       /* success / proposal card bg */
-  --danger:#e07a70;
-  --radius-card:12px;
-  --radius-btn:9px;
+  /* Surfaces — a calm, near-black blue canvas with layered slate panels */
+  --bg-sidebar:#0d1117;      /* left rail: deepest slate */
+  --bg-main:#0f131a;         /* main canvas */
+  --bg-card:#151b24;         /* raised cards, wells, hover base */
+  --bg-input:#0b0f15;        /* inputs, search, code wells */
+  --bg-modal:#161c26;        /* modal surface */
+  --bg-hover:#1b232f;        /* hover fill */
+  --bg-sunken:#0a0d12;       /* recessed wells (code blocks, terminal) */
+
+  /* Hairlines */
+  --line:#222b38;            /* primary borders */
+  --line-soft:#1a212c;       /* inner dividers inside cards */
+
+  /* Ink */
+  --text:#e8edf4;           /* primary text */
+  --text-dim:#9aa7b6;       /* secondary */
+  --text-faint:#6b7888;     /* tertiary / hints */
+
+  /* Accent — one confident blue */
+  --blue:#2f81f7;           /* primary accent: send, focus, active, links */
+  --blue-press:#1f6feb;
+  --blue-soft:#60a5fa;
+  --accent-soft:rgba(47,129,247,.14);
+  --accent-glow:rgba(47,129,247,.35);
+
+  /* Semantic */
+  --teal:#3fb950;           /* success: done / verified / local */
+  --teal-deep:#238636;
+  --teal-card:#102216;
+  --danger:#f85149;         /* errors, destructive */
+  --warn:#d29922;           /* cautions */
+
+  /* Radii — soft and modern */
+  --radius-card:14px;
+  --radius-btn:10px;
   --radius-pill:999px;
-  --sidebar-w:272px;
-  --topbar-h:52px;
+
+  /* Layout */
+  --sidebar-w:264px;
+  --topbar-h:54px;
+
+  /* Type */
   --font:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
   --serif:Georgia,"Iowan Old Style","Times New Roman",serif;
-  --mono:"Cascadia Mono",Consolas,monospace;
+  --mono:"Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,monospace;
+
+  /* Motion */
   --ease:cubic-bezier(.2,.8,.2,1);
-  --t:.2s;
+  --t:.18s;
 }
+
+/* Optional light theme — set `data-theme="light"` on <html> to use.
+   Disabled by default; tokens are ready so the toggle is a one-liner to wire later. */
+[data-theme="light"]{
+  --bg-sidebar:#fbfcfe;
+  --bg-main:#ffffff;
+  --bg-card:#f4f6f9;
+  --bg-input:#eef1f5;
+  --bg-modal:#ffffff;
+  --bg-hover:#e9edf2;
+  --bg-sunken:#f3f5f8;
+  --line:#e2e8f0;
+  --line-soft:#eaeef3;
+  --text:#1a2230;
+  --text-dim:#54627a;
+  --text-faint:#8a97a8;
+  --accent-soft:rgba(47,129,247,.12);
+  --teal-card:#eafaf0;
+}
+
 :root{
-  --rt-bg:#21201e;
-  --rt-surface:#2a2927;
-  --rt-elevated:#33312e;
-  --rt-border:#363430;
-  --rt-text:#f5f3ee;
-  --rt-dim:#b7b3a8;
-  --rt-faint:#8a867c;
-  --rt-accent:#3b82f6;
-  --rt-done:#8fb8a0;
-  --rt-fail:#e07a70;
-  --rt-warn:#c49a52;
-  --rt-radius:8px;
+  --rt-bg:#0f131a;
+  --rt-surface:#151b24;
+  --rt-elevated:#1b232f;
+  --rt-border:#222b38;
+  --rt-text:#e8edf4;
+  --rt-dim:#9aa7b6;
+  --rt-faint:#6b7888;
+  --rt-accent:#2f81f7;
+  --rt-done:#3fb950;
+  --rt-fail:#f85149;
+  --rt-warn:#d29922;
+  --rt-radius:10px;
 }
