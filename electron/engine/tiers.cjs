@@ -75,7 +75,7 @@ async function runPlanner({
   if (typeof plannerCall === "function") {
     try {
       const prompt =
-        `Project folder: ${projectDir || "."}\nMode: ${mode}\n` +
+        `Project folder: ${projectDir || "."}\nMode: ${mode}\nCurrent date: ${new Date().toISOString().slice(0, 10)}\n` +
         (repoMap ? `\nREPO MAP:\n${String(repoMap).slice(0, 3000)}\n` : "") +
         `\nUSER REQUEST:\n${goal.slice(0, 6000)}`;
       const res = await plannerCall({

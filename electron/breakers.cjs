@@ -249,6 +249,30 @@ function checkAntiFabrication(text, ledger, { toolsEnabled = true, mode = "auto"
       };
     }
   }
+
+  // Guard D: specific file:line citations must be backed by a tool receipt for that file.
+  // Fires even when tools ran, so a model that cites a precise location it never touched
+  // (the classic weak-model hallucination) is rejected instead of silently believed.
+  if (mode !== "plan" && ledger && Array.isArray(ledger.receipts) && ledger.receipts.length) {
+    const fileLineRe = /([A-Za-z0-9_.\-/\\]+\.[A-Za-z0-9]{1,8}):(\d+)/g;
+    const cited = new Set();
+    let fm;
+    while ((fm = fileLineRe.exec(text)) !== null) cited.add(String(fm[1]).replace(/[`'"]/g, ""));
+    if (cited.size) {
+      const receiptPaths = ledger.receipts.map((r) => String(r?.path || "")).filter(Boolean);
+      const backed = [...cited].some((f) =>
+        receiptPaths.some((p) => p && (p === f || p.endsWith("/" + f) || p.endsWith("\\" + f) || p.includes(f)))
+      );
+      if (!backed) {
+        return {
+          guard: "D",
+          corrective: `REJECTED: You cited specific file:line location(s) (${[...cited].join(", ")}) but no tool this turn read, wrote or inspected those files. Run the actual read/search/edit tool on the file before citing its line numbers, or reply strictly with 'FAILED: <reason>'.`,
+          fallback: "FAILED: Cited file:line without a tool receipt for that file.",
+        };
+      }
+    }
+  }
+
   return null;
 }
 

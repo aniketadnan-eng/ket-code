@@ -9,6 +9,7 @@ const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs")
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
+const { runTwoModelTurn } = require("./orchestrator.cjs");
 const { tierForEntry, isLocalEntry, supportsVision } = require("./adapters.cjs");
 const {
   roleEntryOf,
@@ -277,6 +278,7 @@ async function runTurn(opts = {}) {
   const coderModelName = String(coderEntry?.model || chatEntry?.model || mainEntry?.model || "").toLowerCase();
   const weakModel = Boolean(s?.agent?.weakModel)
     || isLocalEntry(coderEntry)
+    || Boolean(localCoreCall)
     || /\b(qwen|llama|gemma|phi|mistral|local|deepseek-lite|qwq|tiny|mini|small|1b|3b|7b)\b/.test(coderModelName);
   const effectiveContextTokens = contextTokens ?? contextTokensFor(mainEntry);
   // Local models get a lean prompt budget (old tool results compacted) so calls stay fast.
@@ -909,10 +911,10 @@ async function runTurn(opts = {}) {
       ? promptBudgetTokens(localEntry, opts.localContextTokens ?? contextTokensFor(localEntry))
       : promptContextTokens;
     const localLoopCall = serialLocalCall;
-    const runLoop = (callFn, { contextTokensIn = promptContextTokens } = {}) =>
+    const runLoop = (callFn, { contextTokensIn = promptContextTokens, historyOverride, userTextOverride } = {}) =>
       runCoreLoop({
-        userText: effectiveUserText,
-        history,
+        userText: userTextOverride ?? effectiveUserText,
+        history: historyOverride ?? history,
         mode,
         projectDir,
         fullAccess,
@@ -937,6 +939,45 @@ async function runTurn(opts = {}) {
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
 
+    // Two-model orchestration: the ALWAYS-ON cloud model plans + splits the work,
+    // local Qwen4 codes its half, the cloud itself does the other half, and the
+    // cloud TAKES OVER any subtask the local model stalls on or exceeds its budget.
+    // Only activates when a cloud planner AND a local coder are both present for a task.
+    const localCoderAvailable = Boolean(localCoreCall) || (coderEntry && isLocalEntry(coderEntry));
+    const twoModelOrchestrate =
+      useTiers &&
+      plannerCall &&
+      localCoderAvailable &&
+      route.intent === "task" &&
+      !override.noLocalFallback &&
+      mode !== "plan" &&
+      !isPlanRequest(effectiveUserText) &&
+      !(s?.pipeline?.disableTwoModelSplit);
+    let twoModelHandled = false;
+    if (twoModelOrchestrate) {
+      emit({ tier: "planner", stage: "Two-model orchestration", note: "cloud plans, splits; local Qwen4 + cloud execute" });
+      try {
+        tier1 = await runTwoModelTurn({
+          goal: effectiveUserText,
+          history,
+          runLoop,
+          localLoopCall: serialLocalCall,
+          cloudCall: coderCall || chatCall,
+          plannerCall,
+          localContextBudget,
+          promptContextTokens,
+          emit, signal, projectDir, mode,
+          settings: s,
+        });
+        twoModelHandled = true;
+      } catch (err) {
+        logEvent({ kind: "two_model_fallback", error: String(err?.message || err) });
+        newLog("two_model_fallback", { error: String(err?.message || err).slice(0, 200) });
+        emit({ stage: "Two-model fallback", note: `Orchestrator failed (${String(err?.message || err).slice(0, 120)}); using standard routing` });
+        tier1 = null;
+      }
+    }
+    if (!twoModelHandled) {
     // 1) Planner: Plan mode, big tasks or an explicit plan request.
     if ((mode === "plan" || isBigTask || isPlanRequest(effectiveUserText)) && (plannerCall || (allowLocal && localLoopCall))) {
       emit({ stage: "Planning", note: "Planner is writing the plan" });
@@ -971,11 +1012,14 @@ async function runTurn(opts = {}) {
     // (override was parsed from the user's message at the top of the turn)
     // Coder is the main worker for every turn. Chat / Local / Planner are buffers
     // (fallback and helpers), so plain questions also go to the Coder role when it is set.
+    const localCoderReady = Boolean(localCoreCall) || (localEntry && isLocalEntry(localEntry));
     const wantedEntry = override.force === "coder"
       ? (coderEntry || chatEntry || entries?.[0])
       : override.force === "local"
         ? (localEntry || chatEntry || entries?.[0])
-        : (coderEntry || chatEntry || entries?.[0]);
+        : (localCoderReady
+            ? (localEntry || entries?.find(isLocalEntry) || coderEntry || chatEntry || entries?.[0])
+            : (coderEntry || chatEntry || entries?.[0]));
     const pickedLocal = override.force === "coder"
       ? false
       : override.force === "local"
@@ -985,7 +1029,9 @@ async function runTurn(opts = {}) {
       ? (coderCall || chatCall)
       : override.force === "local"
         ? (localLoopCall || chatCall)
-        : (coderEntry ? coderCall : (hasTools ? coderCall : chatCall));
+        : (localCoderReady
+            ? (localLoopCall || coderCall || chatCall)
+            : (coderEntry ? coderCall : (hasTools ? coderCall : chatCall)));
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
     if (!pickedLocal && allowLocal && images?.length && localLoopCall && visionEntry) {
@@ -1079,8 +1125,9 @@ async function runTurn(opts = {}) {
           weakModel,
         });
       }
+      }
     }
-  }
+    }
 
   if (
     activeTier === "cloud" &&
