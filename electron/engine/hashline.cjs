@@ -25,7 +25,6 @@ const fs = require('fs');
 
 function anchorHash(line) {
   const s = String(line).replace(/\r\n/g, '\n').replace(/\s+$/g, '');
-  // eslint-disable-next-line node/no-unsupported-features/node-builtins
   const h = require('crypto').createHash('md5').update(s, 'utf8').digest('hex');
   return h.slice(0, 8);
 }
@@ -104,17 +103,22 @@ function applyHashEdits(lines, edits, opts = {}) {
       if (anchorHash(oldLines[k]) === anchor.hash) break;
     }
     const offset = k < oldLines.length ? k : 0;
-    const effStart = absIdx + offset;
-    const effOld = oldLines.slice(offset);
+    // `old` may include context lines above the anchored line, so the block
+    // starts `offset` lines above the anchored line.
+    const effStart = absIdx - offset;
+    if (effStart < 0) {
+      stale.push({ index: i, reason: 'context-out-of-range', line: anchor.line, absLine: absIdx + 1 });
+      continue;
+    }
     const newLines = splitLines(e.new == null ? '' : e.new);
 
     resolved.push({
       index: i,
       effStart,
-      oldLen: effOld.length,
+      oldLen: oldLines.length,
       newLines,
-      // sanity: the anchored line itself must match at effStart
-      anchoredOk: effStart < list.length && anchorHash(list[effStart]) === anchor.hash,
+      // sanity: the anchored line itself must match at absIdx
+      anchoredOk: absIdx < list.length && anchorHash(list[absIdx]) === anchor.hash,
     });
   }
 
