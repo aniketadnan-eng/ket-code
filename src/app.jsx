@@ -113,7 +113,6 @@ export function App() {
   // V5.14.10: compactions in the CURRENT turn (reset when a turn starts)
   const [compacts, setCompacts] = useState({ n: 0, saved: 0, pct: 0 });
   const [recording, setRecording] = useState(false);
-  const [search, setSearch] = useState("");
   const [canUndo, setCanUndo] = useState(false);
   // V5.14.8: the orchestrated loop - live plan, current stage, and a Stop that aborts all
   const [orch, setOrch] = useState(null);
@@ -750,14 +749,13 @@ export function App() {
   }
 
   const m = MODES[mode];
-  const filtered = sessionLists[mode].filter((s) => !search || s.title.toLowerCase().includes(search.toLowerCase()));
+  const filtered = sessionLists[mode];
 
   // Ctrl+K palette: search chats, or load a skill by inserting /skill-name into the box.
   const paletteCommands = useMemo(() => {
     if (!palette) return [];
     const skills = Array.isArray(palette.skills) ? palette.skills : [];
     const cmds = [
-      { id: "search", label: "Search chats", hint: "Focus the session search box", run: () => { setPalette(null); setTimeout(() => document.getElementById("searchInput")?.focus(), 0); } },
       ...skills.map((sk) => ({
         id: `skill:${sk.name}`,
         label: `Load skill: ${sk.name}`,
@@ -792,11 +790,6 @@ export function App() {
             <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
           </div>
           <button className="btn-new" id="new" onClick={newSession}><span className="btn-new-ic">＋</span>New chat</button>
-          <label className="search">
-            <span className="search-ic">⌕</span>
-            <input id="searchInput" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <kbd>Ctrl K</kbd>
-          </label>
           <div className="sb-label"><span>Recents</span><span className="sb-count">{filtered.length}</span></div>
           <div className="sessions" id="sessions">
             {filtered.map((s) => (

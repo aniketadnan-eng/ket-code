@@ -1050,3 +1050,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .ag-run,.ag-pause,.act-row.act-running .act-title{animation:none}
   .act-row.act-running .act-title{color:var(--text);background:none;-webkit-background-clip:border-box;background-clip:border-box}
 }
+
+/* ---- Settings: centered modal with searchable rail (V5.14.13) ---- */
+.settings-scrim{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:grid;place-items:center;padding:24px;animation:fade .18s forwards}
+.settings-modal{position:relative;width:min(960px,96vw);height:min(680px,92vh);background:var(--bg-main);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.55);animation:pop .22s var(--ease);display:flex}
+.settings-x{position:absolute;top:10px;right:12px;z-index:3;width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--bg-card);color:var(--text-dim);font-size:18px;line-height:1;display:grid;place-items:center;transition:background var(--t),color var(--t),border-color var(--t)}
+.settings-x:hover{background:var(--bg-hover);color:var(--text);border-color:var(--blue)}
+.set-search{padding:0 10px 8px}
+.set-search input{width:100%;background:var(--bg-input);border:1px solid var(--line);border-radius:9px;padding:7px 10px;color:var(--text);font-size:12.5px;outline:none;transition:border-color var(--t),box-shadow var(--t)}
+.set-search input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--accent-soft)}
+.set-empty{padding:10px;color:var(--text-faint);font-size:12.5px}

@@ -32,6 +32,7 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
   const [profileDraft, setProfileDraft] = useState("");
   const [targetDraft, setTargetDraft] = useState("");
   const [facts, setFacts] = useState([]);      // long-term facts saved by the agent (memory_write)
+  const [q, setQ] = useState("");              // V5.14.13: searchable settings rail
   const loadedTabs = useRef(new Set());
 
   async function loadProfile() {
@@ -83,6 +84,12 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
     const off = window.ketcode.voice.onModelProgress?.((p) => setVoiceBusy(`${Math.round((p.pct ?? 0) * 100)}%`));
     return () => { off?.(); };
   }, []);
+  // Escape closes the modal
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   async function patch(p) {
     const next = await window.ketcode.settings.set(p);
@@ -109,24 +116,37 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
     );
   }
 
+  const ql = q.trim().toLowerCase();
+  const groups = NAV_GROUPS
+    .map((g) => ({ ...g, pages: g.pages.filter((p) => !ql || p.toLowerCase().includes(ql)) }))
+    .filter((g) => g.pages.length > 0);
+
   return (
-    <div className="settings">
-      <aside className="set-nav">
-        <div className="set-nav-head">
-          <h2>Settings</h2>
-          <span>Ket Code</span>
-        </div>
-        <nav className="set-nav-list">
-          {NAV_GROUPS.map((g) => (
-            <div className="set-group" key={g.label}>
-              <div className="set-glabel">{g.label}</div>
-              {g.pages.map((p) => (
-                <button key={p} className={page === p ? "on" : ""} onClick={() => setPage(p)}>{p}</button>
-              ))}
+    <div className="settings-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
+      <div className="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
+        <div className="settings">
+          <button className="settings-x" onClick={onClose} aria-label="Close settings" title="Close settings">×</button>
+          <aside className="set-nav">
+            <div className="set-nav-head">
+              <h2>Settings</h2>
+              <span>Ket Code</span>
             </div>
-          ))}
-        </nav>
-      </aside>
+            <div className="set-search">
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" aria-label="Search settings" />
+            </div>
+            <nav className="set-nav-list">
+              {groups.length === 0 ? (
+                <div className="set-empty">No settings match “{q}”.</div>
+              ) : groups.map((g) => (
+                <div className="set-group" key={g.label}>
+                  <div className="set-glabel">{g.label}</div>
+                  {g.pages.map((p) => (
+                    <button key={p} className={page === p ? "on" : ""} onClick={() => { setPage(p); setQ(""); }}>{p}</button>
+                  ))}
+                </div>
+              ))}
+            </nav>
+          </aside>
       <div className="set-main">
         <div className="set-main-head">
           <div>
@@ -524,6 +544,8 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       )}
         </div>
       </div>
+    </div>
+    </div>
     </div>
   );
 }
