@@ -27,7 +27,7 @@ const DEFAULTS_SPEC = {
     turnTimeoutMs: S("int", 0, { min: 0, max: 86400000 }),
     // "" = same as Chat. Chat itself: "" = the model picked in the composer.
     // Task roles (Engine v2 tiers): chat = final reply · planner = plan/reason · coder = tools/sub-agents · local = vision/summaries/review/fallback. Extra legacy keys stay for the old engine: decider, instructor, search, image.
-    roles: S("obj", { chat: "", planner: "", coder: "", local: "", decider: "", instructor: "", search: "", image: "" }),
+    roles: S("obj", { chat: "", planner: "", coder: "", local: "", verifier: "", decider: "", instructor: "", search: "", image: "" }),
     // V5.14.7 Claude-Code-style parallel sub-agents (spawn_subagents tool)
     subagents: { enabled: S("bool", true), max: S("int", 1, { min: 1, max: 6 }) },
   },

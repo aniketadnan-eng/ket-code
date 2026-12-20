@@ -9,7 +9,7 @@ const { classifyIntent, routeRole, reviewCloudAnswer } = require("./router.cjs")
 const { reviewEdits } = require("./critic.cjs");
 const { consultFrontier } = require("./frontier.cjs");
 const { runSubagents } = require("./subagent.cjs");
-const { runTwoModelTurn } = require("./orchestrator.cjs");
+const { runTwoModelTurn, verifyWithCloud } = require("./orchestrator.cjs");
 const { tierForEntry, isLocalEntry, supportsVision } = require("./adapters.cjs");
 const {
   roleEntryOf,
@@ -240,6 +240,10 @@ async function runTurn(opts = {}) {
   const coderCall = makeRoleCaller(coderEntry) || chatCall;
   const plannerCall = makeRoleCaller(plannerEntry) || null;
   const localCoreCall = makeRoleCaller(localEntry) || null;
+  // Third-model role: an INDEPENDENT cloud verifier (different free model than the planner).
+  // It reviews executed work so a weak/local coder's bugs get caught by a model that didn't write them.
+  const verifierEntry = roleEntryOf(ctx, "verifier");
+  const verifierCall = makeRoleCaller(verifierEntry) || null;
   const serialLocalCall = localCoreCall
     ? (args = {}) => runLocalSerial(() => localCoreCall(args))
     : null;
@@ -964,6 +968,7 @@ async function runTurn(opts = {}) {
           localLoopCall: serialLocalCall,
           cloudCall: coderCall || chatCall,
           plannerCall,
+          verifierCall,
           localContextBudget,
           promptContextTokens,
           emit, signal, projectDir, mode,
@@ -1189,6 +1194,17 @@ async function runTurn(opts = {}) {
         checkpointId: cpId,
       },
     });
+  }
+
+  // Independent cloud verification (THIRD model) on the standard routing path ONLY. The
+  // orchestration path already runs a full verify+fix loop inside runTwoModelTurn, so we
+  // skip it here to avoid double-running the verifier. The local diff critic + Frontier
+  // rescue above remain the fixers for this path.
+  if ((tier1.toolResults || []).length > 0 && typeof verifierCall === "function" && !signal?.aborted && !twoModelHandled) {
+    const v = await verifyWithCloud({ verifierCall, goal: effectiveUserText, planText: "", toolResults: tier1.toolResults, signal });
+    if (v.ran && !v.ok) {
+      emit({ stage: "Cloud verifier", note: "Independent reviewer flagged issues: " + String(v.issues || "").slice(0, 200) });
+    }
   }
 
   // Tier 2: Frontier Web AI Surgical Rescue (max 2 passes per turn, real stall signals only)

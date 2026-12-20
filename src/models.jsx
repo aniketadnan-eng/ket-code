@@ -14,9 +14,10 @@ const ROLES = [
 // Engine v2 task tiers: one saved model per job.
 const TIER_DEFS = [
   ["chat", "Chat", "Answers you in plain talk. Tools are still available if you ask for work.", "Reply"],
-  ["planner", "Planner", "Reasons and writes the plan for big tasks and Plan mode.", "Plan"],
+  ["planner", "Planner", "Reasons and writes the plan for big tasks and Plan mode. Use a big-context free model (e.g. Gemini).", "Plan"],
   ["coder", "Coder / Subagent", "Reads, writes and runs tools. Parallel helpers use it too.", "Build"],
-  ["local", "Local core", "Sees images, writes summaries, reviews edits, and takes over when cloud fails.", "Local"],
+  ["local", "Local core", "Your Qwen4-35B. Codes everything locally: fast, private, never rate-limited.", "Local"],
+  ["verifier", "Verifier", "A DIFFERENT free cloud model that independently reviews the executed work and flags bugs. Use a model other than the Planner for best results.", "Verify"],
 ];
 
 export function ModelDialog({ edit, onClose, onSaved }) {
@@ -213,7 +214,7 @@ export function ModelsPage({ models, onModels, toast }) {
     return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
   });
   const roleLabel = (role, id) => {
-    if (!id) return role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "coder" ? "same as Chat" : "auto (local on :8080)";
+    if (!id) return role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "verifier" ? "off (no verifier)" : role === "coder" ? "same as Chat" : "auto (local on :8080)";
     return (models.find((m) => m.id === id) || { name: "(missing model)" }).name;
   };
 
@@ -223,7 +224,7 @@ export function ModelsPage({ models, onModels, toast }) {
         <div className="card-head">
           <div>
             <h3>Role models</h3>
-            <p className="card-sub">Pick one saved model for each job. Chat answers you. Planner plans. Coder runs tools and helpers. Local handles images, summaries and fallback.</p>
+            <p className="card-sub">Pick one saved model for each job. Chat answers you. Planner plans. Coder runs tools and helpers. Local (your Qwen4) does the coding. Verifier is a different free model that independently checks the work.</p>
           </div>
         </div>
         <div className="role-grid">

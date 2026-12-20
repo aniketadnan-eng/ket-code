@@ -141,6 +141,77 @@ async function planAndSplit({ plannerCall, goal = "", projectDir = "", mode = "a
 }
 
 /**
+ * Compact, reviewer-safe summary of tool outcomes: paths/commands + ok/fail status,
+ * NO file bodies (keeps the verifier prompt small and avoids leaking source into a
+ * different model's context unnecessarily).
+ */
+function summarizeChanges(toolResults = []) {
+  const lines = [];
+  for (const t of toolResults || []) {
+    if (!t || !t.name) continue;
+    const a = t.args || {};
+    const r = t.result || {};
+    const status = r.ok === false ? "FAILED" : "ok";
+    let desc = t.name;
+    if (t.name === "edit_file" || t.name === "write_file" || t.name === "delete_file") {
+      desc += ` ${a.path || "?"} -> ${status}`;
+    } else if (t.name === "exec" || t.name === "run_command" || t.name === "bash") {
+      desc += ` ${String(a.command || "").slice(0, 220)} -> ${status}`;
+      if (r.exitCode != null) desc += ` (exit ${r.exitCode})`;
+      if (r.error) desc += ` err=${String(r.error).slice(0, 160)}`;
+    } else if (t.name === "read_file" || t.name === "read") {
+      desc += ` ${a.path || "?"}`;
+    } else {
+      desc += ` ${JSON.stringify(a).slice(0, 120)} -> ${status}`;
+    }
+    lines.push("- " + String(desc).slice(0, 480));
+  }
+  return lines.join("\n").slice(0, 6000);
+}
+
+/**
+ * Independent cloud verification — the THIRD model in `local + cloud + cloud`.
+ *
+ * A different free model (NOT the planner, NOT the coder) reviews the changes that
+ * were actually executed and either approves them or lists concrete, fixable issues.
+ * This is the single biggest reliability win for a weak/local coder: a model that
+ * did not write the code catches the bugs the writer is blind to.
+ *
+ * Never throws and never blocks the agent: a rate-limited, slow, or missing verifier
+ * degrades to ok:true so the turn still completes.
+ *
+ * @returns {Promise<{ok:boolean, ran:boolean, issues:string[], text:string, error?:boolean}>}
+ */
+async function verifyWithCloud({ verifierCall, goal, planText, toolResults = [], signal, maxTokens = 900 } = {}) {
+  if (typeof verifierCall !== "function") return { ok: true, ran: false, issues: [], text: "" };
+  const summary = summarizeChanges(toolResults);
+  if (!summary.trim()) return { ok: true, ran: false, issues: [], text: "" };
+  const prompt =
+    "You are an INDEPENDENT verifier. Another model wrote the code; you did not. Your only job is to catch its mistakes.\n\n" +
+    `GOAL:\n${String(goal || "").slice(0, 3000)}\n\n` +
+    `PLAN:\n${String(planText || "").slice(0, 3000)}\n\n` +
+    `CHANGES MADE (tool outcomes, no file bodies):\n${summary}\n\n` +
+    "Did the changes achieve the GOAL? List CONCRETE, FIXABLE problems only (missing functionality, " +
+    "wrong behavior, broken or missing files, unhandled errors, obvious bugs). " +
+    "If everything is correct, reply EXACTLY: OK\nOtherwise reply a short bulleted list of issues only. Be concise.";
+  try {
+    const res = await verifierCall({
+      messages: [{ role: "user", text: prompt }],
+      systemPrompt:
+        "You are a strict, independent code verifier. Reply OK if correct; otherwise a concise bullet list of concrete issues only.",
+      maxTokens,
+      signal,
+      onEvent: () => {},
+    });
+    const text = String(res?.text ?? res?.content ?? "").trim();
+    const ok = /^OK\b/i.test(text) || text.length === 0;
+    return { ok, ran: true, issues: ok ? [] : text, text };
+  } catch {
+    return { ok: true, ran: false, issues: [], error: true };
+  }
+}
+
+/**
  * Run a task across the two models per the user's spec.
  *
  * @param {object} o
@@ -165,6 +236,7 @@ async function runTwoModelTurn(o = {}) {
     localLoopCall,
     cloudCall,
     plannerCall,
+    verifierCall,
     localContextBudget,
     promptContextTokens,
     emit = () => {},
@@ -277,7 +349,50 @@ async function runTwoModelTurn(o = {}) {
   }
 
   if (signal?.aborted) {
-    return { ok: false, aborted: true, text: fullText, toolResults: allToolResults, toolHistory: lastToolHistory, isVerified: anyVerified };
+    return { ok: false, aborted: true, text: fullText, toolResults: allToolResults, toolHistory: lastToolHistory, isVerified: anyVerified, verifiedByCloud: false };
+  }
+
+  // 3) Independent cloud verification — the THIRD model in local+cloud+cloud.
+  //    A different free model (not the planner, not the coder) reviews what actually ran.
+  //    Skips when no verifier is configured or there is nothing to verify. On issues, the
+  //    coder gets ONE bounded fix pass (local preferred, cloud fallback), then a final
+  //    check — bounded so a chatty verifier can never loop the turn.
+  let verifiedByCloud = false;
+  const fixIsLocal = typeof localLoopCall === "function";
+  const fixCaller = localLoopCall || cloudCall;
+  if (typeof verifierCall === "function" && allToolResults.length > 0) {
+    emit({ stage: "Verifying", note: "Independent cloud model is reviewing the changes" });
+    let verdict = await verifyWithCloud({ verifierCall, goal, planText, toolResults: allToolResults, signal });
+    if (!verdict.ok && verdict.ran && typeof fixCaller === "function") {
+      const fixText =
+        `${goal}\n\n[Plan]\n${planText}\n\n` +
+        `An independent reviewer found these problems with the changes so far:\n${verdict.issues}\n\n` +
+        `Fix ONLY these issues now. Use the tools you need, then report what you changed.`;
+      emit({ stage: "Fixing", note: "Reviewer found issues — coder is addressing them" });
+      try {
+        const fix = await runLoop(firstReplyTimeout(fixCaller, fixIsLocal ? localBudgetMs : cloudBudgetMs), {
+          contextTokensIn: fixIsLocal ? localContextBudget : promptContextTokens,
+          historyOverride: cumulative,
+          userTextOverride: fixText,
+        });
+        if (fix && Array.isArray(fix.toolResults)) allToolResults.push(...fix.toolResults);
+        if (fix && Array.isArray(fix.toolHistory) && fix.toolHistory.length) {
+          cumulative = [...cumulative, ...fix.toolHistory];
+          lastToolHistory = fix.toolHistory;
+        }
+        const ft = (fix?.text || "").trim();
+        if (ft) fullText += (fullText ? "\n\n" : "") + `**Reviewer-requested fixes**\n${ft}`;
+        if (fix?.isVerified) anyVerified = true;
+        // Final re-check — record only, never loops.
+        verdict = await verifyWithCloud({ verifierCall, goal, planText, toolResults: allToolResults, signal });
+      } catch (err) {
+        if (err?.aborted || signal?.aborted) throw err;
+      }
+    }
+    verifiedByCloud = verdict.ok;
+    if (!verdict.ok) {
+      emit({ stage: "Verify: issues remain", note: String(verdict.issues || "").slice(0, 200) });
+    }
   }
 
   return {
@@ -287,8 +402,9 @@ async function runTwoModelTurn(o = {}) {
     toolResults: allToolResults,
     toolHistory: lastToolHistory,
     isVerified: anyVerified,
+    verifiedByCloud,
     error: null,
   };
 }
 
-module.exports = { runTwoModelTurn, planAndSplit, decomposePlan, emptyResult };
+module.exports = { runTwoModelTurn, planAndSplit, decomposePlan, verifyWithCloud, summarizeChanges, emptyResult };
