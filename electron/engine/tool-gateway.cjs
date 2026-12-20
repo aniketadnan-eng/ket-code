@@ -624,7 +624,14 @@ function createToolGateway({
 
     let result;
     if (toolName === "edit_file") {
-      result = executeEditFile(resolvedPath, args);
+      // Hash-anchored batch edits (weak/local models) take precedence when the
+      // model submits `edits` with {line:hash} anchors. Otherwise fall back to
+      // the classic old/new search-replace path.
+      if (Array.isArray(args.edits) && args.edits.length > 0) {
+        result = require("./hashline.cjs").executeHashEdits(resolvedPath, args);
+      } else {
+        result = executeEditFile(resolvedPath, args);
+      }
       if (result.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
       }

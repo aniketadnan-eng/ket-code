@@ -128,16 +128,26 @@ function compactOlderMessages(messages, opts = {}) {
   // Map toolCallId -> { name, path } so stubs and pins can resolve file paths.
   const callInfo = new Map();
   const editedPaths = new Set();
+  const seenAssistantCallIds = new Set();
   for (const m of list) {
     if (!m || m.role !== "assistant" || !Array.isArray(m.toolCalls)) continue;
     for (const tc of m.toolCalls) {
       const p = tc?.args?.path ?? tc?.args?.file_path;
       if (!p) continue;
       const info = { name: tc.name, path: String(p), key: normalizePathKey(p) };
-      if (tc.id) callInfo.set(String(tc.id), info);
+      if (tc.id) {
+        callInfo.set(String(tc.id), info);
+        seenAssistantCallIds.add(String(tc.id));
+      }
       if (tc.name === "edit_file" || tc.name === "write_file") editedPaths.add(info.key);
     }
   }
+
+  // Cut-point safety: a tool result whose requesting assistant tool_call is not
+  // present in the list (e.g. it was dropped by an earlier aggressive pass)
+  // must NOT be stubbed — stubbing/keeping an orphaned result can desync the
+  // assistant<->tool pairing the API requires. Leave such results intact.
+  const hasRequestingCall = (m) => !m || !m.toolCallId || seenAssistantCallIds.has(String(m.toolCallId));
 
   // Pin the latest read_file of any file read and then edited this turn.
   if (editedPaths.size > 0) {
@@ -157,6 +167,8 @@ function compactOlderMessages(messages, opts = {}) {
     // Pinned messages (injected skill bodies, load_skill results, flagged tool output) are never compacted.
     if (m && (m.pinned === true || m.skill)) return m;
     if (keep.has(idx) || !m || m.role !== "tool" || PINNED_TOOLS.has(m.name) || !COMPACTABLE_TOOLS.has(m.name)) return m;
+    // Cut-point guard: never stub an orphaned tool result (see hasRequestingCall).
+    if (!hasRequestingCall(m)) return m;
     const content = String(m.content ?? m.text ?? "");
     if (content.length <= 300) return m;
     const info = m.toolCallId ? callInfo.get(String(m.toolCallId)) : null;
