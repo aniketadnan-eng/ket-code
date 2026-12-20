@@ -28,8 +28,9 @@ button,a,input,select,textarea,label,[role="button"],.icon-btn,.btn-new,.sess,.m
 .sb-resize-handle:hover{background:var(--blue);opacity:.35;border-radius:4px}
 .app.collapsed .sidebar{width:0;padding:12px 0;opacity:0;border-right-color:transparent}
 .sb-head{display:flex;align-items:center;gap:10px;min-width:0}
-.logo{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);border:1px solid rgba(47,129,247,.25);display:grid;place-items:center;overflow:hidden;flex:none}
-.logo img{width:82%}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);border:1px solid rgba(91,155,255,.25);display:grid;place-items:center;overflow:hidden;flex:none}
+.logo .cat-head{width:84%;display:flex;align-items:center;justify-content:center}
+.logo .cat-head svg{width:100%;height:auto;display:block}
 .sb-title{font-weight:600;font-size:15px;flex:1;letter-spacing:.01em}
 .icon-btn{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);display:grid;place-items:center;color:var(--text-dim);transition:background var(--t),color var(--t),border-color var(--t)}
 .icon-btn:hover{background:var(--bg-card);color:var(--blue);border-color:rgba(47,129,247,.3)}
@@ -689,7 +690,7 @@ details{margin:6px 0 14px;color:var(--text-dim)}details summary{cursor:pointer;f
 /* ---- sidebar: grouped, quiet, blue-active ---- */
 .sidebar{padding:14px 12px 10px;gap:8px}
 .sb-head{min-width:0;gap:9px}
-.logo{width:28px;height:28px;border-radius:9px;background:var(--accent-soft);border:1px solid rgba(47,129,247,.25)}
+.logo{width:28px;height:28px;border-radius:9px;background:var(--accent-soft);border:1px solid rgba(91,155,255,.25)}
 .sb-title{font-size:16.5px;font-weight:600;color:var(--text);letter-spacing:-.2px}
 #hide{width:28px;height:28px;border-radius:8px;background:transparent;border-color:transparent;flex:none}
 #hide:hover{background:var(--bg-hover);border-color:var(--line)}
@@ -738,7 +739,12 @@ details{margin:6px 0 14px;color:var(--text-dim)}details summary{cursor:pointer;f
 
 /* ---- welcome / empty chat ---- */
 .chat{padding:20px 24px 8px}
-#empty .ket{opacity:.95}
+#empty .ket{opacity:.95;display:grid;place-items:center;margin:0 auto}
+#empty .ket .mascot{width:min(260px,60vw)}
+.orch-cat{flex:none}
+.orch-cat .kc{width:40px;height:auto}
+.orch-sec{font:12px var(--mono);color:var(--text-faint);margin-left:2px}
+.orch-head .orch-cat+.orch-stage{margin-left:2px}
 .hello{font-size:36px;font-weight:600;letter-spacing:-.02em;margin:12px 0 4px;background:linear-gradient(90deg,var(--text),var(--blue-soft));-webkit-background-clip:text;background-clip:text;color:transparent}
 #subline{font-size:14px;color:var(--text-dim);margin-bottom:24px}
 .cards{gap:12px}

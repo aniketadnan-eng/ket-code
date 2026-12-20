@@ -15,6 +15,7 @@ import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { TierPill } from "./components/TierPill.jsx";
 import { ToolTimeline } from "./components/ToolTimeline.jsx";
 import { DiffCard } from "./components/DiffCard.jsx";
+import { Mascot, CatHead, poseForAgent } from "./Mascot.jsx";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
 import {
   streamFor,
@@ -116,6 +117,8 @@ export function App() {
   const [canUndo, setCanUndo] = useState(false);
   // V5.14.8: the orchestrated loop - live plan, current stage, and a Stop that aborts all
   const [orch, setOrch] = useState(null);
+  const orchStartRef = useRef(null);
+  const [orchSec, setOrchSec] = useState(0);
   const orchRunId = useRef("");
   const [undoing, setUndoing] = useState(false);
   const [mention, setMention] = useState(null);   // {query, items}
@@ -201,6 +204,20 @@ export function App() {
     });
     return () => { try { off && off(); } catch { /* ignore */ } };
   }, []);
+
+  // V5.14.13: live elapsed-seconds counter for the orchestrator strip.
+  useEffect(() => {
+    if (orch?.status === "running") {
+      if (orchStartRef.current == null) orchStartRef.current = Date.now();
+      const t = setInterval(() => {
+        setOrchSec(Math.floor((Date.now() - (orchStartRef.current || Date.now())) / 1000));
+      }, 1000);
+      return () => clearInterval(t);
+    }
+    orchStartRef.current = null;
+    setOrchSec(0);
+    return undefined;
+  }, [orch?.status]);
   useEffect(() => window.ketcode.voice.onModelProgress?.((p) => setVoiceBusy((v) => (v === null ? v : `${Math.round((p.pct ?? 0) * 100)}%`))), []);
 
   // approvals from main (agent tool calls)
@@ -770,7 +787,7 @@ export function App() {
         <aside className="sidebar" style={{ width: collapsed ? undefined : sidebarW, transition: isResizing ? "none" : undefined }}>
           {!collapsed && <div className="sb-resize-handle" onMouseDown={(e) => { e.preventDefault(); setIsResizing(true); const onMove = (ev) => setSidebarW(Math.min(520, Math.max(180, ev.clientX))); const onUp = () => { setIsResizing(false); document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); }; document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp); }} />}
           <div className="sb-head">
-            <div className="logo"><img src="assets/ket-mascot.png" alt="" /></div>
+            <div className="logo"><CatHead w={30} className="logo-cat" /></div>
             <div className="sb-title">Ket Code</div>
             <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
           </div>
@@ -864,10 +881,7 @@ export function App() {
             <>
               <div className={`view${showSystem ? "" : " on"}`} id="v-chat" style={{ overflow: "hidden" }}>
                 <div className={`chat${cur ? "" : " on"}`} id="empty">
-                  <div className="ket" style={{ "--size": "120px" }}>
-                    <img className="ket-img" src="assets/ket-mascot.png" alt="" />
-                    <span className="ket-eye l"></span><span className="ket-eye r"></span>
-                  </div>
+                  <Mascot pose={poseForAgent({ status: orch?.status, stage: orch?.stage, hasMessages: false })} w={260} className="ket" title="Hi! What should Ket Code work on?" />
                   <div className="hello" id="hello">{greet()}</div>
                   <div className="sub" id="subline">{SUBS[mode]}</div>
                   <div className="cards" id="suggs">
@@ -952,7 +966,9 @@ export function App() {
                   {orch && !TL.shouldShowCard(tasks, { showTasks, inChat: mode === 0 }) ? (
                     <div className="orch-strip" id="orchStrip">
                       <div className="orch-head">
+                        <Mascot pose={poseForAgent({ status: orch.status, stage: orch.stage, hasMessages: true })} w={40} cls="sm" className="orch-cat" />
                         <span className={`orch-stage${orch.status === "running" ? " live" : ""}`}>{orch.stage || "idle"}</span>
+                        {orch.status === "running" ? <span className="orch-sec" aria-label="elapsed">{orchSec}s</span> : null}
                         <span className="orch-round">round {orch.round || 0}/{orch.maxRounds || 4}</span>
                         <span className="orch-note" title={orch.now || ""}>{orch.now || ""}</span>
                         {orch.status === "running"

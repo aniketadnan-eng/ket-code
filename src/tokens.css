@@ -22,12 +22,12 @@
   --text-dim:#9aa7b6;       /* secondary */
   --text-faint:#6b7888;     /* tertiary / hints */
 
-  /* Accent — one confident blue */
-  --blue:#2f81f7;           /* primary accent: send, focus, active, links */
-  --blue-press:#1f6feb;
-  --blue-soft:#60a5fa;
-  --accent-soft:rgba(47,129,247,.14);
-  --accent-glow:rgba(47,129,247,.35);
+  /* Accent — one confident blue (#5b9bff, per the redesign spec; no orange) */
+  --blue:#5b9bff;           /* primary accent: send, focus, active, links */
+  --blue-press:#3f86f5;
+  --blue-soft:#8fbcff;
+  --accent-soft:rgba(91,155,255,.13);
+  --accent-glow:rgba(91,155,255,.35);
 
   /* Semantic */
   --teal:#3fb950;           /* success: done / verified / local */
@@ -82,7 +82,7 @@
   --rt-text:#e8edf4;
   --rt-dim:#9aa7b6;
   --rt-faint:#6b7888;
-  --rt-accent:#2f81f7;
+  --rt-accent:#5b9bff;
   --rt-done:#3fb950;
   --rt-fail:#f85149;
   --rt-warn:#d29922;

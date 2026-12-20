@@ -1,19 +1,145 @@
-/* Animated Ket mascot. Uses assets/ket-mascot.png (TRANSPARENT png, 498x372).
-   Markup:
-   <div class="ket" style="--size:120px">
-     <img class="ket-img" src="assets/ket-mascot.png" alt="">
-     <span class="ket-eye l"></span><span class="ket-eye r"></span>
-   </div>
-   Eye coords are % of the 498x372 image (measured from the file). */
-.ket{position:relative;width:var(--size,96px);aspect-ratio:498/372;animation:ket-float 4s ease-in-out infinite;cursor:pointer}
-.ket-img{width:100%;height:100%;display:block;transform-origin:50% 95%;animation:ket-breathe 3.2s ease-in-out infinite;pointer-events:none;user-select:none}
-.ket-eye{position:absolute;background:#3a5a8a;border-radius:50%;transform:scaleY(0);transform-origin:50% 0;animation:ket-blink 5.5s infinite}
-.ket-eye.l{left:25.9%;top:35.2%;width:6.2%;height:11.4%}
-.ket-eye.r{left:40.0%;top:33.8%;width:6.4%;height:11.2%}
-.ket:hover .ket-img{animation:ket-squish .5s var(--ease)}
-.ket:active .ket-img{transform:scale(1.06,.92)}
-@keyframes ket-float{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-4px) rotate(-1deg)}}
-@keyframes ket-breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.015,1.025)}}
-@keyframes ket-blink{0%,92%,100%{transform:scaleY(0)}94%,96%{transform:scaleY(1)}}
-@keyframes ket-squish{0%{transform:scale(1)}40%{transform:scale(1.07,.93)}100%{transform:scale(1)}}
-@media (prefers-reduced-motion:reduce){.ket,.ket-img,.ket-eye{animation:none}}
+/* Ket cat — vector mascot. Pairs with mockups/cat.js (window.catSVG / window.catHead).
+   The cat is one flat-colour blob (a goo filter floods with currentColor), posed by
+   data-pose on the <svg>. Poses: idle wave think read type run happy.
+   Markup used by Mascot.jsx:
+     <div class="mascot" data-pose="wave"><div>…<svg class="kc" data-pose="wave">…</svg></div></div> */
+
+:root{
+  --cat:#284064;          /* mascot body */
+  --cat-edge:#1a2c4a;
+  --cat-sm:#3b5f98;       /* cat, small sizes (sidebar mark) */
+  --cat-eye:#f6f6f6;
+  --spark:#eecb7e;        /* sparks only */
+}
+
+.kc{display:block;overflow:visible}
+.kc.sm{--cat:var(--cat-sm);--cat-edge:#2b4878}                 /* lighter so it reads on #0d1117 */
+.kc .part.body,.kc .part.foot,.kc .part.tail{fill:var(--cat)}
+.kc .arm{fill:var(--cat)}
+.kc .armline{display:none}
+.kc .eye{fill:var(--cat-eye)}
+.kc .whisk{fill:var(--cat-eye)}
+.kc .eye-arc{fill:none;stroke:var(--cat-eye);stroke-width:12;stroke-linecap:round}
+.kc .shadow{fill:#000;opacity:.42}
+.kc .a{transform-origin:0 0}
+.kc .sparks line,.kc .dust line{stroke:var(--spark)}
+.kc-head .part.body{fill:var(--cat-sm)} .kc-head .eye,.kc-head .whisk{fill:var(--cat-eye)}
+
+/* hidden unless the pose shows them */
+.kc .prop,.kc .sparks,.kc .dust,.kc .eyes-happy{opacity:0}
+
+/* ---------- baseline (every pose) ---------- */
+.kc .blink{animation:blink 3.6s infinite}
+@keyframes blink{0%,92%,100%{transform:scaleY(1)}95.5%{transform:scaleY(.08)}}
+.kc .tail{animation:tailsway 3.6s ease-in-out infinite}
+@keyframes tailsway{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(7deg)}}
+.kc .hop{animation:breathe 3.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.012,.985)}}
+
+/* ---------- wave (greeting / empty state) : 0.9s ---------- */
+.kc[data-pose=wave] .hop{animation:hop .9s ease-in-out infinite}
+@keyframes hop{
+  0%,100%{transform:translateY(0) scale(1,1)}
+  12%{transform:translateY(0) scale(1.035,.955)}
+  40%{transform:translateY(-40px) scale(.985,1.03)}
+  58%{transform:translateY(-40px) scale(.985,1.03)}
+  78%{transform:translateY(0) scale(1.045,.95)}
+  90%{transform:translateY(0) scale(1,1)}}
+.kc[data-pose=wave] .armL{animation:wave .9s ease-in-out infinite}
+@keyframes wave{0%{transform:rotate(0)}22%{transform:rotate(64deg)}34%{transform:rotate(92deg)}45%{transform:rotate(74deg)}56%{transform:rotate(96deg)}66%{transform:rotate(78deg)}86%{transform:rotate(16deg)}100%{transform:rotate(0)}}
+.kc[data-pose=wave] .shadow{animation:shadow .9s ease-in-out infinite}
+@keyframes shadow{0%,100%{transform:scale(1);opacity:.42}40%,58%{transform:scale(.8);opacity:.22}}
+.kc[data-pose=wave] .sparkW,.kc[data-pose=wave] .dust{opacity:1}
+.kc[data-pose=wave] .s1{animation:spark .9s ease-out infinite}
+@keyframes spark{0%{opacity:0;transform:scale(.55)}22%{opacity:1;transform:scale(1)}62%{opacity:1;transform:scale(1)}84%{opacity:0;transform:scale(1.12)}100%{opacity:0}}
+.kc[data-pose=wave] .dust{animation:dust .9s ease-out infinite}
+@keyframes dust{0%,72%{opacity:0}80%{opacity:1}96%,100%{opacity:0}}
+.kc .armarcs{opacity:0}
+.kc[data-pose=wave] .armarcs{animation:arcs .9s ease-in-out infinite}
+@keyframes arcs{0%,22%{opacity:0}34%{opacity:1}45%{opacity:.1}56%{opacity:1}72%,100%{opacity:0}}
+
+/* ---------- run : 0.45s ---------- */
+.kc[data-pose=run] .p-speed,.kc[data-pose=run] .dust{opacity:1}
+.kc[data-pose=run] .tilt{transform:rotate(5deg)}
+.kc[data-pose=run] .hop{animation:runbob .45s ease-in-out infinite}
+@keyframes runbob{0%,50%,100%{transform:translateY(0)}25%,75%{transform:translateY(-17px)}}
+.kc[data-pose=run] .footL{animation:step .45s ease-in-out infinite}
+.kc[data-pose=run] .footR{animation:step .45s ease-in-out infinite -.225s}
+@keyframes step{0%{transform:translateY(0) rotate(0)}25%{transform:translateY(-30px) rotate(-16deg)}50%{transform:translateY(0) rotate(0)}100%{transform:translateY(0) rotate(0)}}
+.kc[data-pose=run] .armL{animation:pumpL .45s ease-in-out infinite}
+.kc[data-pose=run] .armR{animation:pumpR .45s ease-in-out infinite}
+@keyframes pumpL{0%,100%{transform:rotate(-28deg)}50%{transform:rotate(34deg)}}
+@keyframes pumpR{0%,100%{transform:rotate(28deg)}50%{transform:rotate(-34deg)}}
+.kc[data-pose=run] .tail{animation:tailrun .225s ease-in-out infinite alternate}
+@keyframes tailrun{from{transform:rotate(-16deg)}to{transform:rotate(14deg)}}
+.kc[data-pose=run] .eyes{transform:translateX(16px)}
+.kc[data-pose=run] .sl{animation:streak .45s linear infinite}
+.kc[data-pose=run] .l2{animation-delay:-.15s}.kc[data-pose=run] .l3{animation-delay:-.3s}
+@keyframes streak{0%{opacity:0;transform:translateX(30px)}25%{opacity:.9}100%{opacity:0;transform:translateX(-44px)}}
+.kc[data-pose=run] .dust{animation:dustrun .45s ease-out infinite}
+@keyframes dustrun{0%,100%{opacity:0}30%{opacity:.8}70%{opacity:0}}
+.kc[data-pose=run] .shadow{animation:shadowrun .45s ease-in-out infinite}
+@keyframes shadowrun{0%,50%,100%{transform:scale(1)}25%,75%{transform:scale(.88)}}
+
+/* ---------- read : 3.6s ---------- */
+.kc[data-pose=read] .p-book{opacity:1}
+.kc[data-pose=read] .eyes{animation:scan 3.6s ease-in-out infinite}
+@keyframes scan{0%,100%{transform:translate(-15px,10px)}22%{transform:translate(15px,10px)}28%{transform:translate(-15px,16px)}50%{transform:translate(15px,16px)}56%{transform:translate(-15px,10px)}}
+.kc[data-pose=read] .tilt{animation:readnod 3.6s ease-in-out infinite}
+@keyframes readnod{0%,100%{transform:rotate(-1.5deg)}50%{transform:rotate(1.5deg)}}
+.kc[data-pose=read] .armL{transform:translate(64px,58px) rotate(-6deg)}
+.kc[data-pose=read] .armR{transform:translate(-64px,58px) rotate(6deg)}
+.kc[data-pose=read] .bookbob{animation:bookbob 1.8s ease-in-out infinite;transform-origin:0 0}
+@keyframes bookbob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+
+/* ---------- type : 0.6s ---------- */
+.kc[data-pose=type] .p-keys,.kc[data-pose=type] .p-bits{opacity:1}
+.kc[data-pose=type] .eyes{transform:translateY(14px)}
+.kc[data-pose=type] .armL{animation:tapL .6s ease-in-out infinite}
+.kc[data-pose=type] .armR{animation:tapR .6s ease-in-out infinite}
+@keyframes tapL{0%,100%{transform:translate(70px,98px) rotate(-6deg)}50%{transform:translate(70px,76px) rotate(-14deg)}}
+@keyframes tapR{0%,100%{transform:translate(-70px,76px) rotate(14deg)}50%{transform:translate(-70px,98px) rotate(6deg)}}
+.kc[data-pose=type] .tilt{animation:typenod .6s ease-in-out infinite}
+@keyframes typenod{0%,100%{transform:rotate(0)}50%{transform:rotate(1.2deg)}}
+.kc[data-pose=type] .bit{animation:bitup 1.2s ease-out infinite}
+.kc[data-pose=type] .b1{animation-delay:-.4s}.kc[data-pose=type] .b2{animation-delay:-.8s}
+@keyframes bitup{0%{opacity:0;transform:translateY(34px)}25%{opacity:1}100%{opacity:0;transform:translateY(-70px)}}
+
+/* ---------- think : 3.6s ---------- */
+.kc[data-pose=think] .p-bubble{opacity:1}
+.kc[data-pose=think] .tilt{animation:thinksway 3.6s ease-in-out infinite}
+@keyframes thinksway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3.5deg)}}
+.kc[data-pose=think] .eyes{animation:glance 3.6s ease-in-out infinite}
+@keyframes glance{0%,40%{transform:translate(16px,-16px)}50%,86%{transform:translate(-14px,-12px)}100%{transform:translate(16px,-16px)}}
+.kc[data-pose=think] .bubfloat{animation:bubfloat 1.8s ease-in-out infinite alternate}
+@keyframes bubfloat{from{transform:translateY(0)}to{transform:translateY(-8px)}}
+.kc[data-pose=think] .dot{animation:dotpulse 1.2s ease-in-out infinite}
+.kc[data-pose=think] .d2{animation-delay:-.8s}.kc[data-pose=think] .d3{animation-delay:-.4s}
+@keyframes dotpulse{0%,100%{transform:scale(.55);opacity:.5}40%{transform:scale(1.1);opacity:1}}
+
+/* ---------- happy (task done) : 0.72s ---------- */
+.kc[data-pose=happy] .sparkH{opacity:1}
+.kc[data-pose=happy] .eyes{opacity:0}
+.kc[data-pose=happy] .eyes-happy{opacity:1}
+.kc[data-pose=happy] .hop{animation:cheer .72s ease-in-out infinite}
+@keyframes cheer{0%,100%{transform:translateY(0) scale(1.04,.955)}35%{transform:translateY(-48px) scale(.985,1.03)}55%{transform:translateY(-48px) scale(.985,1.03)}85%{transform:translateY(0) scale(1.05,.95)}}
+.kc[data-pose=happy] .armL{animation:cheerL .72s ease-in-out infinite}
+.kc[data-pose=happy] .armR{animation:cheerR .72s ease-in-out infinite}
+@keyframes cheerL{0%,100%{transform:rotate(48deg)}40%,55%{transform:rotate(86deg)}}
+@keyframes cheerR{0%,100%{transform:rotate(-48deg)}40%,55%{transform:rotate(-86deg)}}
+.kc[data-pose=happy] .spk{animation:sparkH .72s ease-out infinite}
+@keyframes sparkH{0%{opacity:0;transform:scale(.5)}35%{opacity:1;transform:scale(1)}70%{opacity:1}100%{opacity:0;transform:scale(1.15)}}
+.kc[data-pose=happy] .s3{animation-delay:-.18s}.kc[data-pose=happy] .s4{animation-delay:-.36s}
+.kc[data-pose=happy] .shadow{animation:shadow .72s ease-in-out infinite}
+
+/* ---------- error state: reuse idle but flag the wrapper (red ring) ---------- */
+.mascot.error::after{content:"";position:absolute;inset:-6px;border-radius:24px;border:2px solid var(--danger);opacity:.6}
+
+/* ---------- layout wrappers ---------- */
+.mascot{position:relative;display:inline-block;line-height:0}
+.mascot > div{display:flex;justify-content:center;align-items:flex-end}
+.mascot svg{display:block}
+.cat-head{display:inline-flex;vertical-align:middle;line-height:0}
+
+@media (prefers-reduced-motion:reduce){ .kc *{animation:none!important} }
+.kc{color:var(--cat)}   /* the goo filter floods with currentColor so the whole blob is one flat colour */
