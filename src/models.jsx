@@ -131,7 +131,7 @@ function Switch({ on, onChange }) {
 export function ModelsPage({ models, onModels, toast }) {
   const [settings, setSettings] = useState(null);
   const [dialog, setDialog] = useState(null); // {edit}
-  const [roleDefs, setRoleDefs] = useState(null);   // [{name, model}]
+  const [roleDefs, setRoleDefs] = useState(() => ["free:decider", "free:chat", "free:instructor", "free:coder", "free:search"].map((name) => ({ name, model: "" })));   // [{name, model}]
   const [roleSource, setRoleSource] = useState(""); // source entry id (URL + key cloned)
   const [routeMsg, setRouteMsg] = useState("");
   useEffect(() => { window.ketcode.settings.get().then(setSettings); }, []);

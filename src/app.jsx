@@ -13,8 +13,8 @@ import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
 import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { KetCat, KetCatHead } from "./components/cat/KetCat.jsx";
-import { LiveSlot } from "./components/LiveBlock.jsx";
-import { doneSummary, compactProgressLog } from "./progress-steps.mjs";
+import { Activity } from "./components/Activity.jsx";
+import { compactProgressLog, stepsFromTools } from "./progress-steps.mjs";
 import { DiffCard } from "./components/DiffCard.jsx";
 import { Mascot, poseForAgent } from "./Mascot.jsx";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
@@ -276,7 +276,7 @@ export function App() {
     const s = await window.ketcode.sessions.get(id);
     if (s) {
       // drop ghost rows (empty bot bubbles from interrupted turns)
-      const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || m.doneLine || m.stopped));
+      const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || (m.progress ?? []).length || m.stopped));
       setCur({ ...s, msgs });
       setAllowCloudImages(s.allowCloudImages === true);
       setChatTab(false);
@@ -570,11 +570,13 @@ export function App() {
         if (isLive) setActiveTool({ ...te, sessionId: thread.id, startedAt: te.startedAt ?? Date.now() });
         else setActiveTool((cur) => (cur && cur.sessionId === thread.id && (cur.id === te.id || cur.name === te.name) ? null : cur));
         const patch = isLive ? { ...te, startedAt: te.startedAt ?? Date.now() } : te;
+        // Flush pending text first, then remember where this step sits in the narration.
+        flushBatcherFor(thread.id);
         patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
           if (i !== msgs.length - 1) return mm;
           const tools = mm.tools ?? [];
           const j = tools.findIndex((t) => t.id === patch.id || (t.name === patch.name && t.state === "asked" && patch.state !== "asked"));
-          const merged = j >= 0 ? { ...tools[j], ...patch } : patch;
+          const merged = j >= 0 ? { ...tools[j], ...patch, at: Number.isFinite(tools[j].at) ? tools[j].at : (mm.text ?? "").length } : { ...patch, at: (mm.text ?? "").length };
           const next = j >= 0 ? tools.map((t, k) => (k === j ? merged : t)) : [...tools, merged];
           return { ...mm, tools: next };
         }), liveThread);
@@ -888,7 +890,7 @@ export function App() {
                           {visible.map((x, idx) => {
                             const i = startIndex + idx;
                             return (
-                              <Message key={i} msg={x} i={i} streaming={Boolean(stream) && i === (cur?.msgs ?? []).length - 1} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
+                              <Message key={i} msg={x} i={i} streaming={Boolean(stream) && i === (cur?.msgs ?? []).length - 1} startedAt={stream?.t0 ?? 0} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
                                 onRollback={async () => {
                                   const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
                                   pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
@@ -897,11 +899,6 @@ export function App() {
                           })}
                         </>
                       );
-                    })()}
-                    {(() => {
-                      const ms = cur?.msgs ?? [];
-                      const lastBot = ms.length && ms[ms.length - 1]?.r === "b" ? ms[ms.length - 1] : null;
-                      return <LiveSlot key={cur?.id ?? "none"} active={Boolean(stream)} tools={lastBot?.tools} startedAt={stream?.t0} failed={Boolean(lastBot?.error)} />;
                     })()}
                   </div>
                   {!nearBottomRef.current && <button className="jump" onClick={() => { userLockedRef.current = false; lastUserScrollAtRef.current = 0; nearBottomRef.current = true; const el = msgsRef.current; if (el) el.scrollTop = el.scrollHeight; }}>↓ Bottom</button>}
@@ -1141,14 +1138,14 @@ function SubagentCard({ agents }) {
     </div>
   );
 }
-/** What gets saved to disk: tool records become a small progress log + one summary line,
+/** What gets saved to disk: tool records become a small progress log (with `at` offsets),
  *  never raw tool output. The in-memory copy keeps them until the chat is reloaded. */
 function persistable(thread) {
   if (!thread || !Array.isArray(thread.msgs)) return thread;
   const msgs = thread.msgs.map((m) => {
     if (!m || m.r !== "b" || !Array.isArray(m.tools) || !m.tools.length) return m;
     const { tools, ...rest } = m;
-    return { ...rest, progress: compactProgressLog(tools), doneLine: doneSummary(tools) };
+    return { ...rest, progress: compactProgressLog(tools) };
   });
   return { ...thread, msgs };
 }
@@ -1157,7 +1154,7 @@ function persistable(thread) {
  *  Empty bot rows (interrupted turns) render nothing instead of a ghost bubble.
  *  V5.14.5: user rows show their attachment chips; bot rows show the media a web AI
  *  sent back (images inline, files as openable cards). */
-function Message({ msg, i, streaming = false, onRetry, approvals, onApprove, onRollback }) {
+function Message({ msg, i, streaming = false, startedAt = 0, onRetry, approvals, onApprove, onRollback }) {
   if (msg.r === "u") {
     if (!msg.text && !(msg.files ?? []).length) return null;
     return (
@@ -1179,10 +1176,9 @@ function Message({ msg, i, streaming = false, onRetry, approvals, onApprove, onR
   }
   const tools = msg.tools ?? [];
   const askedTools = tools.filter((t) => t.state === "asked");
-  const doneLine = !streaming && !msg.text && !msg.error && !msg.stopped
-    ? (msg.doneLine || (tools.length ? doneSummary(tools) : ""))
-    : "";
-  const hasContent = msg.text || msg.error || msg.stopped || msg.think || msg.diff || askedTools.length > 0 || doneLine || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
+  const steps = tools.length ? stepsFromTools(tools) : (Array.isArray(msg.progress) ? msg.progress : []);
+  const showActivity = Boolean(msg.text || steps.length);
+  const hasContent = showActivity || msg.error || msg.stopped || msg.think || msg.diff || askedTools.length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
   if (!hasContent) return null;
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
   const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
@@ -1206,9 +1202,16 @@ function Message({ msg, i, streaming = false, onRetry, approvals, onApprove, onR
           <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.think) }} />
         </details>
       ) : null}
-      {msg.text ? <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} /> : null}
+      {showActivity ? (
+        <Activity
+          text={msg.text ?? ""}
+          steps={steps}
+          live={Boolean(streaming)}
+          startedAt={startedAt}
+          renderText={(t) => <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(t) }} />}
+        />
+      ) : null}
       {msg.diff ? <DiffCard diff={msg.diff} onRollback={onRollback} /> : null}
-      {doneLine ? <div className="done-line">{doneLine}</div> : null}
       {msg.stopped && <div className="stopped">Stopped.</div>}
       {msg.error ? (
         <div className="err">
@@ -1318,23 +1321,13 @@ function runSmokeAssertions() {
     need(document.querySelectorAll(".mode").length === 4, "4 mode buttons");
     need(document.getElementById("box") && document.getElementById("send"), "composer");
     need(document.getElementById("modelSel") && document.getElementById("addModel"), "model picker");
-    // V5.14.2: the route buttons (Auto / Web help / Self) + the mic
-    need(document.getElementById("routeSeg"), "#routeSeg");
-    need(document.querySelectorAll("#routeSeg button").length === 3, "3 route buttons (Auto/Web/Self)");
+    need(document.getElementById("state"), "#state");
     need(document.getElementById("mic"), "#mic");
-    need(document.querySelectorAll(".sugg").length === 3, "3 suggestion cards");
+    need(document.querySelectorAll("#perm button").length === 3, "3 permission buttons (Plan/Ask/Auto)");
+    need(document.getElementById("empty") && document.getElementById("hello"), "welcome screen");
   } catch (e) { fails.push(`exception: ${e.message}`); }
   setTimeout(async () => {
     try {
-      // V5.14.2: Web help mode shows in the status line, and Auto comes back
-      const webBtn = document.querySelector("#routeSeg button:nth-child(2)");
-      if (webBtn) {
-        webBtn.click();
-        await new Promise((r) => setTimeout(r, 250));
-        need(document.getElementById("state").innerText.toLowerCase().includes("web help"), "Web help mode shows in the status line");
-        document.querySelector("#routeSeg button")?.click(); // back to Auto
-        await new Promise((r) => setTimeout(r, 250));
-      }
       document.getElementById("addModel").click();
       await new Promise((r) => setTimeout(r, 250));
       for (const id of ["f-name", "f-url", "f-key", "f-model", "test", "save", "cancel"]) need(document.getElementById(id), `model dialog ${id}`);

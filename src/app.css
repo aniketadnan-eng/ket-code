@@ -1031,4 +1031,3 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .set-empty{padding:10px;color:var(--text-faint);font-size:12.5px}
 
 /* Finished run with no answer text: one quiet line instead of an empty reply. */
-.done-line{color:var(--text-dim);font-size:13px;margin:2px 0}

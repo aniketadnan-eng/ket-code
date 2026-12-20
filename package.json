@@ -6,6 +6,7 @@
   "scripts": {
     "build:renderer": "node scripts/build-renderer.cjs",
     "test": "vitest run --reporter=dot",
+    "lint": "eslint .",
     "selftest": "electron . --selftest",
     "smoke": "electron . --smoke",
     "doctor": "electron scripts/doctor.cjs",

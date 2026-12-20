@@ -1,7 +1,8 @@
 // KetCode V5.5 — lightweight per-turn file snapshots for Undo/Redo.
-// Stores pre-mutation file states in app userData/workspace state (strict auto-prune).
+// Stores pre-mutation file bytes in app userData/workspace state (strict auto-prune).
 // Only the most recent 30 turn snapshots OR 100MB total so it never bloats like git shadow repos.
-// Stores: { turnId, files: { relPath: { existed, content } } } — content capped at 64 KB per file.
+// Stores: snapshots/turn-<id>/manifest.json + snapshots/turn-<id>/files/<n>.bin (real file bytes,
+// SHA-256 verified on restore). Content of one file is capped at 64 KB.
 // Absolute paths, any ".." component and .ket internals are refused (traversal guard).
 "use strict";
 
@@ -19,12 +20,21 @@ function snapshotsRoot(rootDir) {
   return path.join(path.resolve(String(rootDir ?? "")), META_DIR, SNAPSHOT_DIR);
 }
 
+function safeTurnId(turnId) {
+  const s = String(turnId ?? "").trim().replace(/[^\w.-]/g, "_");
+  return s || "turn";
+}
+
 function safeRel(rel) {
   const s = String(rel ?? "").trim().replace(/\\/g, "/");
   if (!s || path.isAbsolute(s)) return null;
   if (s.split("/").some((seg) => seg === "..")) return null;
   if (s === META_DIR || s.startsWith(`${META_DIR}/`)) return null;
   return s;
+}
+
+function sha256(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
 /** Capture the current state of files about to be mutated. */
@@ -42,17 +52,21 @@ async function captureSnapshot(rootDir, turnId, fileRels) {
   // Prune old snapshots exceeding limits
   await pruneSnapshots(root);
 
-  const turnDir = path.join(dir, `turn-${turnId}`);
-  await fsp.mkdir(turnDir, { recursive: true });
+  const id = safeTurnId(turnId);
+  const turnDir = path.join(dir, `turn-${id}`);
+  await fsp.mkdir(path.join(turnDir, "files"), { recursive: true });
 
   const entries = [];
-  for (const rel of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const rel = list[i];
     const abs = path.join(root, rel);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const content = await fsp.readFile(abs);
-      entries.push({ rel, existed: true, contentHash: crypto.createHash("sha256").update(content).digest("hex"), bytes: content.length });
+      const file = `files/${i}.bin`;
+      await fsp.writeFile(path.join(turnDir, file), content);
+      entries.push({ rel, existed: true, contentHash: sha256(content), bytes: content.length, file });
     } else {
-      entries.push({ rel, existed: false, contentHash: null, bytes: 0 });
+      entries.push({ rel, existed: false, contentHash: null, bytes: 0, file: null });
     }
   }
 
@@ -64,7 +78,7 @@ async function captureSnapshot(rootDir, turnId, fileRels) {
   newly created files deleted with empty parents pruned. */
 async function restoreSnapshot(rootDir, turnId) {
   const root = path.resolve(String(rootDir ?? ""));
-  const turnDir = path.join(snapshotsRoot(root), `turn-${turnId}`);
+  const turnDir = path.join(snapshotsRoot(root), `turn-${safeTurnId(turnId)}`);
   if (!fs.existsSync(turnDir)) return { ok: false, error: `snapshot turn-${turnId} not found` };
 
   let manifest = null;
@@ -73,6 +87,7 @@ async function restoreSnapshot(rootDir, turnId) {
 
   let restored = 0;
   let deleted = 0;
+  let skipped = 0;
   const removedDirs = [];
 
   for (const e of manifest.files ?? []) {
@@ -80,66 +95,78 @@ async function restoreSnapshot(rootDir, turnId) {
     if (!rel) continue;
     const abs = path.join(root, rel);
     if (e.existed) {
-      const content = Buffer.from(e.contentHash, "hex");
+      if (!e.file) { skipped += 1; continue; }
+      const relFile = String(e.file).replace(/\\/g, "/");
+      if (relFile.split("/").some((seg) => seg === "..") || path.isAbsolute(relFile)) { skipped += 1; continue; }
+      let content;
+      try { content = await fsp.readFile(path.join(turnDir, relFile)); } catch { skipped += 1; continue; }
+      if (e.contentHash && sha256(content) !== e.contentHash) { skipped += 1; continue; }
       await fsp.mkdir(path.dirname(abs), { recursive: true });
       await fsp.writeFile(abs, content);
       restored += 1;
     } else if (fs.existsSync(abs)) {
       await fsp.rm(abs, { force: true });
       deleted += 1;
-      // prune empty parent dirs
+      // prune empty parent dirs (stop at the first non-empty dir or the root)
       try {
         let cur = path.dirname(abs);
-        while (cur && cur !== root && fs.existsSync(cur)) {
+        while (cur && cur !== root && cur.startsWith(root) && fs.existsSync(cur)) {
           let entries = null;
-          try { entries = fs.readdirSync(cur); } catch { return; }
-          if (entries.length) return;
-          try { fs.rmdirSync(cur); } catch { return; }
+          try { entries = fs.readdirSync(cur); } catch { break; }
+          if (entries.length) break;
+          try { fs.rmdirSync(cur); } catch { break; }
           removedDirs.push(path.relative(root, cur));
+          cur = path.dirname(cur);
         }
       } catch { /* best effort */ }
     }
   }
 
-  return { ok: true, restored, deleted, removedDirs };
+  return { ok: true, restored, deleted, removedDirs, ...(skipped ? { skipped } : {}) };
+}
+
+/** Read every turn snapshot dir: [{ name, turnId, capturedAt, files, bytes }]. */
+async function readSnapshots(rootDir) {
+  const dir = snapshotsRoot(path.resolve(String(rootDir ?? "")));
+  let dirents = null;
+  try { dirents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return []; }
+  const out = [];
+  for (const d of dirents) {
+    if (!d.isDirectory() || !d.name.startsWith("turn-")) continue;
+    const manifestPath = path.join(dir, d.name, "manifest.json");
+    try {
+      const data = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
+      const files = data.files ?? [];
+      const bytes = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
+      out.push({ name: d.name, turnId: data.turnId ?? d.name.slice(5), capturedAt: data.capturedAt ?? "", files: files.length, bytes });
+    } catch { /* skip unreadable */ }
+  }
+  out.sort((a, b) => String(b.capturedAt).localeCompare(String(a.capturedAt)) || b.name.localeCompare(a.name));
+  return out;
 }
 
 /** List all turn snapshot IDs. */
 async function listSnapshots(rootDir) {
-  const dir = snapshotsRoot(path.resolve(String(rootDir ?? "")));
-  let names = null;
-  try { names = await fsp.readdir(dir); } catch { return []; }
-
-  const out = [];
-  for (const name of names) {
-    if (!name.startsWith("turn-") || !name.endsWith(".json")) continue;
-    try {
-      const data = JSON.parse(await fsp.readFile(path.join(dir, name), "utf8"));
-      out.push({ turnId: data.turnId, capturedAt: data.capturedAt, files: (data.files ?? []).length });
-    } catch { /* skip unreadable */ }
-  }
-  out.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
-  return out;
+  const all = await readSnapshots(rootDir);
+  return all.map((s) => ({ turnId: s.turnId, capturedAt: s.capturedAt, files: s.files }));
 }
 
-/** Auto-prune: keep the most recent MAX_SNAPSHOTS by capturedAt, delete the rest. */
+/** Auto-prune: keep the most recent MAX_SNAPSHOTS / MAX_TOTAL_BYTES, delete the rest. */
 async function pruneSnapshots(rootDir) {
   const dir = snapshotsRoot(path.resolve(String(rootDir ?? "")));
-  let names = null;
-  try { names = await fsp.readdir(dir); } catch { return { kept: 0, removed: 0 }; }
-
-  const metas = [];
-  for (const name of names) {
-    if (!name.startsWith("turn-") || !name.endsWith(".json")) continue;
-    try { const data = JSON.parse(await fsp.readFile(path.join(dir, name), "utf8")); metas.push({ name, capturedAt: data.capturedAt ?? "" }); }
-    catch { metas.push({ name, capturedAt: "" }); } // corrupt/unreadable sorts last -> pruned first
+  const all = await readSnapshots(rootDir);
+  let kept = 0;
+  let totalBytes = 0;
+  const remove = [];
+  for (const s of all) {
+    if (kept >= MAX_SNAPSHOTS || (kept > 0 && totalBytes + s.bytes > MAX_TOTAL_BYTES)) { remove.push(s); continue; }
+    kept += 1;
+    totalBytes += s.bytes;
   }
-  metas.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt) || b.name.localeCompare(a.name));
-  const removed = metas.slice(MAX_SNAPSHOTS);
-  for (const r of removed) {
-    try { await fsp.rm(path.join(dir, r.name), { recursive: true, force: true }); } catch { /* best effort */ }
+  for (const s of remove) {
+    try { await fsp.rm(path.join(dir, s.name), { recursive: true, force: true }); } catch { /* best effort */ }
   }
-  return { kept: Math.min(metas.length, MAX_SNAPSHOTS), removed: removed.length };
+  return { kept, removed: remove.length };
 }
 
 module.exports = { captureSnapshot, restoreSnapshot, listSnapshots, pruneSnapshots };

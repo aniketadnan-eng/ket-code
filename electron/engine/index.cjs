@@ -430,9 +430,11 @@ async function runTurn(opts = {}) {
   // Per-chat summary: loaded on reopen and kept through compaction as a pinned system message.
   let history = require("./memory.cjs").withSummary(rawHistory, convSummary);
 
+  const lastAssistant = [...history].reverse().find((h) => h && h.role === "assistant" && String(h.text ?? h.content ?? "").trim());
   const route = await classifyIntent({
     userText: effectiveUserText,
     hasHistory: history.length > 0 || selectedSkills.length > 0,
+    lastAssistantText: lastAssistant ? String(lastAssistant.text ?? lastAssistant.content ?? "") : "",
     callLocal: allowLocal ? localHelper : null,
     onEvent: emit,
   });
@@ -773,6 +775,7 @@ async function runTurn(opts = {}) {
 
   let activeTier = roleDecision.role === "cloud" ? "cloud" : "local";
   let fallbackFrom;
+  let workerCall = null; // the caller the turn actually used (handed to a Frontier rescue pass)
   let backgroundCorrection;
   let tier1;
   let twoModelHandled = false;
@@ -1017,14 +1020,13 @@ async function runTurn(opts = {}) {
     // (override was parsed from the user's message at the top of the turn)
     // Coder is the main worker for every turn. Chat / Local / Planner are buffers
     // (fallback and helpers), so plain questions also go to the Coder role when it is set.
-    const localCoderReady = Boolean(localCoreCall) || (localEntry && isLocalEntry(localEntry));
+    // Default: prefer the configured cloud Coder/Chat worker. Local Qwen is used only when no
+    // cloud worker is set, or when the user forces it (/local, "use qwen"), or as fallback.
     const wantedEntry = override.force === "coder"
       ? (coderEntry || chatEntry || entries?.[0])
       : override.force === "local"
         ? (localEntry || chatEntry || entries?.[0])
-        : (localCoderReady
-            ? (localEntry || entries?.find(isLocalEntry) || coderEntry || chatEntry || entries?.[0])
-            : (coderEntry || chatEntry || entries?.[0]));
+        : (coderEntry || chatEntry || localEntry || entries?.[0]);
     const pickedLocal = override.force === "coder"
       ? false
       : override.force === "local"
@@ -1034,9 +1036,10 @@ async function runTurn(opts = {}) {
       ? (coderCall || chatCall)
       : override.force === "local"
         ? (localLoopCall || chatCall)
-        : (localCoderReady
+        : (pickedLocal
             ? (localLoopCall || coderCall || chatCall)
-            : (coderEntry ? coderCall : (hasTools ? coderCall : chatCall)));
+            : (coderEntry || hasTools ? coderCall : chatCall));
+    workerCall = primaryFn || callModel;
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
     if (!pickedLocal && allowLocal && images?.length && localLoopCall && visionEntry) {
@@ -1303,12 +1306,13 @@ async function runTurn(opts = {}) {
 
     const rescueTurn = await runCoreLoop({
       userText: `${effectiveUserText}\n\n${ADVISOR_TAG}\n${check.text}`,
-      history,
+      // Give the rescue pass everything the failed attempt did, and the same worker caller.
+      history: [...(Array.isArray(history) ? history : []), ...(current.toolHistory || [])],
       mode,
       projectDir,
       fullAccess,
       gateway,
-      callModel,
+      callModel: workerCall || callModel,
       onEvent: emit,
       signal,
       images,

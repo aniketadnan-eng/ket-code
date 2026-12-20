@@ -393,6 +393,8 @@ async function callWithFallbacks({ entries, primaryId, cfg, onEvent, signal, tim
           break;
         }
         healthNote(entry.id, true);
+        // Remember which model actually answered so usage is credited to it, not the primary.
+        try { res.usageEntryId = entry.id; } catch { /* frozen result */ }
         return res;
       } catch (e) {
         healthNote(entry.id, false);
@@ -917,9 +919,11 @@ async function runTurnInner(opts) {
     } else {
       emit({ stage: "Planning", note: "Planning worker scope" });
       try {
+        // Use the full instructor entry (url + key + model name), never a saved-model ID string.
+        const planEntry = ctx.roleEntry?.("instructor") ?? entries[0];
         const plan = await providers.complete({
-          url: entries[0]?.url ?? "", protocol: entries[0]?.protocol ?? "openai", apiKey: entries[0]?.apiKey ?? "",
-          model: ctx.roleModelId?.("instructor") || entries[0]?.model || "",
+          url: planEntry?.url ?? "", protocol: planEntry?.protocol ?? "openai", apiKey: planEntry?.apiKey ?? "",
+          model: planEntry?.model || "",
           messages: [
             { role: "system", text: `Default to 1 subtask. Only split into 2-${maxWorkers} subtasks when there are genuinely independent, parallelizable targets (e.g., separate files or unrelated tasks). Never split one task into sequential stages (read -> analyze -> report). Reply ONLY JSON: {"subtasks":[{"title":"<=8 words","detail":"what this worker must do, with any needed details"}]}.` },
             { role: "user", text: userText },
@@ -966,7 +970,7 @@ async function runTurnInner(opts) {
             onEvent: (ev) => { if (ev.error) emit({ error: ev.error }); },
             signal, timeoutMs: 90000, usage: ctx.usage, dailyCap: ctx.dailyCap ?? 0,
           });
-          ctx.usage?.record(entry.id);
+          ctx.usage?.record(res?.usageEntryId || entry.id);
         } catch (e) {
           if (e.aborted || signal?.aborted) break;
           return { sub, report: `Worker failed: ${e.message}`, toolResults: results };
@@ -1032,7 +1036,7 @@ async function runTurnInner(opts) {
             onEvent: (ev) => { if (ev.error) emit({ error: ev.error }); },
             signal, timeoutMs: 90000, usage: ctx.usage, dailyCap: ctx.dailyCap ?? 0,
           });
-          ctx.usage?.record(entry.id);
+          ctx.usage?.record(fin?.usageEntryId || entry.id);
           if (fin?.text && String(fin.text).trim()) finalReport = fin.text;
         } catch { /* best-effort: the tool results are still returned */ }
       }
@@ -1080,7 +1084,7 @@ async function runTurnInner(opts) {
       onEvent: (ev) => { if (ev.text) emit({ token: ev.text }); },
       signal, timeoutMs: 90000, usage: ctx.usage, dailyCap: ctx.dailyCap ?? 0,
     });
-    ctx.usage?.record(primaryId);
+    ctx.usage?.record(synth?.usageEntryId || primaryId);
     const mergedTools = workerOut.flatMap((w) => w.toolResults);
     const receiptTools = [...workerOut.map((w, i) => ({ name: "swarm_worker", args: { target: w.sub?.title || `worker-${i + 1}` }, ok: !w.failed })), ...mergedTools];
     return { text: synth.text || "Workers finished, but synthesis returned nothing.", toolResults: mergedTools, approvals: [], kind, stopped: false, ...(swarmReviewFailed ? { reviewFailed: true } : {}), toolReceipt: summarizeToolReceipts(receiptTools), toolReceipts: compactToolReceipts(receiptTools) };
@@ -1315,7 +1319,7 @@ async function runTurnInner(opts) {
         { messages: msgs, tools: textMode ? undefined : tools, maxTokens: 4000, temperature: 0.4, stream: true },
         true,
       );
-      if (!(fastQ && round === 0)) ctx.usage?.record(primaryId);
+      if (!(fastQ && round === 0)) ctx.usage?.record(res?.usageEntryId || primaryId);
     } catch (e) {
       if (signal?.aborted) { stopped = true; break; }
       // weak proxy without function calling -> one retry in text mode
@@ -1681,7 +1685,7 @@ async function runTurnInner(opts) {
         { messages: msgs, tools: textMode ? undefined : tools, maxTokens: 2500, temperature: 0.3, stream: true },
         true,
       );
-      ctx.usage?.record(primaryId);
+      ctx.usage?.record(fixRes?.usageEntryId || primaryId);
       const fixCalls = textMode ? parseTextToolCalls(fixRes.text ?? "") : (fixRes.toolCalls ?? []);
       if (fixCalls.length && steps < maxSteps) {
         for (const call of fixCalls.slice(0, 3)) {
@@ -1724,7 +1728,7 @@ async function runTurnInner(opts) {
         { messages: msgs, tools: undefined, maxTokens: 4000, temperature: 0.4, stream: true },
         true,
       );
-      ctx.usage?.record(primaryId);
+      ctx.usage?.record(sumRes?.usageEntryId || primaryId);
       const sumText = String(sumRes?.text ?? "").trim();
       if (sumText) {
         finalText = sumRes.text;

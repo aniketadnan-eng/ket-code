@@ -1,6 +1,8 @@
 "use strict";
 
 const VAGUE_ONE_WORD_RE = /^(code|fix|help|debug|edit|run|test|build|do it|pls|please)$/i;
+const CONFIRM_RE = /^(y|yes|yeah|yep|sure|ok|okay|go|go ahead|do it|proceed|continue|please do|both|the first|the second|that one|no|cancel|stop)\b/i;
+const endsWithQuestion = (t) => /\?$/.test(String(t || "").trim().replace(/[\s*_`"')\]]+$/, ""));
 const CHAT_GREETING_RE = /^(hi|hello|hey|yo|sup|thanks|thank you|ok|okay|good morning|good night)[!.]*$/i;
 // Action verbs and code references: clearly a task for the Coder role.
 // Everything else is a normal reply and goes to the Chat role (qwen locally). The Chat
@@ -13,9 +15,22 @@ const CLEAR_TASK_HINT_RE = /(\.[a-z][a-z0-9]{0,4}\b|[\\/]|error|exception|stack|
  * 0 ms fast-path: routes clear coding tasks straight to Tier 1 without calling Local Qwen.
  * Only invokes Local Qwen when the prompt is genuinely ambiguous (1-3 words without clear intent).
  */
-async function classifyIntent({ userText = "", hasHistory = false, callLocal = null, model = "qwen-local", onEvent = () => {} }) {
+async function classifyIntent({ userText = "", hasHistory = false, lastAssistantText = "", callLocal = null, model = "qwen-local", onEvent = () => {} }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const trimmed = String(userText || "").trim();
+
+  // Once a chat has history, the gate must not ask "what do you mean?" with no context.
+  // An answer to the assistant's own question, a short confirmation, or a vague word with
+  // history is a follow-up task; the full history goes to the model. No tiny classifier.
+  if (hasHistory && trimmed) {
+    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    const answeredAQuestion = endsWithQuestion(lastAssistantText) && words <= 16;
+    if (answeredAQuestion || VAGUE_ONE_WORD_RE.test(trimmed) || (CONFIRM_RE.test(trimmed) && words <= 4)) {
+      return { intent: "task", fastPath: true, followUp: true };
+    }
+    if (CLEAR_TASK_HINT_RE.test(trimmed)) return { intent: "task", fastPath: true };
+    return { intent: "chat", fastPath: true, reply: "" };
+  }
 
   if (!trimmed || VAGUE_ONE_WORD_RE.test(trimmed)) {
     emit({ tier: { id: "local", label: "Local Qwen", model } });

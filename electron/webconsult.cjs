@@ -1737,6 +1737,7 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
       let scrapeLogged = false; // V5.14.18: one self-diagnosis line per consult (Task A)
       let copyProbed = false; // V5.14.20 COPYBTN-PROBE guard
       let diffLogged = false;
+      let rawLogged = false;
       const pollStart = Date.now(); // V5.14.19: selectors are re-probed on EVERY tick; the body-diff fallback waits 30 s
       const SELECTOR_GRACE_MS = 30000;
       const GEMINI_NO_ANSWER_MS = 45000; // V5.14.21 PATCH 8 - Gemini only: fail loud if no NEW answer element and no stop button ever show
@@ -1914,7 +1915,7 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
             this.ketLog("ECHO answer: body diff is mostly the question, failing");
             return { ok: false, echo: true, reason: `${svc.name} (web): the captured reply only repeated the question — no new answer was returned.`, service: svc.name };
           }
-          if (!diffLogged) { diffLogged = true; this.ketLog("DIFF-RAW first=" + JSON.stringify(rawDiff.slice(0, 120)) + " last=" + JSON.stringify(rawDiff.slice(-120)) + " cleaned=" + JSON.stringify(diff.slice(0, 80))); }
+          if (!rawLogged) { rawLogged = true; this.ketLog("DIFF-RAW first=" + JSON.stringify(rawDiff.slice(0, 120)) + " last=" + JSON.stringify(rawDiff.slice(-120)) + " cleaned=" + JSON.stringify(diff.slice(0, 80))); }
           if (diff.length > 1) text = diff;
         }
         if (text) {

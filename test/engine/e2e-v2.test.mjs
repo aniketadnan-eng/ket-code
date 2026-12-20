@@ -38,6 +38,20 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     expect(taskFollowUp.intent).toBe("task");
   });
 
+  it("with chat history, a short answer to the assistant's question is a follow-up task, never a clarify", async () => {
+    const callLocal = vi.fn(async () => ({ text: "CLARIFY" }));
+    const res = await classifyIntent({ userText: "the safe backups", hasHistory: true, lastAssistantText: "Which files should I restore?", callLocal });
+    expect(res).toMatchObject({ intent: "task", fastPath: true, followUp: true });
+    expect(callLocal).not.toHaveBeenCalled();
+
+    const vague = await classifyIntent({ userText: "code", hasHistory: true, callLocal });
+    expect(vague.intent).toBe("task");
+    expect(callLocal).not.toHaveBeenCalled();
+
+    const confirm = await classifyIntent({ userText: "yes", hasHistory: true });
+    expect(confirm.intent).toBe("task");
+  });
+
   it("fast-critic skips callLocal on small verified diffs, and runs on unverified diffs", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fc-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });

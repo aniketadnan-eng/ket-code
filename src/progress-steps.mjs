@@ -142,6 +142,7 @@ export function mapToolEventToStep(evt = {}) {
     outputLine: outputLineFor(name, result),
     state,
     failed: Boolean(failed),
+    ...(Number.isFinite(tool.at) ? { at: tool.at } : {}),
     startedAt: tool.startedAt || now,
     endedAt: state === "done" || state === "error" || state === "denied" ? now : 0,
   };
@@ -223,12 +224,84 @@ export function doneSummary(tools) {
   return parts.length ? `Done \u00b7 ${parts.join(" \u00b7 ")}` : "Done";
 }
 
-/** What gets stored on the saved message instead of the full tool records: no output, small. */
+/** What gets stored on the saved message instead of the full tool records: no output, small.
+ *  `at` is the text length when the tool started, so a reopened chat folds the same way. */
 export function compactProgressLog(tools) {
   return stepsFromTools(tools).map((s) => ({
+    kind: s.kind,
     verb: s.verb,
     target: s.target,
     detail: s.detail,
+    state: s.state,
+    ...(Number.isFinite(s.at) ? { at: s.at } : {}),
     ...(s.failed ? { failed: true } : {}),
   }));
+}
+
+/** Cut the message text at each step's `at` offset into interleaved text and step groups.
+ *  Returns [{ type: "text", text }, { type: "steps", steps }] in display order. */
+export function buildSegments(text = "", steps = []) {
+  const src = String(text ?? "");
+  const list = Array.isArray(steps) ? steps : [];
+  const segs = [];
+  let cursor = 0;
+  let i = 0;
+  const clamp = (v, min) => Math.max(min, Math.min(src.length, Math.floor(Number(v))));
+  while (i < list.length) {
+    const first = list[i];
+    const firstAt = first && Number.isFinite(Number(first.at)) ? clamp(Number(first.at), cursor) : cursor;
+    const group = [];
+    while (i < list.length) {
+      const s = list[i];
+      const at = s && Number.isFinite(Number(s.at)) ? clamp(Number(s.at), cursor) : firstAt;
+      if (at !== firstAt) break;
+      group.push(s);
+      i += 1;
+    }
+    if (firstAt > cursor) {
+      segs.push({ type: "text", text: src.slice(cursor, firstAt) });
+      cursor = firstAt;
+    }
+    segs.push({ type: "steps", steps: group });
+  }
+  if (cursor < src.length || !segs.length) segs.push({ type: "text", text: src.slice(cursor) });
+  return segs;
+}
+
+/** One grey line for a group of steps, e.g. "Read a file, ran 6 commands \u00b7 1 failed". */
+export function groupSummary(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  if (!list.length) return "";
+  const order = [];
+  const counts = new Map();
+  const editPaths = new Set();
+  const bump = (key) => { if (!counts.has(key)) { counts.set(key, 0); order.push(key); } counts.set(key, counts.get(key) + 1); };
+  for (const s of list) {
+    const name = String(s?.name || "");
+    const kind = s?.kind || stepKindForTool(name);
+    if (name === "read_file") bump("read");
+    else if (["grep", "search_files", "web_search", "search_chats", "news_fetch", "web_consult"].includes(name)) bump("search");
+    else if (name === "edit_file" || name === "write_file" || name === "apply_patch") { bump("edit"); editPaths.add(String(s?.target || s?.args?.path || s?.id || editPaths.size)); }
+    else if (name === "run_command") bump("run");
+    else if (name === "list_dir" || name === "list_files" || name === "glob") bump("list");
+    else if (kind === "edit") bump("edit");
+    else if (kind === "read") bump("look");
+    else if (kind === "run") bump("run");
+    else bump(String(s?.verb || "Worked").toLowerCase());
+  }
+  const parts = order.map((key) => {
+    const n = counts.get(key);
+    if (key === "read") return `Read ${n === 1 ? "a file" : `${n} files`}`;
+    if (key === "search") return `Searched ${n} ${n === 1 ? "time" : "times"}`;
+    if (key === "edit") { const files = Math.max(editPaths.size, 1); return `edited ${files} ${files === 1 ? "file" : "files"}`; }
+    if (key === "run") return `ran ${n} ${n === 1 ? "command" : "commands"}`;
+    if (key === "list") return `listed ${n} ${n === 1 ? "folder" : "folders"}`;
+    if (key === "look") return `looked at ${n} ${n === 1 ? "item" : "items"}`;
+    return `${key} ${n} ${n === 1 ? "time" : "times"}`;
+  });
+  if (parts.length) parts[0] = parts[0][0].toUpperCase() + parts[0].slice(1);
+  const failed = list.filter((s) => s && s.failed).length;
+  let out = parts.join(", ");
+  if (failed) out = out ? `${out} \u00b7 ${failed} failed` : `${failed} failed`;
+  return out;
 }

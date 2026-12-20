@@ -1,7 +1,7 @@
 // The live block + clean transcript pipeline: tool records -> short real steps -> one "Done" line.
 import { describe, it, expect, beforeAll } from "vitest";
 import {
-  mapToolEventToStep, stepsFromTools, visibleSteps, poseForStep, doneSummary, compactProgressLog, MAX_LIVE_STEPS,
+  mapToolEventToStep, stepsFromTools, visibleSteps, poseForStep, doneSummary, compactProgressLog, buildSegments, groupSummary, MAX_LIVE_STEPS,
 } from "../src/progress-steps.mjs";
 
 const tool = (name, args, result, state = "done", id = `${name}-1`) => ({ id, name, args, result, state });
@@ -63,32 +63,65 @@ describe("finished chat keeps the answer, not the work", () => {
   });
 });
 
-describe("LiveBlock renders", () => {
-  let renderToStaticMarkup, React, LiveBlock;
+describe("segments and group summaries", () => {
+  it("cuts narration at each step's at offset and keeps consecutive steps in one group", () => {
+    const steps = [
+      { name: "read_file", verb: "Read", target: "a.js", at: 5 },
+      { name: "run_command", verb: "Ran", target: "npm test", at: 5 },
+      { name: "edit_file", verb: "Edited", target: "a.js", at: 9 },
+    ];
+    const segs = buildSegments("hello world!!", steps);
+    expect(segs.map((s) => s.type)).toEqual(["text", "steps", "text", "steps", "text"]);
+    expect(segs[0].text).toBe("hello");
+    expect(segs[1].steps).toHaveLength(2);
+    expect(segs[2].text).toBe(" wor");
+    expect(segs[3].steps).toHaveLength(1);
+    expect(segs[4].text).toBe("ld!!");
+  });
+  it("folds a group into a plain grey summary", () => {
+    const steps = [
+      { name: "read_file", verb: "Read", target: "a.js" },
+      ...Array.from({ length: 6 }, () => ({ name: "run_command", verb: "Ran", target: "npm test" })),
+    ];
+    expect(groupSummary(steps)).toBe("Read a file, ran 6 commands");
+    const mixed = [
+      ...Array.from({ length: 3 }, () => ({ name: "grep", verb: "Searched" })),
+      { name: "edit_file", verb: "Edited", target: "a.js" },
+      { name: "edit_file", verb: "Edited", target: "b.js" },
+      { name: "edit_file", verb: "Edited", target: "c.js", failed: true },
+    ];
+    expect(groupSummary(mixed)).toBe("Searched 3 times, edited 3 files \u00b7 1 failed");
+  });
+});
+
+describe("Activity renders", () => {
+  let renderToStaticMarkup, React, Activity;
   beforeAll(async () => {
-    globalThis.window = globalThis; // cat.js registers window.catSVG
     React = (await import("react")).default;
     ({ renderToStaticMarkup } = await import("react-dom/server"));
-    ({ LiveBlock } = await import("../src/components/LiveBlock.jsx"));
+    ({ Activity } = await import("../src/components/Activity.jsx"));
   });
-  it("one cat, rows with real targets, a Working row", () => {
+  it("while running: a Working header, narration, rows and no cat", () => {
     const steps = stepsFromTools([
-      tool("read_file", { path: "engine/shell.js" }, { ok: true }, "done", "1"),
-      tool("run_command", { command: "npm test" }, { ok: true, stdout: "31 passed" }, "running", "2"),
+      { ...tool("read_file", { path: "engine/shell.js" }, { ok: true }, "done", "1"), at: 0 },
+      { ...tool("run_command", { command: "npm test" }, { ok: true, stdout: "31 passed" }, "running", "2"), at: 9 },
     ]);
-    const html = renderToStaticMarkup(React.createElement(LiveBlock, { steps, running: true, startedAt: Date.now() }));
+    const html = renderToStaticMarkup(React.createElement(Activity, { text: "Checking files now", steps, live: true, startedAt: Date.now() }));
+    expect(html).toContain("Working for");
+    expect(html).toContain("Checking");
     expect(html).toContain("engine/shell.js");
     expect(html).toContain("npm test");
-    expect(html).toContain("Working");
-    expect((html.match(/ket-live-cat"/g) || []).length).toBe(1);
-    expect(html).toContain('data-pose="run"');
+    expect(html).toContain("act-dots");
+    expect(html).not.toContain("ket-live-cat");
   });
-  it("starts with Thinking and finishes with Done", () => {
-    const t = renderToStaticMarkup(React.createElement(LiveBlock, { steps: [], running: true, startedAt: Date.now() }));
-    expect(t).toContain("Thinking");
-    expect(t).toContain('data-pose="think"');
-    const d = renderToStaticMarkup(React.createElement(LiveBlock, { steps: [], running: false, done: true }));
-    expect(d).toContain("Done");
-    expect(d).toContain('data-pose="happy"');
+  it("after the run: the step group folds into one summary line", () => {
+    const steps = stepsFromTools([
+      { ...tool("read_file", { path: "a.js" }, { ok: true }, "done", "1"), at: 0 },
+      { ...tool("run_command", { command: "npm test" }, { ok: true }, "done", "2"), at: 0 },
+    ]);
+    const html = renderToStaticMarkup(React.createElement(Activity, { text: "All done.", steps, live: false }));
+    expect(html).not.toContain("Working for");
+    expect(html).toContain("Read a file, ran 1 command");
+    expect(html).toContain("All done.");
   });
 });

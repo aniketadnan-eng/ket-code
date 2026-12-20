@@ -494,7 +494,6 @@ async function runCoreLoop({
     }
     steps += 1;
     streamedThisStep = false;
-    const stepResultsStart = toolResults.length; // grounding guard uses only THIS step's tool activity
     await maybeSummarizeOlder();
     const callStartedAt = Date.now();
     let reply;
@@ -637,7 +636,8 @@ async function runCoreLoop({
       // without a run_command, claimed a full codebase read with <4 reads, or claimed a
       // web_consult the user explicitly asked for — send ONE corrective nudge and continue.
       if (!groundingSteerUsed && !nudge.shouldNudge && steps < maxSteps && !disableTools && mode !== "ask") {
-        const stepResults = toolResults.slice(stepResultsStart);
+        // The guard must see the WHOLE turn: edits/tests run on earlier steps still count.
+        const stepResults = toolResults;
         const ledger = { writes: 0, commands: 0, receipts: [] };
         for (const t of stepResults) {
           if (!t) continue;

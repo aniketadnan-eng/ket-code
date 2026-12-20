@@ -34,7 +34,7 @@ Promise.all([
     outfile: path.join(dist, "overlay.js"),
   }),
 ]).then(() => {
-  // CSS imported from components (LiveBlock, the cat) is emitted by esbuild as dist/app.css. That is
+  // CSS imported from components (Activity, the cat) is emitted by esbuild as dist/app.css. That is
   // also the name of the hand-written stylesheet below, so park it as components.css first.
   const emitted = path.join(dist, "app.css");
   if (fs.existsSync(emitted)) fs.renameSync(emitted, path.join(dist, "components.css"));

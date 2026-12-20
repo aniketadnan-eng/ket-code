@@ -401,7 +401,7 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     ? require("./engine/memory.cjs").buildHistoryFromSessionWithSummary(session?.msgs ?? [], {
         summary: session?.summary ?? "",
         includeToolMessages: true,
-        keepRecent: 24,
+        keepRecent: 60,
         ...localHistoryCaps,
       })
     : (session?.msgs ?? []).slice(-30)

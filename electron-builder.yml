@@ -26,4 +26,4 @@ win:
 portable:
   artifactName: KetCode-${version}-${arch}.exe
 electronDownload:
-  cache: C:\Users\Aniket\AppData\Local\electron\Cache
+  cache: ${env.LOCALAPPDATA}/electron/Cache

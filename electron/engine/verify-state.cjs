@@ -6,7 +6,7 @@
  * or edited files without running a check (fixing B4).
  */
 
-const VERIFY_CMD_RE = /\b(vitest|jest|mocha|pytest|npm\s+test|npm\s+run\s+build|node\s+--check|tsc|eslint)\b/i;
+const VERIFY_CMD_RE = /\b(vitest|jest|mocha|pytest|unittest|cargo\s+test|go\s+test|npm\s+(?:test|run\s+(?:build|lint|test|check))|node\s+(?:--check|--test|-e\b)|tsc|eslint)\b/i;
 
 function createVerifyState() {
   const editedFiles = new Set();

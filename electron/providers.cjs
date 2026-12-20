@@ -105,8 +105,10 @@ function hdr(protocol, apiKey) {
 
 function endpoint({ url, protocol = "openai", apiKey = "", model = "" }, action) {
   const base = baseUrl(url);
-  if (action === "models") return { url: protocol === "anthropic" ? `${base}/v1/models` : `${base}/models`, headers: hdr(protocol, apiKey) };
-  if (protocol === "anthropic") return { url: `${base}/v1/messages`, headers: hdr(protocol, apiKey) };
+  // Anthropic paths live under /v1. A URL that already ends in /v1 must not become /v1/v1.
+  const anthropicBase = base.replace(/\/v1$/, "");
+  if (action === "models") return { url: protocol === "anthropic" ? `${anthropicBase}/v1/models` : `${base}/models`, headers: hdr(protocol, apiKey) };
+  if (protocol === "anthropic") return { url: `${anthropicBase}/v1/messages`, headers: hdr(protocol, apiKey) };
   // V5.14.8: the non-streaming call must use :generateContent. It used the streaming URL, so
   // complete() ran res.json() on an SSE body and every Gemini call that was not streamed failed.
   if (protocol === "gemini") {
@@ -367,10 +369,10 @@ function parseResponse(protocol, data) {
 /** Parses one SSE data payload; returns { text?, toolCalls? } or null for keep-alives. */
 function parseStreamEvent(protocol, evt) {
   if (protocol === "anthropic") {
-    if (evt.type === "content_block_start" && evt.content_block?.type === "tool_use") return { toolCallStart: { id: evt.content_block.id, name: evt.content_block.name } };
+    if (evt.type === "content_block_start" && evt.content_block?.type === "tool_use") return { toolCallStart: { id: evt.content_block.id, name: evt.content_block.name, index: evt.index } };
     if (evt.type === "content_block_delta") {
       if (evt.delta?.type === "text_delta") return { text: evt.delta.text ?? "" };
-      if (evt.delta?.type === "input_json_delta") return { toolArgsDelta: evt.delta.partial_json ?? "" };
+      if (evt.delta?.type === "input_json_delta") return { toolArgsDelta: evt.delta.partial_json ?? "", index: evt.index };
     }
     if (evt.type === "message_delta" && evt.delta?.stop_reason === "max_tokens") return { stop: "length" };
     return null;
@@ -498,6 +500,7 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
   let badEvents = 0;
   // accumulate tool calls by index/id
   const tools = new Map();
+  const blockKeys = new Map(); // Anthropic content-block index -> tool key
   const emit = (ev) => { try { onEvent?.(ev); } catch { /* UI callback errors must not kill the stream */ } };
   // Hide raw JSON/XML tool-call syntax and leaked chat-template tokens from the visible stream.
   const toolNames = new Set((cfg.tools || []).map((t) => t && t.name).filter(Boolean));
@@ -518,6 +521,12 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
         if (payloadStr === "[DONE]") continue;
         let evt;
         try { evt = JSON.parse(payloadStr); } catch { badEvents += 1; continue; }
+        if (evt && evt.error) {
+          const msg = typeof evt.error === "string" ? evt.error : (evt.error.message || JSON.stringify(evt.error));
+          const se = new Error(`Stream error: ${String(msg).slice(0, 300)}`);
+          se.streamError = true;
+          throw se;
+        }
         if (!streamModel) streamModel = String(evt.model || evt.modelVersion || evt.message?.model || "");
         if (evt.usage) usage = evt.usage;
         else if (evt.message?.usage) usage = evt.message.usage;
@@ -554,16 +563,22 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
           tools.set(key, { id: key, name: tc.name, args: JSON.stringify(tc.args ?? {}) });
           emit({ toolCallStart: { id: key, name: tc.name } });
         }
-        if (parsed.toolCallStart) { tools.set(parsed.toolCallStart.id, { id: parsed.toolCallStart.id, name: parsed.toolCallStart.name, args: "" }); emit({ toolCallStart: parsed.toolCallStart }); }
+        if (parsed.toolCallStart) {
+          tools.set(parsed.toolCallStart.id, { id: parsed.toolCallStart.id, name: parsed.toolCallStart.name, args: "" });
+          if (parsed.toolCallStart.index != null) blockKeys.set(parsed.toolCallStart.index, parsed.toolCallStart.id);
+          emit({ toolCallStart: parsed.toolCallStart });
+        }
         if (parsed.toolArgsDelta) {
-          // Anthropic streams args by tool_use block id
-          const last = [...tools.values()].pop();
-          if (last) { last.args += parsed.toolArgsDelta; emit({ toolArgsDelta: parsed.toolArgsDelta }); }
+          // Anthropic streams args by tool_use content-block index. Key by the block so
+          // parallel tool calls never mix their arguments.
+          const key = parsed.index != null ? blockKeys.get(parsed.index) : null;
+          const target = key ? tools.get(key) : [...tools.values()].pop();
+          if (target) { target.args += parsed.toolArgsDelta; emit({ toolArgsDelta: parsed.toolArgsDelta }); }
         }
         if (parsed.stop) stop = parsed.stop;
       }
     }
-  } catch (e) { mapAbort(e, timeoutMs); }
+  } catch (e) { if (e?.streamError) { try { await reader.cancel(); } catch { /* closed */ } throw e; } mapAbort(e, timeoutMs); }
   if (streamCut) {
     try { await reader.cancel(); } catch { /* stream already closed */ }
   }
@@ -634,8 +649,9 @@ async function fetchModels(cfg) {
   if (!cfg.url) throw new Error("Enter a URL first.");
   const { url, headers } = endpoint(cfg, "models");
   let res;
-  try { res = await fetch(url, { headers }); }
-  catch (e) { throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`); }
+  const timeoutMs = 15000;
+  try { res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) }); }
+  catch (e) { mapAbort(e, timeoutMs); }
   if (!res.ok) throw httpError(res.status, await res.text());
   const data = await res.json();
   const models = (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
@@ -647,7 +663,7 @@ async function testModel(cfg) {
   if (!cfg.url) return { ok: false, error: "Fill the URL first." };
   if (!cfg.model) return { ok: false, error: "Fill the model id first." };
   try {
-    const r = await complete({ ...cfg, messages: [{ role: "user", text: "hi" }], maxTokens: 32 });
+    const r = await complete({ ...cfg, messages: [{ role: "user", text: "hi" }], maxTokens: 32 }, { timeoutMs: 20000 });
     return { ok: true, reply: r.text };
   } catch (e) { return { ok: false, error: e.message }; }
 }
@@ -660,8 +676,9 @@ async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
   form.append("file", new Blob([Buffer.from(wavBase64, "base64")], { type: mime }), "audio.wav");
   form.append("model", cfg.model || "whisper-1");
   let res;
-  try { res = await fetch(`${base}/audio/transcriptions`, { method: "POST", headers: { authorization: headers.authorization ?? "" }, body: form }); }
-  catch (e) { throw new Error(`Connection failed: ${e.cause?.code ?? e.message}`); }
+  const timeoutMs = 60000;
+  try { res = await fetch(`${base}/audio/transcriptions`, { method: "POST", headers: { authorization: headers.authorization ?? "" }, body: form, signal: AbortSignal.timeout(timeoutMs) }); }
+  catch (e) { mapAbort(e, timeoutMs); }
   if (!res.ok) throw httpError(res.status, await res.text());
   const data = await res.json();
   return data.text ?? "";

@@ -51,7 +51,7 @@ describe("Items 5 & 6: Crash-Safe Mid-Turn History + Repeated-Crash Safe Mode", 
 
     const gateway = {
       tools: () => [{ name: "list_dir", description: "list", inputSchema: { type: "object", properties: {} } }],
-      run: vi.fn(async () => ({ ok: true, entries: ["a.js"] })),
+      execute: vi.fn(async () => ({ ok: true, entries: ["a.js"] })),
     };
 
     await expect(
