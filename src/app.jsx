@@ -228,7 +228,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stream, showSettings, modal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stream, showSettings, modal]);
 
   const activeModel = useMemo(() => {
     if (models.length === 0) return null;

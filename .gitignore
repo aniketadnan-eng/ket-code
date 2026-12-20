@@ -12,3 +12,4 @@ code_review.zip
 .zenflow/
 .env
 .ketcode/cache/
+.ket/

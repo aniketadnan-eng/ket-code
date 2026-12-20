@@ -1372,17 +1372,17 @@ function registerIpc() {
   ipcMain.handle("selfreview:run", async (_e, { service, focus } = {}) => {
     const r = await stores.selfreview.run({
       pool: stores.webPool, serviceId: service ?? null, focus: String(focus ?? ""),
-      onNote: (m) => { try { ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
+      onNote: (m) => { try { stores.ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
       onUserNotify: (m) => { try { queueCard({ kind: "selfreview", title: "Ket self review", body: String(m), atMs: Date.now() }, `selfreview:${String(m).slice(0, 60)}`, "high"); } catch { /* best effort */ } },
     });
-    try { ketlog.logEvent(stores.dir, { kind: r.ok ? "selfreview:done" : "selfreview:failed", text: String(r.error ?? r.note ?? `${(r.files ?? []).length} files`).slice(0, 300) }); } catch { /* log only */ }
+    try { stores.ketlog.logEvent(stores.dir, { kind: r.ok ? "selfreview:done" : "selfreview:failed", text: String(r.error ?? r.note ?? `${(r.files ?? []).length} files`).slice(0, 300) }); } catch { /* log only */ }
     return r;
   });
   ipcMain.handle("selfreview:apply", async (_e, { id } = {}) => {
     const snap = stores.safe.snapshot({ label: "pre-selfreview" });
-    try { ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `pre self-review apply (${snap.files ?? 0} files)` }); } catch { /* log only */ }
+    try { stores.ketlog.logEvent(stores.dir, { kind: "safestate:snapshot", text: `pre self-review apply (${snap.files ?? 0} files)` }); } catch { /* log only */ }
     return stores.selfreview.applyJob(id ?? null, {
-      onNote: (m) => { try { ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
+      onNote: (m) => { try { stores.ketlog.logEvent(stores.dir, { kind: "selfreview:note", text: String(m).slice(0, 300) }); } catch { /* log only */ } },
     });
   });
   ipcMain.handle("selfreview:rollback", (_e, { id } = {}) => stores.selfreview.rollback(id ?? null));

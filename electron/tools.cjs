@@ -894,7 +894,7 @@ async function openTarget(target, { args = [], projectDir, shellImpl = null, exe
   // 1) URL -> the user's default browser
   if (/^https?:\/\//i.test(t)) {
     try {
-      const shell = shellImpl ?? (await import("electron")).shell; // eslint-disable-line global-require
+      const shell = shellImpl ?? (await import("electron")).shell;
       await shell.openExternal(t);
       return { ok: true, opened: t, mode: "url" };
     } catch { /* fall through to the platform fallback */ }
@@ -907,7 +907,7 @@ async function openTarget(target, { args = [], projectDir, shellImpl = null, exe
   try { st = fs.statSync(abs); } catch { /* not on disk — maybe an app name below */ }
   if (st) {
     try {
-      const shell = shellImpl ?? (await import("electron")).shell; // eslint-disable-line global-require
+      const shell = shellImpl ?? (await import("electron")).shell;
       const msg = await shell.openPath(abs);
       if (!msg) return { ok: true, opened: abs, mode: st.isDirectory() ? "folder" : "path" };
       return { ok: false, error: `could not open: ${msg}` };

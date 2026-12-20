@@ -26,6 +26,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   const [model, setModel] = useState(edit?.model ?? "");
   const [type, setType] = useState(edit?.type === "manual" ? "Manual (per role)" : "Single API");
   const [protocol, setProtocol] = useState(edit?.protocol ?? "openai");
+  const [costTier, setCostTier] = useState(edit?.costTier ?? "unknown");
   const [showKey, setShowKey] = useState(false);
   const [st, setSt] = useState({ cls: "", text: "" });
   const [mlist, setMlist] = useState([]);
@@ -62,7 +63,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   async function save() {
     if (!url) { setSt({ cls: "bad", text: "URL is required." }); return; }
     try {
-      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model });
+      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier });
       onSaved();
       onClose();
     } catch (e) { setSt({ cls: "bad", text: e.message }); }
