@@ -17,7 +17,7 @@
  * and event log intact.
  */
 
-const { runPlanner, firstReplyTimeout, loadRepoMap } = require("./tiers.cjs");
+const { firstReplyTimeout, loadRepoMap } = require("./tiers.cjs");
 
 /** Append-only "is this result empty / failed" test, mirrors index.cjs. */
 function emptyResult(r) {
@@ -34,6 +34,29 @@ function emptyResult(r) {
  * Best-effort: any line we cannot parse becomes a LOCAL subtask, and a fully
  * unparseable answer degrades to a single LOCAL subtask (cloud still rescues it).
  */
+/** Extract text between `open` and `close` markers. Returns "" if open is absent. */
+function extractBetween(text, open, close) {
+  const o = String(text || "").indexOf(open);
+  if (o === -1) return "";
+  const after = o + open.length;
+  const c = text.indexOf(close, after);
+  if (c === -1) return text.slice(after).trim();
+  return text.slice(after, c).trim();
+}
+
+/** Parse numbered `N. <title> [local|cloud]` lines into subtask objects. */
+function parseSubtaskLines(raw, maxSubtasks = 8) {
+  const subtasks = [];
+  const re = /^\s*(?:\d+)[.)]\s+(.+?)\s*\[(local|cloud)\]\s*$/i;
+  for (const line of String(raw || "").split("\n")) {
+    const m = re.exec(line);
+    if (!m) continue;
+    const title = String(m[1]).trim().replace(/\s*\[(?:local|cloud)\]\s*$/i, "").trim();
+    if (title) subtasks.push({ title, exec: m[2].toLowerCase() === "cloud" ? "cloud" : "local" });
+  }
+  return subtasks.slice(0, maxSubtasks);
+}
+
 async function decomposePlan({ plannerCall, goal = "", planText = "", signal, maxSubtasks = 8 } = {}) {
   const safeGoal = String(goal || "").slice(0, 4000);
   const safePlan = String(planText || "").slice(0, 4000);
@@ -65,22 +88,56 @@ async function decomposePlan({ plannerCall, goal = "", planText = "", signal, ma
     }
   }
 
-  const lines = raw.split("\n");
-  const subtasks = [];
-  const re = /^\s*(?:\d+)[.)]\s+(.+?)\s*\[(local|cloud)\]\s*$/i;
-  for (const line of lines) {
-    const m = re.exec(line);
-    if (!m) continue;
-    const title = String(m[1]).trim().replace(/\s*\[(?:local|cloud)\]\s*$/i, "").trim();
-    const exec = m[2].toLowerCase() === "cloud" ? "cloud" : "local";
-    if (title) subtasks.push({ title, exec });
-  }
-
+  const subtasks = parseSubtaskLines(raw, maxSubtasks);
   if (!subtasks.length) {
     // Could not parse the split: let the local model do the whole task (cloud rescues on stall).
     return [{ title: safeGoal || "Complete the task", exec: "local" }];
   }
-  return subtasks.slice(0, maxSubtasks);
+  return subtasks;
+}
+
+/**
+ * Plan AND split in a SINGLE cloud call. The always-on planner runs on a free cluster,
+ * so we avoid two sequential round-trips (plan, then split). Falls back to a dedicated
+ * decompose call only when the combined response fails to parse into subtasks.
+ */
+async function planAndSplit({ plannerCall, goal = "", projectDir = "", mode = "auto", repoMap = "", signal, maxSubtasks = 8 } = {}) {
+  const safeGoal = String(goal || "").slice(0, 4000);
+  const safeRepo = String(repoMap || "").slice(0, 3000);
+  const prompt =
+    "Plan this task and split it into subtasks for a two-model team.\n" +
+    "LOCAL = Qwen4-35b on this PC: writing/editing code, running builds, tests, commands, implementation.\n" +
+    "CLOUD = small always-on model: web research, reading docs, analysis, summarising.\n\n" +
+    "Reply in this EXACT shape (no other prose):\n" +
+    "[PLAN]\nGOAL: one line\nSTEPS:\n1. <step>\n2. ...\nRISKS: one line\nCHECK: how to verify\n[/PLAN]\n" +
+    "[SUBTASKS]\n1. <short title> [local]\n2. <short title> [cloud]\n[/SUBTASKS]\n\n" +
+    `Aim for roughly half LOCAL and half CLOUD (max ${maxSubtasks} subtasks).\n\n` +
+    `GOAL:\n${safeGoal}\n` + (safeRepo ? `\nREPO MAP:\n${safeRepo}\n` : "");
+
+  let raw = "";
+  if (typeof plannerCall === "function") {
+    try {
+      const res = await plannerCall({
+        messages: [{ role: "user", text: prompt }],
+        systemPrompt:
+          "You are the KetCode Planner. Produce a concrete plan and a subtask split. Follow the exact [PLAN]/[SUBTASKS] shape requested. No extra prose.",
+        maxTokens: 1800,
+        signal,
+        onEvent: () => {},
+      });
+      raw = String(res?.text || "").trim();
+    } catch {
+      raw = "";
+    }
+  }
+
+  const plan =
+    extractBetween(raw, "[PLAN]", "[/PLAN]") ||
+    raw.split("[SUBTASKS]")[0].replace(/\[\/?PLAN\]/gi, "").trim() ||
+    `Goal: ${safeGoal}`;
+  const subBlock = extractBetween(raw, "[SUBTASKS]", "[/SUBTASKS]");
+  const subtasks = parseSubtaskLines(subBlock, maxSubtasks);
+  return { plan: plan.slice(0, 6000), subtasks };
 }
 
 /**
@@ -117,32 +174,29 @@ async function runTwoModelTurn(o = {}) {
     settings = {},
   } = o;
 
-  const localBudgetMs = Math.max(20000, Number(settings?.pipeline?.localBudgetMs) || 180000);
+  const localBudgetMs = Math.max(20000, Number(settings?.pipeline?.localBudgetMs) || 120000);
   const cloudBudgetMs = Math.max(20000, Number(settings?.pipeline?.cloudBudgetMs) || 90000);
 
-  // 1) Plan (cloud is always-on planner).
-  emit({ stage: "Planning", note: "Cloud planner is writing the plan" });
+  // 1) Plan + split in ONE cloud call (cloud is the always-on planner + router).
+  //    Falls back to a second decompose call only when the combined parse misses the split.
+  emit({ stage: "Planning", note: "Cloud planner is planning and splitting the work" });
+  const repoMap = loadRepoMap(projectDir);
   let planText = "";
+  let subtasks = [];
   try {
-    const planned = await runPlanner({
-      userText: goal,
-      projectDir,
-      mode,
-      repoMap: loadRepoMap(projectDir),
-      plannerCall: plannerCall ? firstReplyTimeout(plannerCall, 45000) : null,
-      signal,
-    });
-    if (planned?.ok && planned.plan) planText = planned.plan;
+    const ps = await planAndSplit({ plannerCall, goal, projectDir, mode, repoMap, signal });
+    planText = ps.plan;
+    subtasks = ps.subtasks;
+    if (!subtasks.length) {
+      subtasks = await decomposePlan({ plannerCall, goal, planText, signal });
+    }
   } catch {
-    /* fall through with no plan */
+    /* fall through with no plan / split */
   }
   if (!planText) planText = `Goal: ${goal}`;
+  if (!subtasks.length) subtasks.push({ title: goal || "Complete the task", exec: "local" });
 
-  // 2) Split into subtasks (cloud routes half to local, half to itself).
-  emit({ stage: "Splitting", note: "Cloud is splitting the work between local Qwen4 and itself" });
-  const subtasks = await decomposePlan({ plannerCall, goal, planText, signal });
-
-  // 3) Execute each subtask, local-first, with cloud takeover on stall.
+  // 2) Execute each subtask, local-first, with cloud takeover on stall.
   const planMsg = { role: "system", content: `[Plan to follow]\n${planText}`, text: `[Plan to follow]\n${planText}` };
   let cumulative = Array.isArray(o.history) ? [...o.history, planMsg] : [planMsg];
 
@@ -237,4 +291,4 @@ async function runTwoModelTurn(o = {}) {
   };
 }
 
-module.exports = { runTwoModelTurn, decomposePlan, emptyResult };
+module.exports = { runTwoModelTurn, planAndSplit, decomposePlan, emptyResult };
