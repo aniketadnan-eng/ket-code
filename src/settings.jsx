@@ -6,9 +6,8 @@ import voiceLib from "./voice.js";
 import { TURN_PRESETS, msToMinutes, minutesToMs } from "./tasklist.mjs";
 
 const NAV_GROUPS = [
-  { label: "Models", pages: ["Models"] },
-  { label: "Assistant", pages: ["Agent", "Memory", "Voice", "Plugins"] },
-  { label: "Workspace", pages: ["Routine", "Alerts"] },
+  { label: "Preferences", pages: ["Models", "Memory", "Voice", "Routine", "Alerts"] },
+  { label: "Agent", pages: ["Agent", "Plugins"] },
   { label: "System", pages: ["Privacy", "Data", "About"] },
 ];
 const PAGES = NAV_GROUPS.flatMap((g) => g.pages);

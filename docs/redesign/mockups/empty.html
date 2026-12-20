@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="cat.css">
+<body><div class="app" id="a"></div>
+<script src="icons.js"></script><script src="cat.js"></script><script src="layout.js"></script>
+<script>
+a.innerHTML=sidebar()+`<main class="main">
+<div class="top"><span class="title" style="color:var(--muted)">New chat</span><span class="sp"></span><span class="chip">${I.folder}Pick project</span><span class="icon-btn">${I.panel}</span></div>
+<div class="empty"><div style="height:268px;display:grid;place-items:end center">${catSVG('wave',{w:300})}</div><div class="line">Hi! What should Ket Code work on?</div>${composer('idle')}</div></main>`;
+window.render=t=>document.getAnimations().forEach(an=>{try{an.currentTime=t*1000}catch(e){}});
+const q=new URLSearchParams(location.search); if(q.has('t')) render(parseFloat(q.get('t')));
+</script>

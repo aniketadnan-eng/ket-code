@@ -13,6 +13,7 @@ import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
 import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { TierPill } from "./components/TierPill.jsx";
+import { KetCat, KetCatHead } from "./components/cat/KetCat.jsx";
 import { ToolTimeline } from "./components/ToolTimeline.jsx";
 import { DiffCard } from "./components/DiffCard.jsx";
 import { Mascot, CatHead, poseForAgent } from "./Mascot.jsx";
@@ -785,12 +786,12 @@ export function App() {
         <aside className="sidebar" style={{ width: collapsed ? undefined : sidebarW, transition: isResizing ? "none" : undefined }}>
           {!collapsed && <div className="sb-resize-handle" onMouseDown={(e) => { e.preventDefault(); setIsResizing(true); const onMove = (ev) => setSidebarW(Math.min(520, Math.max(180, ev.clientX))); const onUp = () => { setIsResizing(false); document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); }; document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp); }} />}
           <div className="sb-head">
-            <div className="logo"><CatHead w={30} className="logo-cat" /></div>
+            <div className="logo"><KetCatHead size={30} className="logo-cat" /></div>
             <div className="sb-title">Ket Code</div>
             <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
           </div>
           <button className="btn-new" id="new" onClick={newSession}><span className="btn-new-ic">＋</span>New chat</button>
-          <div className="sb-label"><span>Recents</span><span className="sb-count">{filtered.length}</span></div>
+          <div className="sb-label"><span>Recents</span></div>
           <div className="sessions" id="sessions">
             {filtered.map((s) => (
               <div key={s.id} className={`sess${cur?.id === s.id ? " on" : ""}`} onClick={() => openSession(s.id)}>
@@ -801,7 +802,6 @@ export function App() {
             ))}
             {filtered.length === 0 && <div className="empty">No sessions yet</div>}
           </div>
-          <div className="sb-label sb-label-suite"><span>Workspace</span></div>
           <div className="modes" id="modes">
             {MODES.map((mm, i) => (
               <button key={mm[0]} className={`mode${i === mode ? " on" : ""}`} data-i={i} onClick={() => switchMode(i)}>
@@ -832,7 +832,6 @@ export function App() {
           <header className="topbar">
             <button className="icon-btn reopen" id="reopen" title="Show sidebar" onClick={() => setCollapsed(false)}>❯</button>
             <div className="tb-title"><h1 id="title">{cur ? cur.title : routine ? "Ket Routine" : "New session"}</h1></div>
-            {settings?.fullAccess === true ? <button className="fa-badge" title="Full access is ON: no approval cards. Click to open Settings." onClick={() => setShowSettings(true)}><span className="fa-dot" />Full access</button> : null}
             {mode === 0 && (
               <button id="tasksBtn" className={`icon-btn${showTasks && !TL.isEmpty(tasks) ? " on" : ""}`} title="Task list — goal, steps and progress"
                 onClick={() => setShowTasks((v) => !v)}>☰</button>
@@ -874,16 +873,8 @@ export function App() {
             <>
               <div className={`view${showSystem ? "" : " on"}`} id="v-chat" style={{ overflow: "hidden" }}>
                 <div className={`chat${cur ? "" : " on"}`} id="empty">
-                  <Mascot pose={poseForAgent({ status: orch?.status, stage: orch?.stage, hasMessages: false })} w={260} className="ket" title="Hi! What should Ket Code work on?" />
-                  <div className="hello" id="hello">{greet()}</div>
-                  <div className="sub" id="subline">{SUBS[mode]}</div>
-                  <div className="cards" id="suggs">
-                    {m[3].map((c) => (
-                      <button key={c[0]} className="sugg" onClick={() => { setBox(c[0]); boxRef.current?.focus(); }}>
-                        <b>{c[0]}</b><span>{c[1]}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <KetCat pose="wave" size={300} className="ket" />
+                  <div className="hello" id="hello">Hi! What should Ket Code work on?</div>
                 </div>
                 <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
                   <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>
@@ -1065,16 +1056,6 @@ export function App() {
                         }}>↩ Undo last task</button>
                     ) : null}
                     <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                      <button className="btn" id="dailyCoach" title="Use your saved profile and fresh web research to create one focused daily question" onClick={() => send(
-                        "Be my concise daily growth coach. Use my saved profile, goals, preferences, and recent conversation to identify what matters to me now. First call news_fetch with a short query derived from my saved target (no private details) for dated Google News RSS and Hacker News items from the last 7 days. Then use web_search only if you need broader sources. Give up to 3 items with the exact returned dates and links; do not invent recency or citations. Then ask me ONE highly personalized question that helps me understand the most useful development and make progress toward my target. Finish with one realistic action I can do in 15 minutes today. Keep it encouraging, specific, and brief. If fresh sources are unavailable, say so plainly and ask a useful goal-focused question without pretending you checked the news.",
-                        { routeMode: "web" },
-                      )}>✦ Daily coach</button>
-                      <div className="route-seg" id="routeSeg" title="Web Help = ask a free web AI first · Self = your models only, never web AI">
-                        {ROUTES.map(([v, label, hint]) => (
-                          <button key={v} className={routeMode === v ? "on" : ""} title={hint}
-                            onClick={async () => { setRouteMode(v); await window.ketcode.settings.set({ routing: { mode: v } }); }}>{label}</button>
-                        ))}
-                      </div>
                       <div className="perm" id="perm" title="Plan = read-only proposal · Ask = approve each action · Auto = Ket acts">
                         {PERMS.map(([v, label]) => (
                           <button key={v} className={permMode === v ? "on" : ""} onClick={async () => { setPermMode(v); await window.ketcode.app.setPermissionMode(v); }}>{label}</button>
@@ -1217,9 +1198,9 @@ function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
   const tools = msg.tools ?? [];
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
   const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
+  const modelTooltip = msg.tier && typeof msg.tier === "object" && msg.tier.model ? String(msg.tier.model) : undefined;
   return (
-    <div className="bot a">
-      {msg.tier ? <div className="msg-tier" style={{ marginBottom: 4 }}><TierPill tier={msg.tier} /></div> : null}
+    <div className="bot a" title={modelTooltip}>
       {(msg.media ?? []).length ? (
         <div className="media-row">
           {(msg.media ?? []).map((m, j) => (/^image\//.test(String(m.mime))

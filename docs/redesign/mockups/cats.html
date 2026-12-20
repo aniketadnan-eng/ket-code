@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="cat.css">
+<style>
+body{background:var(--bg)}
+.sheet{width:1440px;padding:36px 48px 40px}
+h1{font-size:24px;font-weight:600;letter-spacing:-.02em}
+.sub{color:var(--muted);margin:4px 0 24px}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+.cell{border:1px solid var(--border);background:var(--side);border-radius:var(--r-md);padding:14px 10px 12px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.cell .kc{margin-top:6px}
+.cell b{font-weight:500;font-size:13.5px}
+.cell span{font-size:12px;color:var(--faint);text-align:center;line-height:1.35;min-height:32px}
+.row2{display:flex;gap:28px;align-items:center;margin-top:18px;padding:16px 18px;border:1px solid var(--border);background:var(--side);border-radius:var(--r-md)}
+.row2 .lab{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13.5px}
+</style>
+<body><div class="sheet" id="s"></div>
+<script src="cat.js"></script>
+<script>
+const P=[["wave","Hi","Greeting and empty state"],["think","Thinking","Model is planning"],["read","Reading","Read, search, list files"],["type","Editing","Write or edit a file"],["run","Running","Shell command, tests, build"],["happy","Done","Task finished"]];
+s.innerHTML=`<h1>Ket cat · poses</h1><div class="sub">One vector cat, traced from your art. The pose follows what the agent is doing.</div>
+<div class="grid">${P.map(p=>`<div class="cell">${catSVG(p[0],{w:190})}<b>${p[1]}</b><span>${p[2]}</span></div>`).join('')}</div>
+<div class="row2"><div class="lab">At indicator size</div>${P.map(p=>catSVG(p[0],{w:76,cls:'sm'})).join('')}<div class="lab" style="margin-left:auto">Sidebar mark ${catHead(30)}</div></div>`;
+</script>

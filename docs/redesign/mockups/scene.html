@@ -1,0 +1,81 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="cat.css">
+<body><div class="app" id="a"></div>
+<script src="icons.js"></script><script src="cat.js"></script><script src="layout.js"></script>
+<script>
+/* One whole task. Open this file to watch it loop; ?t=9 freezes at 9s (the GIF renderer calls render(t) directly). */
+const STEPS=[
+ {v:'Thinking',dv:'Thought',t:'',d:'',dd:'1s',s:.4,pose:'think'},
+ {v:'Searched',t:'"bash.exe"',d:'in electron/, engine/',s:1.7,pose:'read'},
+ {v:'Read',    t:'engine/shell.js',d:'',s:3.5,pose:'read'},
+ {v:'Edited',  t:'engine/shell.js',d:'<span class="ad">+9</span> <span class="rm">−3</span>',s:5.2,pose:'type'},
+ {v:'Ran',     t:'npm test',d:'',s:7.8,pose:'run',outs:[[8.5,'12 passed'],[9.5,'31 passed'],[10.4,'41 passed · 0 failed']]}];
+const WORK_END=11.3, HAPPY_END=12.8, COLLAPSE=.65, ANS_START=13.7, LOOP=20, START=.4;
+const LN=46, OUT=24, WK=34, N=STEPS.length, H=LN*N+OUT+WK, CATW=68;
+const ANSWER=[
+ "<b>Fixed.</b> The shell tool hard-coded <code>C:\\Program Files\\Git\\bin\\bash.exe</code>, so it failed on any machine without Git installed.",
+ "It now looks for <code>bash</code> on your PATH, falls back to PowerShell, and shows one clear message if neither exists.",
+ "All 41 tests pass, including a new one for the missing-bash case."];
+let wi=0;
+const ansHTML=ANSWER.map(p=>"<p>"+p.replace(/(<code>.*?<\/code>)|(<[^>]+>)|(\S+)/g,(m,code,tag,w)=>code?`<span class="w">${code}</span>`:tag?tag:`<span class="w">${w}</span>`)+"</p>").join("");
+a.innerHTML=sidebar()+`<main class="main">${topbar('Fix bash.exe spawn error in shell tool')}
+<div class="scroll"><div class="col">
+ <div class="user">Fix the bash.exe spawn error in the shell tool and run the tests.</div>
+ <div class="live" id="live"><div class="steps" id="steps"></div><div class="catwrap" id="catwrap"></div></div>
+ <div class="ans asst" id="ans">${ansHTML}</div>
+</div></div><div id="comp"></div></main>`;
+const live=document.getElementById('live'), steps=document.getElementById('steps'), comp=document.getElementById('comp'), cw=document.getElementById('catwrap');
+cw.innerHTML=catSVG('think',{w:CATW,cls:'sm'});
+const cat=cw.querySelector('.kc'), catH=parseFloat(cat.style.height);
+const lines=STEPS.map(st=>{const d=document.createElement('div');d.className='ln';d.innerHTML='<span class="mk"></span><span class="vb"></span><span class="tg"></span><span class="dt"></span>';steps.appendChild(d);return d;});
+const outEl=document.createElement('div');outEl.className='out';steps.appendChild(outEl);
+const wk=document.createElement('div');wk.className='wk';steps.appendChild(wk);
+const words=[...document.querySelectorAll('.w')];
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const ease=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2;
+const fmt=s=>s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';
+let lastComp='', lastWk='';
+function render(t){
+ const working=t<WORK_END;
+ const c=clamp((t-HAPPY_END)/COLLAPSE);
+ live.style.display=(t>=HAPPY_END+COLLAPSE)?'none':'flex';
+ live.style.height=(H*(1-c))+'px'; live.style.opacity=1-c;
+ // which step is the agent on; the cat sits beside it and hops down to the next one
+ let cur=0; STEPS.forEach((st,i)=>{if(t>=st.s)cur=i;});
+ const pose=t>=WORK_END?'happy':STEPS[cur].pose;
+ if(cat.dataset.pose!==pose) cat.dataset.pose=pose;
+ const k=ease(clamp((t-STEPS[cur].s)/.3)), from=Math.max(0,cur-1);
+ const row=cur===0?0:from+(cur-from)*k;
+ const y=row*LN+(LN-catH)/2-1-(cur>0?9*Math.sin(Math.PI*k):0);
+ cw.style.transform=`translateY(${y}px)`; cw.style.opacity=clamp((t-START+.05)/.3);
+ // step lines
+ STEPS.forEach((st,i)=>{
+  const e=lines[i], show=clamp((t-st.s)/.35), isCur=(i===cur);
+  e.style.height=(LN*show)+'px'; e.style.opacity=show*(isCur?1:.7);
+  e.style.transform=`translateY(${(1-show)*6}px)`;
+  e.className='ln'+(isCur?' cur':'');
+  const key=(isCur?'c':'d')+(show>0?1:0);
+  if(e.dataset.k!==key){e.dataset.k=key;
+   e.querySelector('.mk').innerHTML=isCur?'':I.tick;
+   e.querySelector('.vb').textContent=isCur?st.v:(st.dv||st.v);
+   e.querySelector('.tg').textContent=st.t.replace(/&quot;/g,'"');
+   e.querySelector('.dt').innerHTML=isCur?st.d:(st.dd||st.d);}
+ });
+ // live output of the running command
+ const run=STEPS.find(s=>s.outs); let o=''; (run.outs||[]).forEach(([ts,txt])=>{if(t>=ts)o=txt;});
+ const showOut=(t>=run.s&&o)?clamp((t-run.s-.5)/.3):0;
+ outEl.style.height=(OUT*showOut)+'px'; outEl.style.opacity=showOut; if(outEl.dataset.o!==o){outEl.dataset.o=o;outEl.textContent=o;}
+ // Working row
+ const el=Math.max(0,Math.floor(Math.min(t,WORK_END)-START));
+ const wkKey=(working?'w':'d')+el; if(wkKey!==lastWk){lastWk=wkKey;wk.innerHTML=working?`<span class="shimmer">Working</span><span class="el">${fmt(el)}</span>`:`<span>Done</span><span class="el">${fmt(el)}</span>`;}
+ wk.style.opacity=clamp((t-START)/.3);
+ // answer
+ words.forEach((w,k)=>{w.style.opacity=clamp((t-(ANS_START+k*.045))/.22);});
+ const ri=document.querySelector('.run-ind'); if(ri) ri.style.display=working?'':'none';
+ const cs=working?'run':'idle'; if(cs!==lastComp){comp.innerHTML=composer(cs);lastComp=cs;}
+ document.getAnimations().forEach(an=>{try{an.currentTime=t*1000}catch(e){}});
+}
+window.render=render; window.LOOP=LOOP;
+const q=new URLSearchParams(location.search);
+if(q.has('t')){render(parseFloat(q.get('t')))}
+else{const t0=performance.now();(function f(){render(((performance.now()-t0)/1000)%LOOP);requestAnimationFrame(f)})();}
+</script>

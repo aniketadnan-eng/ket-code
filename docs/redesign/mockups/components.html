@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="cat.css">
+<style>
+.sheet{width:1440px;padding:48px 56px 56px;display:grid;grid-template-columns:1fr 1fr;gap:28px 40px}
+h2{font-size:11.5px;color:var(--faint);font-weight:500;letter-spacing:.04em;text-transform:uppercase;margin-bottom:14px}
+.card{border:1px solid var(--border);background:var(--side);border-radius:var(--r-md);padding:20px}
+.full{grid-column:1/-1}
+.sw{display:flex;gap:10px;flex-wrap:wrap}
+.sw div{width:112px}
+.sw i{display:block;height:44px;border-radius:10px;border:1px solid var(--border);margin-bottom:6px}
+.sw span{font:11.5px var(--mono);color:var(--muted)}
+.sw b{display:block;font-weight:500;font-size:12.5px}
+.stack{display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+h1{grid-column:1/-1;font-size:26px;font-weight:600;letter-spacing:-.02em}
+h1 small{display:block;font-size:14px;color:var(--muted);font-weight:400;margin-top:4px;letter-spacing:0}
+.poses{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap}
+.poses figure{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--faint)}
+.mapping{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:13px;color:var(--muted);margin-top:14px}
+.mapping b{font-weight:500;color:var(--text)}
+</style>
+<body><div class="sheet" id="s"></div>
+<script src="icons.js"></script><script src="cat.js"></script>
+<script>
+const sw=(n,c,l)=>`<div><i style="background:${c}"></i><b>${n}</b><span>${l||c}</span></div>`;
+const ln=(mk,v,t,d,cls)=>`<div class="ln ${cls||''}"><span class="mk">${mk}</span><span class="vb">${v}</span><span class="tg">${t}</span><span class="dt">${d||''}</span></div>`;
+s.innerHTML=`
+<h1>Ket Code design system<small>Minimal, quiet, one blue accent. The Ket cat is the only character.</small></h1>
+<div class="card full"><h2>Color</h2><div class="sw">
+${sw('bg','#12161d')}${sw('side','#0d1117')}${sw('elev','#171d27')}${sw('elev2','#1e2632')}${sw('text','#e8edf4')}${sw('muted','#9aa5b4')}${sw('faint','#66717f')}${sw('accent','#5b9bff')}${sw('accent-soft','rgba(91,155,255,.13)','13% accent')}${sw('danger','#ff7a70')}${sw('ok','#5fd39a')}
+${sw('cat','#284064','mascot body')}${sw('cat-sm','#3b5f98','cat, small sizes')}${sw('spark','#eecb7e','mascot sparks only')}
+</div></div>
+
+<div class="card full"><h2>Working indicator · the cat follows what the agent is doing</h2>
+<div class="poses">
+ <figure>${catSVG('think',{w:110,cls:'sm'})}Thinking</figure>
+ <figure>${catSVG('read',{w:110,cls:'sm'})}Read · Search · List</figure>
+ <figure>${catSVG('type',{w:110,cls:'sm'})}Edit · Write</figure>
+ <figure>${catSVG('run',{w:110,cls:'sm'})}Shell · Test · Build</figure>
+ <figure>${catSVG('happy',{w:110,cls:'sm'})}Done</figure>
+ <figure>${catSVG('wave',{w:110})}Hi (empty state)</figure>
+</div></div>
+
+<div class="card"><h2>Live steps · real files and commands</h2>
+<div class="live" style="width:100%;overflow:visible"><div class="steps">
+${ln(I.tick,'Searched','"bash.exe"','in electron/, engine/')}
+${ln(I.tick,'Read','engine/shell.js')}
+${ln(I.tick,'Edited','engine/shell.js','<span class="ad">+9</span> <span class="rm">−3</span>')}
+${ln('','Ran','npm test','','cur')}
+<div class="out">31 passed</div><div class="wk"><span class="shimmer">Working</span><span class="el">8s</span></div>
+</div><div class="catwrap" style="transform:translateY(137px)">${catSVG('run',{w:68,cls:'sm'})}</div></div>
+<div style="color:var(--faint);font-size:12px;margin-top:12px;line-height:1.5">The cat sits beside the step in progress and hops to the next one. Verb in grey, file or command in mono, change counts in green and red. These lines live only while the task runs; when it finishes they collapse and only the answer stays.</div></div>
+
+<div class="card"><h2>Composer</h2><div class="composer" style="width:100%;box-shadow:none"><div class="ph">Ask Ket Code to build, fix or explain…</div><div class="bar"><span class="icon-btn">${I.plus}</span><span class="pill perm">${I.shield}Full access${I.chev}</span><span class="sp"></span><span class="pill">qwen · local${I.chev}</span><span class="icon-btn">${I.mic}</span><div class="send off">${I.up}</div></div></div>
+<div style="display:flex;gap:14px;align-items:center;margin-top:16px"><div class="send">${I.up}</div><span style="color:var(--faint);font-size:12px">ready</span><div class="send stop"><i></i></div><span style="color:var(--faint);font-size:12px">running</span><div class="send off">${I.up}</div><span style="color:var(--faint);font-size:12px">empty</span></div></div>
+
+<div class="card" style="position:relative;min-height:230px"><h2>Pickers</h2>
+<div class="menu" style="position:static;width:260px;margin-bottom:12px"><div class="m on">Plan<span class="ds">think first</span></div><div class="m">Ask<span class="ds">confirm edits</span></div><div class="m">Auto${I.check}</div></div>
+<div class="seg"><span>Light</span><span class="on">Dark</span><span>System</span></div></div>
+
+<div class="card"><h2>Buttons &amp; states</h2><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="btn primary">${I.plus}New model</span><span class="btn">Edit</span><span class="btn danger">Delete</span><div class="toggle on"></div><div class="toggle"></div><span class="tag local">local</span><span class="tag cloud">cloud</span></div>
+<div class="err" style="margin-top:16px">${I.alert}<div>Cloud model rate-limited. Switched to qwen.</div><span class="retry">Retry</span></div></div>
+`;
+</script>

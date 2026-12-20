@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="cat.css">
+<body><div class="app" id="a"></div>
+<script src="icons.js"></script><script src="cat.js"></script><script src="layout.js"></script>
+<script>
+const R=(i,t,on)=>`<div class="item ${on?'active':''}">${I[i]}${t}</div>`;
+const m=(n,tag,url)=>`<div class="row"><div class="txt"><div class="tt">${n} <span class="tag ${tag}">${tag}</span></div><div class="ds" style="font-family:var(--mono)">${url}</div></div><span class="icon-btn">${I.up}</span><span class="btn">Edit</span><span class="btn danger">Delete</span></div>`;
+a.innerHTML=sidebar()+`<main class="main">${topbar('Compare Ket Code with open-source agents')}
+<div class="scroll"><div class="col"></div></div>${composer()}
+<div class="scrim"><div class="modal">
+ <div class="rail">
+  <div class="search">${I.search}Search settings</div>
+  <div class="label" style="padding-top:8px">Preferences</div>
+  ${R('gear','General')}${R('panel','Appearance')}${R('mic','Voice')}
+  <div class="label">Agent</div>
+  ${R('brain','Models',1)}${R('shield','Permissions')}${R('file','Memory')}${R('grid','Plugins')}
+  <div class="label">System</div>
+  ${R('clock','Routines')}${R('folder','Data & privacy')}${R('alert','About')}
+ </div>
+ <div class="pane">
+  <h1>Models</h1><div class="sub">Choose which models Ket Code uses and in what order it falls back.</div>
+  <div class="group">
+   <div class="row"><div class="txt"><div class="tt">Coding model</div><div class="ds">Reads, writes and runs tools.</div></div><span class="sel">coder${I.chev}</span></div>
+   <div class="row"><div class="txt"><div class="tt">Vision &amp; fallback model</div><div class="ds">Handles images and takes over when the cloud fails.</div></div><span class="sel">qwen${I.chev}</span></div>
+   <div class="row"><div class="txt"><div class="tt">Tool rounds per message</div><div class="ds">Default 3.</div></div><span class="sel" style="min-width:70px">3</span></div>
+   <div class="row"><div class="txt"><div class="tt">Auto-fallback on errors</div><div class="ds">Try the next saved model before showing an error.</div></div><div class="toggle on"></div></div>
+  </div>
+  <div style="display:flex;align-items:center;margin:0 2px 10px"><div style="flex:1;font-weight:500">Saved models</div><span class="btn primary">${I.plus}New model</span></div>
+  <div class="group">${m('qwen','local','http://127.0.0.1:8080/v1')}${m('coder','cloud','http://localhost:20128/v1')}${m('planner','cloud','http://localhost:20128/v1')}</div>
+ </div>
+</div></div></main>`;
+</script>

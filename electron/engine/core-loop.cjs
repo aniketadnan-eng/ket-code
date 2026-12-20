@@ -309,6 +309,7 @@ async function runCoreLoop({
   extraTools = [],
   systemPromptExtra = "",
   weakModel = false,
+  modelLabel = "",
   homeDir,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
@@ -339,9 +340,9 @@ async function runCoreLoop({
   if (weakModel) {
     extraPrompt += "\n\n# Small-model mode\nYou are a compact model. Verify every factual claim with a real tool result before stating it. Break multi-step work into <=3-step chunks via task_plan. Prefer running a command to confirm an outcome over assuming it. If unsure, read or search first — never guess.";
   }
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt, ...(homeDir ? { homeDir } : {}) });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt, tierLabel: "local", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
   // Cloud models never receive personal profile/memory/persona blocks — local models only.
-  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt, includePersonal: false, ...(homeDir ? { homeDir } : {}) });
+  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt, includePersonal: false, tierLabel: "cloud", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();

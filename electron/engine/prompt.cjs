@@ -65,6 +65,8 @@ function buildSystemPrompt({
   extraPrompt = "",
   // Local-only: the user profile/memory and user-level persona files stay off cloud prompts.
   includePersonal = true,
+  tierLabel = "",
+  modelId = "",
 } = {}) {
   const parts = [renderBase({ mode, projectDir, fullAccess })];
 
@@ -86,6 +88,11 @@ function buildSystemPrompt({
     parts.push(`<untrusted_user_profile>\n${safeProfile}\n</untrusted_user_profile>`);
   }
   // Volatile workspace/context/skill data stays after the stable base rules; date is last.
+  if (tierLabel || modelId) {
+    const tLabel = tierLabel || (includePersonal ? "local" : "cloud");
+    const mId = modelId || "unknown";
+    parts.push(`Backend this turn: ${tLabel}. Model id reported by the provider: ${mId}. If the user asks what model you are, answer with exactly these two facts and say you cannot know anything more about yourself.`);
+  }
   parts.push(`Environment: Windows, shell is cmd.exe or PowerShell, working folder: ${projectDir || "."}. Date: ${new Date().toISOString().slice(0, 10)}.`);
 
   return parts.join("\n\n");

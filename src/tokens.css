@@ -6,11 +6,11 @@
 :root{
   /* Surfaces — a calm, near-black blue canvas with layered slate panels */
   --bg-sidebar:#0d1117;      /* left rail: deepest slate */
-  --bg-main:#0f131a;         /* main canvas */
-  --bg-card:#151b24;         /* raised cards, wells, hover base */
+  --bg-main:#12161d;         /* main canvas */
+  --bg-card:#171d27;         /* raised cards, wells, hover base */
   --bg-input:#0b0f15;        /* inputs, search, code wells */
-  --bg-modal:#161c26;        /* modal surface */
-  --bg-hover:#1b232f;        /* hover fill */
+  --bg-modal:#171d27;        /* modal surface */
+  --bg-hover:#1e2632;        /* hover fill */
   --bg-sunken:#0a0d12;       /* recessed wells (code blocks, terminal) */
 
   /* Hairlines */
@@ -19,8 +19,8 @@
 
   /* Ink */
   --text:#e8edf4;           /* primary text */
-  --text-dim:#9aa7b6;       /* secondary */
-  --text-faint:#6b7888;     /* tertiary / hints */
+  --text-dim:#9aa5b4;       /* secondary */
+  --text-faint:#66717f;     /* tertiary / hints */
 
   /* Accent — one confident blue (#5b9bff, per the redesign spec; no orange) */
   --blue:#5b9bff;           /* primary accent: send, focus, active, links */
@@ -30,10 +30,10 @@
   --accent-glow:rgba(91,155,255,.35);
 
   /* Semantic */
-  --teal:#3fb950;           /* success: done / verified / local */
+  --teal:#5fd39a;           /* success: done / verified / local */
   --teal-deep:#238636;
   --teal-card:#102216;
-  --danger:#f85149;         /* errors, destructive */
+  --danger:#ff7a70;         /* errors, destructive */
   --warn:#d29922;           /* cautions */
 
   /* Radii — soft and modern */
