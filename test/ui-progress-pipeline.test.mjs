@@ -1,0 +1,94 @@
+// The live block + clean transcript pipeline: tool records -> short real steps -> one "Done" line.
+import { describe, it, expect, beforeAll } from "vitest";
+import {
+  mapToolEventToStep, stepsFromTools, visibleSteps, poseForStep, doneSummary, compactProgressLog, MAX_LIVE_STEPS,
+} from "../src/progress-steps.mjs";
+
+const tool = (name, args, result, state = "done", id = `${name}-1`) => ({ id, name, args, result, state });
+
+describe("progress steps show the real file or command", () => {
+  it("read, search, glob, edit, run map to concrete rows", () => {
+    expect(mapToolEventToStep(tool("read_file", { path: "engine/shell.js" }, { ok: true }))).toMatchObject({ verb: "Read", target: "engine/shell.js", kind: "read" });
+    const g = mapToolEventToStep(tool("grep", { pattern: "bash.exe", path: "electron" }, { ok: true, hits: [{}, {}] }));
+    expect(g).toMatchObject({ verb: "Searched", target: '"bash.exe"' });
+    expect(g.detail).toContain("in electron");
+    expect(g.detail).toContain("2 matches");
+    expect(mapToolEventToStep(tool("glob", { pattern: "**/*.cjs" }, { ok: true, count: 12 }))).toMatchObject({ verb: "Found", detail: "12 files" });
+    const e = mapToolEventToStep(tool("edit_file", { path: "engine/shell.js" }, { ok: true, added: 9, removed: 3 }));
+    expect(e).toMatchObject({ verb: "Edited", target: "engine/shell.js", kind: "edit" });
+    expect(e.detail).toBe("+9 \u22123");
+  });
+  it("shell rows carry the last output line and failures show the exit code", () => {
+    const ok = mapToolEventToStep(tool("run_command", { command: "npm test" }, { ok: true, exitCode: 0, stdout: "a\n31 passed\n" }));
+    expect(ok).toMatchObject({ verb: "Ran", target: "npm test", outputLine: "31 passed", kind: "run" });
+    const bad = mapToolEventToStep(tool("run_command", { command: "npm test" }, { ok: false, exitCode: 1, stdout: "", stderr: "boom\n" }));
+    expect(bad.failed).toBe(true);
+    expect(bad.detail).toBe("exit 1");
+    expect(bad.outputLine).toBe("boom");
+  });
+  it("bookkeeping tools never appear", () => {
+    expect(mapToolEventToStep(tool("task_plan", { action: "set" }, { ok: true }))).toBe(null);
+    expect(stepsFromTools([tool("task_plan", {}, {}), tool("read_file", { path: "a" }, { ok: true })])).toHaveLength(1);
+  });
+  it("only the newest few steps are visible, and the pose follows the step", () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: i, kind: "read" }));
+    expect(visibleSteps(many)).toHaveLength(MAX_LIVE_STEPS);
+    expect(visibleSteps(many)[MAX_LIVE_STEPS - 1].id).toBe(8);
+    expect(poseForStep({ kind: "edit" })).toBe("type");
+    expect(poseForStep({ kind: "run" })).toBe("run");
+    expect(poseForStep({ kind: "read" })).toBe("read");
+    expect(poseForStep(undefined)).toBe("think");
+    expect(poseForStep({ kind: "run" }, { done: true })).toBe("happy");
+  });
+});
+
+describe("finished chat keeps the answer, not the work", () => {
+  const tools = [
+    tool("read_file", { path: "a.js" }, { ok: true }, "done", "1"),
+    tool("edit_file", { path: "a.js" }, { ok: true, added: 2, removed: 1 }, "done", "2"),
+    tool("edit_file", { path: "a.js" }, { ok: true, added: 1, removed: 0 }, "done", "3"),
+    tool("write_file", { path: "b.js" }, { ok: true }, "done", "4"),
+    tool("run_command", { command: "npm test" }, { ok: true, stdout: "ok" }, "done", "5"),
+    tool("edit_file", { path: "c.js" }, { ok: false, error: "nope" }, "done", "6"),
+  ];
+  it("summary counts unique files that really changed and commands that ran", () => {
+    expect(doneSummary(tools)).toBe("Done \u00b7 edited 2 files \u00b7 ran 1 command");
+    expect(doneSummary([])).toBe("Done");
+  });
+  it("saved progress log has no tool output", () => {
+    const log = compactProgressLog(tools);
+    expect(log).toHaveLength(6);
+    expect(JSON.stringify(log)).not.toContain("stdout");
+    expect(log[5].failed).toBe(true);
+  });
+});
+
+describe("LiveBlock renders", () => {
+  let renderToStaticMarkup, React, LiveBlock;
+  beforeAll(async () => {
+    globalThis.window = globalThis; // cat.js registers window.catSVG
+    React = (await import("react")).default;
+    ({ renderToStaticMarkup } = await import("react-dom/server"));
+    ({ LiveBlock } = await import("../src/components/LiveBlock.jsx"));
+  });
+  it("one cat, rows with real targets, a Working row", () => {
+    const steps = stepsFromTools([
+      tool("read_file", { path: "engine/shell.js" }, { ok: true }, "done", "1"),
+      tool("run_command", { command: "npm test" }, { ok: true, stdout: "31 passed" }, "running", "2"),
+    ]);
+    const html = renderToStaticMarkup(React.createElement(LiveBlock, { steps, running: true, startedAt: Date.now() }));
+    expect(html).toContain("engine/shell.js");
+    expect(html).toContain("npm test");
+    expect(html).toContain("Working");
+    expect((html.match(/ket-live-cat"/g) || []).length).toBe(1);
+    expect(html).toContain('data-pose="run"');
+  });
+  it("starts with Thinking and finishes with Done", () => {
+    const t = renderToStaticMarkup(React.createElement(LiveBlock, { steps: [], running: true, startedAt: Date.now() }));
+    expect(t).toContain("Thinking");
+    expect(t).toContain('data-pose="think"');
+    const d = renderToStaticMarkup(React.createElement(LiveBlock, { steps: [], running: false, done: true }));
+    expect(d).toContain("Done");
+    expect(d).toContain('data-pose="happy"');
+  });
+});

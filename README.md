@@ -4,7 +4,13 @@ One Windows app, four modes: **Ket Code** (agent that builds things and acts on 
 **Ket Study** (study command centre + the chalk Blackboard), **Ket Talk** (journal and
 support), **Ket Routine** (timetable, XP, quests, alerts, guardian).
 
-Clean-room product: no code, branding, or network services from any other product.
+The app source in `electron/` and `src/` is written for KetCode, with no branding or network
+services from any other product. One part is ported from another project: the fuzzy
+`old_string` matching in `electron/engine/edit-replacers.cjs` comes from OpenCode's edit tool
+(MIT license). The bundled skills in `electron/bundled-skills/` also come from outside authors
+(for example Hermes Agent / Nous Research, MIT license; see the `author` and `license` fields
+in each `SKILL.md`). See `THIRD-PARTY-NOTICES.md` for the license texts. Third-party parts keep
+their own licenses.
 Electron + React. Local data only, no telemetry, no auto-update. The Electron browser network
 guard blocks and counts non-loopback requests except the explicitly used web-consult browser.
 Model API calls, `web_fetch`, and DuckDuckGo `web_search` are intentional network features.
@@ -14,7 +20,7 @@ details. The offline voice model can be installed after explicit consent.
 ## What V5 does (the short version)
 - **Real actions, never claimed**: the model gets real tools — `create_event_alert`,
   `set_reminder`, `routine_add_task`, `power_schedule` (sleep/shutdown with a countdown +
-  Cancel), `clean_laptop` (dry-run scan first, then clean), `run_command`, file tools,
+  Cancel), `clean_laptop` (dry-run scan first, then clean), `run_command`, `glob`, file tools,
   `web_fetch`, `memory_write`. A reply may only claim an action if a tool result exists;
   the UI renders the confirmation card from the *tool result*.
 - **Permission modes like Z/Claude Code**: Plan (read-only, ends with a proposal) / Ask

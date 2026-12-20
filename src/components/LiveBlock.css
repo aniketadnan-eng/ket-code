@@ -7,7 +7,7 @@
   transition: opacity 0.65s ease, max-height 0.65s ease;
 }
 
-.ket-live.is-done {
+.ket-live.is-collapsing {
   opacity: 0;
   max-height: 0;
   overflow: hidden;
@@ -15,15 +15,44 @@
 }
 
 .ket-live-rows {
+  position: relative;
+  transition: height 0.3s ease;
+}
+
+/* One cat element, moved with transform: it hops down to the next row when a step starts. */
+.ket-live-cat {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 60px;
+  height: 46px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  transition: transform 0.3s cubic-bezier(0.34, 1.3, 0.5, 1);
+  pointer-events: none;
 }
 
 .ket-live-row {
+  position: absolute;
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
-  min-height: 46px;
+  height: 46px;
   gap: 8px;
+  animation: ket-row-in 0.35s ease both;
+}
+
+.ket-live-row.is-finished { opacity: 0.7; }
+.ket-live-row.is-failed .ket-live-tick { color: var(--danger, #ff7a70); opacity: 1; }
+.ket-live-detail.has-add { color: var(--ok, #5fd39a); }
+.ket-live-done { color: var(--ok, #5fd39a); }
+
+@keyframes ket-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 .ket-live-slot {
@@ -109,6 +138,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ket-live,
+  .ket-live-cat,
+  .ket-live-row,
   .ket-live-shimmer {
     animation: none !important;
     transition: none !important;

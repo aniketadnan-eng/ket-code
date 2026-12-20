@@ -35,7 +35,7 @@ class AlertStore {
     const alert = {
       id: uid("al"), title: t, body: String(body ?? "").slice(0, 300), at: ts,
       source, taskId, createdAt: this.now(), status: "active",
-      firedLeads: [], nagCount: 0, lastNagAt: 0, snoozeUntil: null,
+      firedLeads: this.passedLeads(ts), nagCount: 0, lastNagAt: 0, snoozeUntil: null,
     };
     this.data.alerts.push(alert);
     if (this.data.alerts.length > MAX_ALERTS) {
@@ -44,6 +44,12 @@ class AlertStore {
     }
     this.persist();
     return alert;
+  }
+  /** Lead times already reached at `due`: mark them fired so a late-created alert
+   *  does not fire several stale leads together on its first tick. */
+  passedLeads(due) {
+    const now = this.now();
+    return this.leadMinutes().filter((n) => n > 0 && now >= due - n * 60000).map(String);
   }
   list({ activeOnly = true } = {}) {
     const now = this.now();
@@ -65,8 +71,9 @@ class AlertStore {
   snooze(id, min = 5) {
     const a = this.data.alerts.find((x) => x.id === id);
     if (!a) return null;
-    a.snoozeUntil = this.now() + clamp(Math.round(min) || 5, 1, 720) * 60000;
-    a.firedLeads = [];          // lead alerts re-fire relative to the snooze time
+    const due = this.now() + clamp(Math.round(min) || 5, 1, 720) * 60000;
+    a.snoozeUntil = due;
+    a.firedLeads = this.passedLeads(due); // leads already reached re-fire relative to the new time
     a.nagCount = 0;
     this.persist();
     return a;

@@ -37,7 +37,7 @@ function lessonForGuard(guard) {
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
-const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "search_files", "list_files"]);
+const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "glob", "search_files", "list_files"]);
 // Warn the model this many steps before the limit so it can wrap up.
 const STEP_WARNING_MARGIN = 2;
 const STEP_WARNING_NOTICE = (steps, maxSteps) =>
@@ -130,7 +130,7 @@ function logModelCall(eventLog, reply, { maxTokens, durationMs, callError }) {
   safeEventLog(eventLog, "model_call", fields);
 }
 
-async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard) {
+async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard, signal) {
   const startedAt = Date.now();
   const sig = toolSignature(tc.name, tc.args);
 
@@ -182,14 +182,19 @@ async function runSingleTool(tc, gateway, verify, toolResults, emit, breaker, re
 
   emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "running" } });
   let res;
+  let timeoutTimer = null;
   try {
-    const toolTimeoutMs = 120000;
+    // run_command carries its own (killing) timeout; give the outer guard a little more room.
+    const asked = tc.name === "run_command" ? Number(tc.args?.timeout_ms) : 0;
+    const toolTimeoutMs = asked > 0 ? Math.min(asked, 600000) + 10000 : 130000;
     res = await Promise.race([
-      gateway.execute(tc.name, tc.args),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(`Tool '${tc.name}' timed out after ${toolTimeoutMs / 1000}s`)), toolTimeoutMs)),
+      gateway.execute(tc.name, tc.args, { signal }),
+      new Promise((_, reject) => { timeoutTimer = setTimeout(() => reject(new Error(`Tool '${tc.name}' timed out after ${Math.round(toolTimeoutMs / 1000)}s`)), toolTimeoutMs); }),
     ]);
   } catch (err) {
     res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
   }
   if (!res || typeof res !== "object") res = { ok: false, error: `Tool '${tc.name}' returned no result` };
 
@@ -713,7 +718,7 @@ async function runCoreLoop({
           emit({ tool: { id: tc.id, name: tc.name, args: tc.args, state: "running" } });
           let res;
           try {
-            res = await gateway.execute(tc.name, tc.args);
+            res = await gateway.execute(tc.name, tc.args, { signal });
           } catch (err) {
             res = { ok: false, error: `Tool '${tc.name}' threw: ${err?.message || String(err)}` };
           }
@@ -724,7 +729,7 @@ async function runCoreLoop({
       for (const item of preflight) {
         const { tc, skipped, res } = item;
         const execGateway = skipped ? gateway : { execute: async () => res };
-        const toolMsg = await runSingleTool(tc, execGateway, verify, toolResults, emit, breaker, readCounts, loopGuard);
+        const toolMsg = await runSingleTool(tc, execGateway, verify, toolResults, emit, breaker, readCounts, loopGuard, signal);
         messages.push(toolMsg);
         turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }
@@ -733,7 +738,7 @@ async function runCoreLoop({
         if (signal?.aborted) {
           return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
         }
-        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard);
+        const toolMsg = await runSingleTool(tc, gateway, verify, toolResults, emit, breaker, readCounts, loopGuard, signal);
         messages.push(toolMsg);
         turnToolMessages.push({ role: "tool", name: toolMsg.name, toolCallId: toolMsg.toolCallId, content: toolMsg.content });
       }

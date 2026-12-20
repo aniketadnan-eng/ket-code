@@ -237,10 +237,14 @@ describe("alerts: leads, start, missed, nag, snooze", () => {
     const as = new AlertStore(dir, { now: () => now, settings: settingsStub });
     as.create({ title: "Exam", at: now + 6 * 60000 });
     let evs = as.tick();
-    expect(evs.every((e) => e.kind === "lead")).toBe(true);
-    expect(evs.length).toBeGreaterThanOrEqual(1); // 5-min lead (30/10 not yet reached)
+    expect(evs.length).toBe(0);                   // no lead is reached yet; stale 30/10 leads must not fire late
+    now += 60000;                                 // 5 minutes before due
+    evs = as.tick();
+    expect(evs.length).toBe(1);
+    expect(evs[0].kind).toBe("lead");
+    expect(evs[0].lead).toBe(5);
     expect(as.tick().length).toBe(0);             // idempotent
-    now += 6 * 60000; // due now
+    now += 5 * 60000; // due now
     evs = as.tick();
     expect(evs[0].kind).toBe("start");
     now += 3 * 60000; // unanswered -> missed

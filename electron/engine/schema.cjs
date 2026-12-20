@@ -51,6 +51,15 @@ const TOOL_SCHEMAS = {
       query: { type: "string" },
       path: { type: "string" },
       dir: { type: "string" },
+      include: { type: "string" },
+    },
+  },
+  glob: {
+    required: ["pattern"],
+    properties: {
+      pattern: { type: "string" },
+      path: { type: "string" },
+      limit: { type: "integer" },
     },
   },
   run_command: {
@@ -58,6 +67,7 @@ const TOOL_SCHEMAS = {
     properties: {
       command: { type: "string" },
       cwd: { type: "string" },
+      timeout_ms: { type: "integer" },
     },
   },
   task_plan: {

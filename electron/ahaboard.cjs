@@ -184,11 +184,19 @@ function nextAhaState(state, event) {
   const s = { ...ahaInitialState(), ...(state ?? {}) };
   const type = event?.type;
   switch (type) {
-    case "start":
-      return { ...s, active: true, phase: "teaching", part: 1, parts: 0, hints: 0, quizzing: false };
-    case "next":
+    case "start": {
+      // A PART header in event.text (or event.partHeader) sets the real lesson length.
+      const h = parsePartHeader(event?.text ?? event?.partHeader ?? "");
+      return { ...s, active: true, phase: "teaching", part: h ? h.part : 1, parts: h ? h.parts : 0, hints: 0, quizzing: false };
+    }
+    case "next": {
       if (!s.active) return s;
-      return { ...s, phase: "teaching", part: Math.min((s.part ?? 1) + 1, s.parts || MAX_PARTS) };
+      // A PART header in event.text (or event.partHeader) updates part and total; otherwise advance by one.
+      const h = parsePartHeader(event?.text ?? event?.partHeader ?? "");
+      const total = h ? h.parts : (s.parts || MAX_PARTS);
+      const nextPart = h ? h.part : (s.part ?? 1) + 1;
+      return { ...s, phase: "teaching", part: Math.min(nextPart, total), parts: h ? h.parts : s.parts };
+    }
     case "again":
       return s;                                  // SAME part, a different explanation
     case "ask":

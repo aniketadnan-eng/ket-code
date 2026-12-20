@@ -138,7 +138,7 @@ function defaultExecuteStep(step, ctx) {
     catch (e) { issues.push(`${rel}: ${e?.message ?? e}`); continue; }
     if (r.status !== 0) issues.push(`${rel}: ${(String(r.stderr ?? "").split(/\r?\n/).find(Boolean) ?? "syntax error").trim()}`);
   }
-  return issues.length ? { ok: false, detail: issues.join("; ") } : { ok: true, detail: issues.length ? "" : "nothing to check (deterministic gate)" };
+  return issues.length ? { ok: false, detail: issues.join("; ") } : { ok: true, detail: "nothing to check (deterministic gate)" };
 }
 
 /** DEFAULT verify step: same deterministic gate, run AFTER the critic so tests/critic never
@@ -190,6 +190,8 @@ async function runAutonomousTask(goal, opts = {}) {
   if (!resumed) note(`plan ready (${planSource}, ${steps.length} step(s))`);
 
   // ---- ACT + VERIFY (bounded loop) --------------------------------------
+  // NOTE: the DEFAULT act step only runs `node --check` on the step files. It does NOT
+  // edit any file. Real edits happen only when the caller injects opts.execute.
   const execute = typeof opts.execute === "function" ? opts.execute : defaultExecuteStep;
   const verify = typeof opts.verify === "function" ? opts.verify : defaultVerifyStep;
   let aborted = false;

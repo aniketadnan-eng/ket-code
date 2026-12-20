@@ -7,16 +7,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { renderMarkdown, attachCopyButtons } from "./markdown.js";
 import voice from "./voice.js";
 import { ModelDialog } from "./models.jsx";
-import { RoutineDash, TimetableView } from "./routine.jsx";
+import { RoutineDash } from "./routine.jsx";
 import { SettingsPanel } from "./settings.jsx";
 import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
 import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
-import { TierPill } from "./components/TierPill.jsx";
 import { KetCat, KetCatHead } from "./components/cat/KetCat.jsx";
-import { ToolTimeline } from "./components/ToolTimeline.jsx";
+import { LiveSlot } from "./components/LiveBlock.jsx";
+import { doneSummary, compactProgressLog } from "./progress-steps.mjs";
 import { DiffCard } from "./components/DiffCard.jsx";
-import { Mascot, CatHead, poseForAgent } from "./Mascot.jsx";
+import { Mascot, poseForAgent } from "./Mascot.jsx";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
 import {
   streamFor,
@@ -46,8 +46,6 @@ const MODES = [
     ["Exam plan", "I have a final coming up"],
     ["Weekly review", "How did the week go?"]]],
 ];
-const SUBS = ["Ready when you are.", "Let's learn something.", "I'm listening.", "Your system awaits."];
-const greet = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const PERMS = [["plan", "Plan"], ["ask", "Ask"], ["auto", "Auto"]];
 // V5.14.5: attachments — a tiny icon + a readable size for the chips
 const fileIcon = (mime, name = "") => /^image\//.test(String(mime)) ? "✦" : /pdf/i.test(String(mime)) || /\.pdf$/i.test(name) ? "▤" : "≡";
@@ -278,7 +276,7 @@ export function App() {
     const s = await window.ketcode.sessions.get(id);
     if (s) {
       // drop ghost rows (empty bot bubbles from interrupted turns)
-      const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || m.stopped));
+      const msgs = (s.msgs ?? []).filter((m) => m && m.r === "u" ? true : Boolean(m.text || m.error || (m.tools ?? []).length || m.doneLine || m.stopped));
       setCur({ ...s, msgs });
       setAllowCloudImages(s.allowCloudImages === true);
       setChatTab(false);
@@ -503,7 +501,7 @@ export function App() {
     liveRef.current.set(liveThread);
     setCur({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages });
     // persist IMMEDIATELY so a hung/stopped turn can never lose the message
-    window.ketcode.sessions.save({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages }).then(() => refreshSessions(threadMode)).catch(() => {});
+    window.ketcode.sessions.save(persistable({ id: thread.id, title: thread.title, mode: threadMode, msgs: seeded, allowCloudImages })).then(() => refreshSessions(threadMode)).catch(() => {});
     setSessionStream(thread.id, { sessionId: thread.id, turnId, stage: files.length ? "Uploading" : "Deciding", note: "", t0: Date.now(), lastEvAt: Date.now() });
     setActiveTool((a) => (a && a.sessionId === thread.id ? null : a));
     setCompacts({ n: 0, saved: 0, pct: 0 });
@@ -622,7 +620,7 @@ export function App() {
       const savedThread = { ...liveNow, id: thread.id, title: liveNow.title ?? thread.title, mode: threadMode, msgs: finalMsgs, allowCloudImages: liveNow.allowCloudImages ?? allowCloudImages };
       liveRef.current.set(savedThread);
       setCur((live) => (live?.id === thread.id ? { ...live, msgs: finalMsgs } : live));
-      window.ketcode.sessions.save(savedThread).then(() => {
+      window.ketcode.sessions.save(persistable(savedThread)).then(() => {
         if (liveRef.current.get(thread.id) === savedThread) liveRef.current.delete(thread.id);
         refreshSessions(threadMode);
       }).catch(() => {});
@@ -662,7 +660,7 @@ export function App() {
       patchMsg(sid, (msgs) => (msgs ?? []).map((m, i) => (i === msgs.length - 1 && m.r === "b" ? { ...m, stopped: true } : m)));
       setActiveTool((a) => (a && a.sessionId === sid ? null : a));
       const live = liveRef.current.get(sid);
-      if (live) window.ketcode.sessions.save({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs, allowCloudImages: live.allowCloudImages }).then(() => refreshSessions(live.mode ?? mode)).catch(() => {});
+      if (live) window.ketcode.sessions.save(persistable({ id: live.id, title: live.title, mode: live.mode ?? mode, msgs: live.msgs, allowCloudImages: live.allowCloudImages })).then(() => refreshSessions(live.mode ?? mode)).catch(() => {});
       turnBySessionRef.current.delete(sid);
       const offS = offBySessionRef.current.get(sid);
       if (offS) { try { offS(); } catch { /* already off */ } offBySessionRef.current.delete(sid); }
@@ -890,7 +888,7 @@ export function App() {
                           {visible.map((x, idx) => {
                             const i = startIndex + idx;
                             return (
-                              <Message key={i} msg={x} i={i} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
+                              <Message key={i} msg={x} i={i} streaming={Boolean(stream) && i === (cur?.msgs ?? []).length - 1} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
                                 onRollback={async () => {
                                   const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
                                   pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
@@ -900,11 +898,11 @@ export function App() {
                         </>
                       );
                     })()}
-                    {stream && (
-                      <div className="bot a" id="live">
-                        <LiveThink stream={stream} />
-                      </div>
-                    )}
+                    {(() => {
+                      const ms = cur?.msgs ?? [];
+                      const lastBot = ms.length && ms[ms.length - 1]?.r === "b" ? ms[ms.length - 1] : null;
+                      return <LiveSlot key={cur?.id ?? "none"} active={Boolean(stream)} tools={lastBot?.tools} startedAt={stream?.t0} failed={Boolean(lastBot?.error)} />;
+                    })()}
                   </div>
                   {!nearBottomRef.current && <button className="jump" onClick={() => { userLockedRef.current = false; lastUserScrollAtRef.current = 0; nearBottomRef.current = true; const el = msgsRef.current; if (el) el.scrollTop = el.scrollHeight; }}>↓ Bottom</button>}
                 </div>
@@ -1124,15 +1122,6 @@ export function App() {
   );
 }
 
-const THINK_VERBS = ["Untangling", "Pondering", "Connecting the dots", "Working it out", "Chasing it down", "Almost there"];
-/** Generic stages rotate through friendly verbs; real stages (Coding, Searching...) show as-is. */
-function thinkLabel(stream) {
-  const secs = Math.floor((Date.now() - (stream?.t0 ?? Date.now())) / 1000);
-  const stage = stream?.stage;
-  if (stage && !["Deciding", "Reasoning", "Thinking"].includes(stage)) return stage;
-  return THINK_VERBS[Math.floor(secs / 5) % THINK_VERBS.length];
-}
-
 /** One row per parallel helper (spawn_subagents). */
 function SubagentCard({ agents }) {
   const running = agents.filter((a) => a.state === "running").length;
@@ -1152,28 +1141,23 @@ function SubagentCard({ agents }) {
     </div>
   );
 }
-/** Streaming indicator (shown under the streaming bot message). */
-export function LiveThink({ stream }) {
-  const [, tick] = useState(0);
-  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(t); }, []);
-  return (
-    <div>
-      <div className="think">
-        <span className="orb"></span>
-        <span className="word">{thinkLabel(stream)}</span>
-        {stream?.skill ? <span className="skill-chip" title="Active skill for this turn">skill: {stream.skill}</span> : null}
-        <span className="el">{Math.round((Date.now() - (stream?.t0 ?? Date.now())) / 1000)}s</span>
-      </div>
-      {stream?.note ? <div className="steps" title={stream.note}>{String(stream.note).split("\n")[0].slice(0, 160)}</div> : null}
-    </div>
-  );
+/** What gets saved to disk: tool records become a small progress log + one summary line,
+ *  never raw tool output. The in-memory copy keeps them until the chat is reloaded. */
+function persistable(thread) {
+  if (!thread || !Array.isArray(thread.msgs)) return thread;
+  const msgs = thread.msgs.map((m) => {
+    if (!m || m.r !== "b" || !Array.isArray(m.tools) || !m.tools.length) return m;
+    const { tools, ...rest } = m;
+    return { ...rest, progress: compactProgressLog(tools), doneLine: doneSummary(tools) };
+  });
+  return { ...thread, msgs };
 }
 
 /** One message row. Bot rows carry class "a" with a .body child (behaviors contract).
  *  Empty bot rows (interrupted turns) render nothing instead of a ghost bubble.
  *  V5.14.5: user rows show their attachment chips; bot rows show the media a web AI
  *  sent back (images inline, files as openable cards). */
-function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
+function Message({ msg, i, streaming = false, onRetry, approvals, onApprove, onRollback }) {
   if (msg.r === "u") {
     if (!msg.text && !(msg.files ?? []).length) return null;
     return (
@@ -1193,9 +1177,13 @@ function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
       </div>
     );
   }
-  const hasContent = msg.text || msg.error || msg.stopped || msg.think || msg.tier || msg.diff || (msg.tools ?? []).length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
-  if (!hasContent) return null;
   const tools = msg.tools ?? [];
+  const askedTools = tools.filter((t) => t.state === "asked");
+  const doneLine = !streaming && !msg.text && !msg.error && !msg.stopped
+    ? (msg.doneLine || (tools.length ? doneSummary(tools) : ""))
+    : "";
+  const hasContent = msg.text || msg.error || msg.stopped || msg.think || msg.diff || askedTools.length > 0 || doneLine || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
+  if (!hasContent) return null;
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
   const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
   const modelTooltip = msg.tier && typeof msg.tier === "object" && msg.tier.model ? String(msg.tier.model) : undefined;
@@ -1209,15 +1197,9 @@ function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
         </div>
       ) : null}
       {(msg.agents ?? []).length ? <SubagentCard agents={msg.agents} /> : null}
-      {tools.length ? (
-        <ToolTimeline
-          tools={tools}
-          forceOpen={tools.some((t) => t.state === "asked")}
-          renderTool={(t, j) => (
-            <ToolCard key={t.id ?? j} tool={t} approval={approvalFor(t)} onApprove={onApprove} />
-          )}
-        />
-      ) : null}
+      {askedTools.map((t, j) => (
+        <ToolCard key={t.id ?? j} tool={t} approval={approvalFor(t)} onApprove={onApprove} />
+      ))}
       {msg.think ? (
         <details className="thinkblock">
           <summary>thought process</summary>
@@ -1226,6 +1208,7 @@ function Message({ msg, i, onRetry, approvals, onApprove, onRollback }) {
       ) : null}
       {msg.text ? <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} /> : null}
       {msg.diff ? <DiffCard diff={msg.diff} onRollback={onRollback} /> : null}
+      {doneLine ? <div className="done-line">{doneLine}</div> : null}
       {msg.stopped && <div className="stopped">Stopped.</div>}
       {msg.error ? (
         <div className="err">

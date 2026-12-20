@@ -1,4 +1,4 @@
-/* Ket cat — vector mascot. Pairs with mockups/cat.js (window.catSVG / window.catHead).
+/* Ket cat — vector mascot. Pairs with components/cat/cat.js (window.catSVG / window.catHead).
    The cat is one flat-colour blob (a goo filter floods with currentColor), posed by
    data-pose on the <svg>. Poses: idle wave think read type run happy.
    Markup used by Mascot.jsx:

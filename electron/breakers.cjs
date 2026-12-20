@@ -111,7 +111,10 @@ class ToolCallTagFilter {
             s = rest;
             continue;
           }
-          this.buf = s.slice(-(this.inside.length - 1));
+          // Keep only a possible partial closing tag, never the whole unclosed text.
+          // (A 1-char close tag such as ">" gives k = 0 and an empty buffer.)
+          const k = partialTagSuffix(s, this.inside);
+          this.buf = k ? s.slice(-k) : "";
           return out;
         }
         s = s.slice(i + this.inside.length);
@@ -206,6 +209,15 @@ class ExecutionLedger {
   }
 }
 
+/** True when two paths name the same file, or one is a path-boundary suffix of the other. */
+function sameOrSuffixPath(a, b) {
+  const norm = (s) => String(s ?? "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").toLowerCase();
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  return x === y || x.endsWith("/" + y) || y.endsWith("/" + x);
+}
+
 function checkAntiFabrication(text, ledger, { toolsEnabled = true, mode = "auto", userText = "", toolCallsThisTurn = null } = {}) {
   if (!toolsEnabled || !text) return null;
   if (/<(?:function_calls|function_results|tool_calls|tool_call|invoke|function\s*=)/i.test(text)) {
@@ -217,7 +229,8 @@ function checkAntiFabrication(text, ledger, { toolsEnabled = true, mode = "auto"
   }
   if (!ledger) return null;
   if (ledger.writes === 0) {
-    const claimsFileWrite = /\b(?:writing|created|updated|saved|wrote|modified|edited)\s+[`"'*\w./\\-]+\.[a-z0-9]{1,8}\b/i.test(text);
+    // Extension must start with a letter: this stops version strings like "updated v1.2".
+    const claimsFileWrite = /\b(?:writing|created|updated|saved|wrote|modified|edited)\s+[`"'*\w./\\-]+\.[a-z][a-z0-9]{1,7}\b/i.test(text);
     const hasCodeFenceAndClaim = /```[\s\S]*?```/.test(text) && /\b(?:writing|created|updated|saved|wrote|file\s+written|saved\s+to)\b/i.test(text);
     if (claimsFileWrite || hasCodeFenceAndClaim) {
       return {
@@ -260,9 +273,7 @@ function checkAntiFabrication(text, ledger, { toolsEnabled = true, mode = "auto"
     while ((fm = fileLineRe.exec(text)) !== null) cited.add(String(fm[1]).replace(/[`'"]/g, ""));
     if (cited.size) {
       const receiptPaths = ledger.receipts.map((r) => String(r?.path || "")).filter(Boolean);
-      const backed = [...cited].some((f) =>
-        receiptPaths.some((p) => p && (p === f || p.endsWith("/" + f) || p.endsWith("\\" + f) || p.includes(f)))
-      );
+      const backed = [...cited].some((f) => receiptPaths.some((p) => sameOrSuffixPath(p, f)));
       if (!backed) {
         return {
           guard: "D",
@@ -335,11 +346,13 @@ function checkPostToolTruth(text, { userPrompt = "", toolResults = [], mode = "a
     }
   }
 
-  if (/(?:\bread\s+(?:all|every)\b|\ball\s+\d+\s+files\b|\bevery\s+source\s+file\b|\bread\s+the\s+(?:entire|whole|full)\s+(?:codebase|repo|project)\b|read\s+all)/i.test(text)) {
+  // Only a claim about reading ALL FILES/CODE counts; plain prose such as
+  // "I'll read all the options" must not trip this guard.
+  if (/(?:\bread\s+(?:all|every)\s+(?:the\s+)?(?:\d+\s+)?(?:source\s+|code\s+|project\s+)?(?:files?|sources?|modules?|components?|codebase|repo|project)\b|\ball\s+\d+\s+files\b|\bevery\s+source\s+file\b|\bread\s+the\s+(?:entire|whole|full)\s+(?:codebase|repo|project)\b)/i.test(text)) {
     const reads = new Set(results.filter((t) => t?.name === "read_file" && t?.result?.ok !== false).map((t) => String(t?.result?.path ?? t?.args?.path ?? t?.args?.file_path ?? "").trim()).filter(Boolean));
     if (reads.size < 4) return { guard: "TRUTH_READ", corrective: `STOP: You claimed to have read all/every source file, but read_file only read ${reads.size} file(s). Call read_file on the remaining key files now, or state strictly which exact files you read.`, fallback: "FAILED: Claimed full codebase read without reading the files." };
   }
   return null;
 }
 
-module.exports = { RepetitionBreaker, DuplicateCallBreaker, ToolCallTagFilter, stripToolXml, makeStreamGuard, callSignature, ExecutionLedger, checkAntiFabrication, checkPostToolTruth, checkUnplannedBailout, getFrontierEscalationHint, LOOP_NOTICE, TAIL_CHARS, MIN_PHRASE, MIN_REPEATS };
+module.exports = { RepetitionBreaker, DuplicateCallBreaker, ToolCallTagFilter, stripToolXml, makeStreamGuard, callSignature, ExecutionLedger, checkAntiFabrication, checkPostToolTruth, checkUnplannedBailout, getFrontierEscalationHint, sameOrSuffixPath, LOOP_NOTICE, TAIL_CHARS, MIN_PHRASE, MIN_REPEATS };

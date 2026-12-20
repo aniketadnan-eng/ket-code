@@ -68,7 +68,21 @@ const ENGINE_TOOL_DEFS = [
       type: "object",
       properties: {
         pattern: { type: "string", description: "Text or regex to find (case-insensitive)" },
-        path: { type: "string", description: "Subdirectory to search (default project root)" },
+        path: { type: "string", description: "Subdirectory or single file to search (default project root)" },
+        include: { type: "string", description: "Only search files matching this glob, for example *.cjs or src/**/*.jsx" },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "glob",
+    description: "Find files by name pattern, newest first. Supports **, *, ? and {a,b}: for example **/*.test.mjs or src/**/*.{js,jsx}. A pattern without / matches file names anywhere. Skips node_modules, .git, dist and build folders.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Glob pattern, for example **/*.cjs" },
+        path: { type: "string", description: "Subdirectory to search under (default project root)" },
+        limit: { type: "integer", description: "Max files to return (default 200, max 500)" },
       },
       required: ["pattern"],
     },
@@ -81,6 +95,7 @@ const ENGINE_TOOL_DEFS = [
       properties: {
         command: { type: "string", description: "Command to run" },
         cwd: { type: "string", description: "Working directory relative to project root (optional)" },
+        timeout_ms: { type: "integer", description: "Kill the command (and everything it started) after this many ms. Default 120000, max 600000. Raise it for long builds or test suites." },
       },
       required: ["command"],
     },

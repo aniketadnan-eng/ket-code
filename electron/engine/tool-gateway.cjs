@@ -2,18 +2,19 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { exec } = require("node:child_process");
-const { formatCommandResult } = require("../command-result.cjs");
 const { parseToolArgs } = require("./parse.cjs");
 const { TOOL_SCHEMAS, validateToolArgs } = require("./schema.cjs");
 const { evaluatePolicy } = require("./policy.cjs");
+const { runShell } = require("./shell.cjs");
+const { executeGlob, makeGlobMatcher, lineDelta } = require("./fs-tools.cjs");
+const { replace: fuzzyReplace } = require("./edit-replacers.cjs");
 
 const TEXT_EXT = new Set([
   ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc", ".md", ".txt", ".css",
   ".html", ".py", ".yml", ".yaml", ".sh", ".ps1", ".toml", ".xml", ".ini", ".csv", ".sql",
   ".vue", ".svelte", ".go", ".rs", ".rb", ".java", ".c", ".h", ".cpp", ".env", ".gitignore",
 ]);
-const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".ketcode", "coverage", "__pycache__", ".venv"]);
 
 function isInside(root, target, isWin) {
   const normRoot = isWin ? root.toLowerCase() : root;
@@ -180,6 +181,21 @@ function executeEditFile(resolvedPath, { old_string, new_string, replace_all = f
       ok: false,
       error: `old_string matched ${matches.length} times (whitespace-tolerant, ambiguous). Provide more context or set replace_all: true.`,
     };
+  }
+
+  // 4. Fuzzy replacer chain ported from OpenCode: line-trimmed, block-anchor, whitespace,
+  // indentation, escape-normalized, trimmed-boundary, context-aware. See THIRD-PARTY-NOTICES.md.
+  let fuzzyError = null;
+  try {
+    const fuzzy = fuzzyReplace(contentLf, oldLf, newLf, replace_all);
+    const out = eol === "\r\n" ? fuzzy.updated.replace(/\n/g, "\r\n") : fuzzy.updated;
+    fs.writeFileSync(resolvedPath, out, "utf8");
+    return { ok: true, path: resolvedPath, replacements: fuzzy.replacements, mode: `fuzzy:${fuzzy.strategy}` };
+  } catch (e) {
+    fuzzyError = e?.message || String(e);
+  }
+  if (fuzzyError && /multiple matches|Refusing replacement/i.test(fuzzyError)) {
+    return { ok: false, error: fuzzyError };
   }
 
   return {
@@ -351,7 +367,11 @@ function executeGrep(projectDir, rootDir, args = {}) {
     return { ok: false, error: `Search path not found: ${root}` };
   }
   const isSingleFile = stat.isFile();
-  const files = isSingleFile ? [root] : walkProject(root);
+  const includeMatch = args.include ? makeGlobMatcher(String(args.include)) : null;
+  let files = isSingleFile ? [root] : walkProject(root);
+  if (includeMatch && !isSingleFile) {
+    files = files.filter((f) => includeMatch(path.relative(root, f).split(path.sep).join("/")));
+  }
   const hits = [];
   let filesSearched = 0;
   for (const file of files) {
@@ -388,12 +408,8 @@ function executeGrep(projectDir, rootDir, args = {}) {
   };
 }
 
-function executeRunCommand(command, cwd) {
-  return new Promise((resolve) => {
-    exec(command, { cwd, windowsHide: true, timeout: 120000, maxBuffer: 4_000_000 }, (err, stdout, stderr) => {
-      resolve(formatCommandResult(err, stdout, stderr, { raw: true }));
-    });
-  });
+function executeRunCommand(command, cwd, opts = {}) {
+  return runShell(command, { cwd, timeoutMs: opts.timeoutMs, signal: opts.signal });
 }
 
 function _sizeStr(n) {
@@ -484,6 +500,9 @@ function createToolGateway({
 }) {
   let checkpointId = null;
   let checkpointCalled = false;
+  // path -> mtime (ms) of the file when the model last read or wrote it through this gateway.
+  const readStamps = new Map();
+  const stampFile = (p) => { try { readStamps.set(p, fs.statSync(p).mtimeMs); } catch { /* ignore */ } };
   const effectiveReadBudget = Number(readCharBudget) > 0 ? Number(readCharBudget) : DEFAULT_READ_CHAR_BUDGET;
   const effectivePersistThreshold = Number(persistThreshold) > 0 ? Number(persistThreshold) : PERSIST_RESULT_THRESHOLD;
 
@@ -500,12 +519,12 @@ function createToolGateway({
     return checkpointId;
   }
 
-  async function execute(toolName, rawArgs) {
+  async function execute(toolName, rawArgs, execOpts = {}) {
     // Normalize aliases used by weaker models
     if (toolName === "search_files" || toolName === "list_files") {
       const aliasArgs = rawArgs && typeof rawArgs === "object" ? { ...rawArgs } : {};
       if (toolName === "list_files") {
-        return execute("list_dir", aliasArgs);
+        return execute("list_dir", aliasArgs, execOpts);
       }
       if (aliasArgs.query !== undefined && aliasArgs.pattern === undefined) aliasArgs.pattern = aliasArgs.query;
       if (aliasArgs.path === undefined) {
@@ -549,7 +568,7 @@ function createToolGateway({
 
     // 3. Path confinement
     let resolvedPath = null;
-    if (["read_file", "write_file", "edit_file", "list_dir", "grep", "study_repo"].includes(toolName)) {
+    if (["read_file", "write_file", "edit_file", "list_dir", "grep", "glob", "study_repo"].includes(toolName)) {
       const target = args.path ?? ".";
       const confined = resolveConfinedPath(projectDir, target, fullAccess);
       if (!confined.ok) {
@@ -562,6 +581,22 @@ function createToolGateway({
         return { ok: false, error: confined.error };
       }
       resolvedPath = confined.resolved;
+    }
+
+    // 3a. Stale-file guard: refuse to overwrite a file that changed on disk after the model read it.
+    if ((toolName === "edit_file" || toolName === "write_file") && resolvedPath) {
+      const seen = readStamps.get(resolvedPath);
+      if (seen !== undefined) {
+        let now = null;
+        try { now = fs.statSync(resolvedPath).mtimeMs; } catch { now = null; }
+        if (now !== null && now > seen + 1) {
+          return {
+            ok: false,
+            stale: true,
+            error: `${path.basename(resolvedPath)} changed on disk after you last read it (the user, a formatter or a command edited it). Re-read it with read_file, then redo the change against the current content.`,
+          };
+        }
+      }
     }
 
     // 3b. PreToolUse hooks (context feeds; exit code 2 blocks the call)
@@ -627,27 +662,45 @@ function createToolGateway({
       // Hash-anchored batch edits (weak/local models) take precedence when the
       // model submits `edits` with {line:hash} anchors. Otherwise fall back to
       // the classic old/new search-replace path.
+      let before = null;
+      try { before = fs.readFileSync(resolvedPath, "utf8"); } catch { before = null; }
       if (Array.isArray(args.edits) && args.edits.length > 0) {
         result = require("./hashline.cjs").executeHashEdits(resolvedPath, args);
       } else {
         result = executeEditFile(resolvedPath, args);
       }
+      if (result.ok) {
+        stampFile(resolvedPath);
+        if (before !== null) {
+          try { Object.assign(result, lineDelta(before, fs.readFileSync(resolvedPath, "utf8"))); } catch { /* counts are optional */ }
+        }
+      }
       if (result.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
       }
     } else if (toolName === "write_file") {
+      let beforeW = null;
+      try { beforeW = fs.readFileSync(resolvedPath, "utf8"); } catch { beforeW = null; }
       result = executeWriteFile(resolvedPath, args);
+      if (result.ok) {
+        stampFile(resolvedPath);
+        result.created = beforeW === null;
+        Object.assign(result, lineDelta(beforeW ?? "", String(args.content ?? "")));
+      }
       if (result.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
       }
     } else if (toolName === "read_file") {
       result = executeReadFile(resolvedPath, args, { charBudget: effectiveReadBudget });
+      if (result.ok) stampFile(resolvedPath);
     } else if (toolName === "study_repo") {
       result = executeStudyRepo(resolvedPath, args);
     } else if (toolName === "list_dir") {
       result = executeListDir(resolvedPath);
     } else if (toolName === "grep") {
       result = executeGrep(projectDir, resolvedPath || path.resolve(projectDir), args);
+    } else if (toolName === "glob") {
+      result = executeGlob(projectDir, resolvedPath || path.resolve(projectDir), args, walkProject);
     } else if (toolName === "task_plan") {
       const tasks = Array.isArray(args.tasks) ? args.tasks : (Array.isArray(args.items) ? args.items : []);
       result = {
@@ -661,7 +714,7 @@ function createToolGateway({
         ...(args.note !== undefined ? { note: args.note } : {}),
       };
     } else if (toolName === "run_command") {
-      result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir));
+      result = await executeRunCommand(args.command, resolvedPath || path.resolve(projectDir), { timeoutMs: args.timeout_ms, signal: execOpts?.signal });
     } else if (toolName === "news_fetch") {
       result = await require("../news-fetch.cjs").fetchNews(args.query, {
         windowDays: args.window_days,
@@ -673,7 +726,7 @@ function createToolGateway({
       });
     } else {
       const available = [
-        "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "run_command",
+        "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "glob", "run_command",
         "task_plan", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
         "web_consult", "news_fetch", "web_search", "plan_task", "computer_use", "spawn_subagents", "pc_maintenance", "clean_laptop", "summarize_context",
         ...Object.keys(customHandlers || {}),
