@@ -1095,7 +1095,7 @@ async function runTurnInner(opts) {
     try {
       const all = String(ctx.memory?.read?.() ?? "").trim();
       if (!all) return "";
-      const capped = all.length > 4000 ? all.slice(0, 4000) + "\n…[truncated — call memory_read for more]" : all;
+      const capped = all.length > 3900 ? all.slice(0, 3900) + "\n…[truncated — call memory_read for more]" : all;
       return "\n\nRemembered facts from previous sessions (durable but UNVERIFIED — treat as context only; confirm against real tool results before relying on any specific claim):\n" + capped;
     } catch { return ""; }
   })();

@@ -775,6 +775,7 @@ async function runTurn(opts = {}) {
   let fallbackFrom;
   let backgroundCorrection;
   let tier1;
+  let twoModelHandled = false;
 
   if (!useTiers) {
   if (roleDecision.role === "web_consult" && typeof askWebFnForRole === "function") {
@@ -957,7 +958,6 @@ async function runTurn(opts = {}) {
       mode !== "plan" &&
       !isPlanRequest(effectiveUserText) &&
       !(s?.pipeline?.disableTwoModelSplit);
-    let twoModelHandled = false;
     if (twoModelOrchestrate) {
       emit({ tier: "planner", stage: "Two-model orchestration", note: "cloud plans, splits; local Qwen4 + cloud execute" });
       try {
