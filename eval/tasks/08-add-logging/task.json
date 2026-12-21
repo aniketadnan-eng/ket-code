@@ -1,0 +1,37 @@
+{
+  "prompt": "Add console.log(\"started\") inside start() in server.js.",
+  "check": {
+    "type": "cmd",
+    "command": "node server.js",
+    "includes": "started"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "server.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "server.js",
+            "old_string": "return true;",
+            "new_string": "console.log(\"started\");\n  return true;"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Added startup logging to start()."
+}

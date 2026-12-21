@@ -17,6 +17,7 @@ const DEFAULTS_SPEC = {
     maxSteps: S("int", 50, { min: 1, max: 200 }),
     maxTokens: S("int", 8192, { min: 256, max: 65536 }),
     engine: S("enum", "v2", { enum: ["v2"] }),
+    strategy: S("enum", "auto", { enum: ["auto", "cloud-first", "local-first"] }),
     swarm: S("bool", false),
     // V5.14.2: a provider that emits nothing for this long counts as stalled -> retry,
     // then walk to the next model (never a silent dead end)
@@ -34,7 +35,14 @@ const DEFAULTS_SPEC = {
   // V5.14.18: weak-model mode. When the worker is a small/local model (or the user flips this),
   // the harness leans harder on verification, chunks work into <=3 steps, and appends a
   // "verify everything" steer. Auto-detected too, so this is only an explicit override.
-  agent: { weakModel: S("bool", false) },
+  agent: {
+    weakModel: S("bool", false),
+    postEditCheck: S("bool", false),
+    localTools: S("strArr", [
+      "read_file", "edit_file", "write_file", "list_dir", "grep",
+      "glob", "run_command", "task_plan", "load_skill", "web_search",
+    ]),
+  },
   // V5.14.8: the composer's model pick (a model entry id, or "auto"). It MUST live in the
   // schema: sanitize() drops unknown keys, so before this every save stripped the pick and
   // the app booted back into "auto" after each restart.
@@ -123,7 +131,12 @@ const DEFAULTS_SPEC = {
     keep: S("int", 10, { min: 3, max: 30 }),
     autoBoot: S("bool", true),
   },
-  plugins: { disabled: S("strArr", []), trustProjectMcp: S("bool", false) },
+  plugins: {
+    disabled: S("strArr", []),
+    trustProjectMcp: S("bool", false),
+    skillCap: S("int", 30, { min: 1, max: 500 }),
+    allow: S("obj", {}),
+  },
   projects: { recent: S("strArr", []), current: S("str", "") },
 };
 

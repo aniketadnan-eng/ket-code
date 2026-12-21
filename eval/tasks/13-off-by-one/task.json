@@ -1,0 +1,37 @@
+{
+  "prompt": "Fix the off-by-one bug in sum.js.",
+  "check": {
+    "type": "cmd",
+    "command": "node -e \"console.log(require('./sum').sum([1,2,3]))\"",
+    "includes": "6"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "sum.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "sum.js",
+            "old_string": "i <= arr.length",
+            "new_string": "i < arr.length"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Fixed loop bound to i < arr.length in sum.js."
+}

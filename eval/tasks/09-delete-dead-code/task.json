@@ -1,0 +1,42 @@
+{
+  "prompt": "Remove the unused legacyUnused function from math.js.",
+  "check": {
+    "type": "fileContains",
+    "file": "math.js",
+    "all": [
+      "double"
+    ],
+    "none": [
+      "legacyUnused"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "math.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "math.js",
+            "old_string": "function legacyUnused() { return 42; }\n",
+            "new_string": ""
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Removed legacyUnused from math.js."
+}

@@ -10,14 +10,36 @@ const CHAT_GREETING_RE = /^(hi|hello|hey|yo|sup|thanks|thank you|ok|okay|good mo
 // Clear coding task hints: file extensions with real code/doc suffixes, paths, or strong dev terms.
 const CLEAR_TASK_HINT_RE = /(\.[a-z][a-z0-9]{0,4}\b|[\\/]|error|exception|stack|bug|refactor|implement|delete|remove|write|edit|test|vitest|build|function|class|const|let|import|fix|debug|install|rename|grep|scan|review|configure|setup|render|restart)/i;
 
+const HAS_CODE_FENCE_RE = /```[\s\S]*```/;
+const HAS_FILE_PATH_RE = /(?:^|\s)(?:[A-Za-z]:\\|\.{0,2}\/|[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+|\S+\.(?:js|cjs|mjs|jsx|ts|tsx|py|json|md|css|html|yml|yaml|sh|ps1|toml|go|rs|java|c|cpp|h))\b/i;
+
 /**
  * Tier 0 — Local Qwen Intent Gate.
  * 0 ms fast-path: routes clear coding tasks straight to Tier 1 without calling Local Qwen.
- * Only invokes Local Qwen when the prompt is genuinely ambiguous (1-3 words without clear intent).
+ * Sets `uncertain: true` when regex missed (local classifier ran or fell through to chat),
+ * so Auto strategy can route uncertain turns to Cloud instead of weaker Local.
  */
-async function classifyIntent({ userText = "", hasHistory = false, lastAssistantText = "", callLocal = null, model = "qwen-local", onEvent = () => {} }) {
+async function classifyIntent({
+  userText = "",
+  hasHistory = false,
+  lastAssistantText = "",
+  hasAttachments = false,
+  hasHistoryWithTools = false,
+  lastAssistantEndedWithToolCall = false,
+  callLocal = null,
+  model = "qwen-local",
+  onEvent = () => {},
+}) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
   const trimmed = String(userText || "").trim();
+
+  // Attachments, code fences, explicit paths, or continuing a tool session are always tasks.
+  if (hasAttachments || hasHistoryWithTools || lastAssistantEndedWithToolCall) {
+    return { intent: "task", fastPath: true, followUp: Boolean(hasHistory), uncertain: false };
+  }
+  if (HAS_CODE_FENCE_RE.test(trimmed) || HAS_FILE_PATH_RE.test(trimmed)) {
+    return { intent: "task", fastPath: true, uncertain: false };
+  }
 
   // Once a chat has history, the gate must not ask "what do you mean?" with no context.
   // An answer to the assistant's own question, a short confirmation, or a vague word with
@@ -26,16 +48,17 @@ async function classifyIntent({ userText = "", hasHistory = false, lastAssistant
     const words = trimmed.split(/\s+/).filter(Boolean).length;
     const answeredAQuestion = endsWithQuestion(lastAssistantText) && words <= 16;
     if (answeredAQuestion || VAGUE_ONE_WORD_RE.test(trimmed) || (CONFIRM_RE.test(trimmed) && words <= 4)) {
-      return { intent: "task", fastPath: true, followUp: true };
+      return { intent: "task", fastPath: true, followUp: true, uncertain: false };
     }
-    if (CLEAR_TASK_HINT_RE.test(trimmed)) return { intent: "task", fastPath: true };
-    return { intent: "chat", fastPath: true, reply: "" };
+    if (CLEAR_TASK_HINT_RE.test(trimmed)) return { intent: "task", fastPath: true, uncertain: false };
+    return { intent: "chat", fastPath: true, reply: "", uncertain: false };
   }
 
   if (!trimmed || VAGUE_ONE_WORD_RE.test(trimmed)) {
     emit({ tier: { id: "local", label: "Local Qwen", model } });
     return {
       intent: "clarify",
+      uncertain: true,
       reply: "What specific file, feature, or error would you like me to work on?",
     };
   }
@@ -45,13 +68,14 @@ async function classifyIntent({ userText = "", hasHistory = false, lastAssistant
     emit({ tier: { id: "local", label: "Local Qwen", model } });
     return {
       intent: "chat",
+      uncertain: false,
       reply: "Hey! Ready whenever you are — what are we building or fixing?",
     };
   }
 
   // Clear coding request -> Coder role, no helper call.
   if (CLEAR_TASK_HINT_RE.test(trimmed)) {
-    return { intent: "task", fastPath: true };
+    return { intent: "task", fastPath: true, uncertain: false };
   }
 
   // Ambiguous short prompt: ask Local Qwen if available.
@@ -64,19 +88,20 @@ async function classifyIntent({ userText = "", hasHistory = false, lastAssistant
           `Message: ${trimmed.slice(0, 200)}`,
       });
       const label = String(res?.text || res || "").trim().toUpperCase();
-      if (label.startsWith("TASK")) return { intent: "task", model };
+      if (label.startsWith("TASK")) return { intent: "task", model, uncertain: true };
       if (label.startsWith("CLARIFY")) {
         emit({ tier: { id: "local", label: "Local Qwen", model } });
-        return { intent: "clarify", reply: "What specific file, feature, or error would you like me to work on?" };
+        return { intent: "clarify", uncertain: true, reply: "What specific file, feature, or error would you like me to work on?" };
       }
+      return { intent: "chat", model, reply: "", uncertain: true };
     } catch {
-      /* fall through to chat */
+      return { intent: "chat", fastPath: true, reply: "", uncertain: true };
     }
   }
 
-  // Greetings, questions and follow-ups are normal chat. The Chat role model
-  // answers (qwen when Chat is set to qwen) instead of the Coder role.
-  return { intent: "chat", fastPath: true, reply: "" };
+  // Regex missed both greeting and clear task hints: mark uncertain so Auto can prefer Cloud.
+  // Clear conversational questions / replies like "Reply with ..." stay chat in non-Auto modes.
+  return { intent: "chat", fastPath: true, reply: "", uncertain: true };
 }
 
 /**

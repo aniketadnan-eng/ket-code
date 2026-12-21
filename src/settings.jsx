@@ -216,6 +216,26 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
         </div>
       )}
 
+      {page === "Agent" && settings && (
+        <div className="card">
+          <h3>Checks &amp; local tools</h3>
+          <Row label="TypeScript post-edit check" hint="Run tsc --noEmit after edits when tsconfig.json exists (JS/Python syntax checks always run)">
+            <Switch on={settings.agent?.postEditCheck === true} onChange={(v) => patchKey("agent.postEditCheck", v)} />
+          </Row>
+          <Row label="Local tool allowlist" hint="Comma-separated tool names sent to the Local worker (keeps local prompts lean)">
+            <input
+              type="text"
+              style={{ minWidth: 260 }}
+              defaultValue={(settings.agent?.localTools ?? []).join(", ")}
+              onBlur={(e) => {
+                const list = e.target.value.split(",").map((x) => x.trim()).filter(Boolean);
+                patchKey("agent.localTools", list);
+              }}
+            />
+          </Row>
+        </div>
+      )}
+
       {page === "Routine" && routineCfg && (
         <>
           <div className="card">
@@ -498,8 +518,22 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
       {page === "Plugins" && (
         <div className="card">
           <h3>Plugins <span className="meta">Skills · commands · agents · MCP</span></h3>
-          <div className="meta" style={{ marginBottom: 10 }}>Add a plugin folder or a standalone Markdown skill from your computer. Ket normalizes standalone skills into its supported layout. Review plugins you trust: MCP servers and hooks can run code when started or used.</div>
-          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          <div className="meta" style={{ marginBottom: 10 }}>Add a plugin folder or a standalone Markdown skill from your computer. Hooks always start OFF until you review each command below and enable it.</div>
+          {settings && (
+            <Row label="Skill cap per plugin" hint="Max skills loaded when no explicit allowlist is set (default 30)">
+              <input
+                type="number"
+                min={1}
+                max={500}
+                defaultValue={settings.plugins?.skillCap ?? 30}
+                onBlur={(e) => {
+                  const v = Math.max(1, Math.min(500, Math.floor(Number(e.target.value) || 30)));
+                  patchKey("plugins.skillCap", v);
+                }}
+              />
+            </Row>
+          )}
+          <div style={{ display: "flex", gap: 8, marginBottom: 14, marginTop: 10 }}>
             <button className="btn primary" onClick={async () => {
               const r = await window.ketcode.plugins.install();
               if (r?.ok) { const list = await window.ketcode.plugins.list(); setPlugins(list); toast(r.converted ? `Added ${r.plugin?.name ?? r.id} — wrapped standalone SKILL.md as a Ket skill` : `Added ${r.plugin?.name ?? r.id}`); }
@@ -507,26 +541,55 @@ export function SettingsPanel({ settings, onSettings, models, onModels, onClose,
             }}>＋ Add plugin / skill</button>
             <button className="btn" onClick={async () => setPlugins(await window.ketcode.plugins.list())}>Refresh</button>
           </div>
-          {plugins.length === 0 ? <div className="empty">No plugins installed yet. Add a local plugin folder to get started.</div> : plugins.map((p) => (
-            <div key={p.id} className="mrow2">
-              <span className="nm">{p.name}</span>
-              <span className="url">{p.version} · {p.skills.length} skills · {p.commands.length} commands · {Object.keys(p.mcpServers).length} MCP</span>
-              {Object.keys(p.mcpServers).map((name) => (
-                <button key={name} className="btn" onClick={async () => { const r = await window.ketcode.plugins.mcpStart(name); toast(r.ok ? `MCP ${name}: ${r.tools?.length ?? 0} tools` : r.error); }}>{name} ▶</button>
-              ))}
-              {removingPluginId === p.id ? <>
-                <span className="meta">Remove installed copy?</span>
-                <button className="btn danger" onClick={async () => {
-                  const r = await window.ketcode.plugins.remove(p.id);
-                  setRemovingPluginId(null);
-                  if (r.ok) { setPlugins(await window.ketcode.plugins.list()); toast(`Removed ${p.name}`); }
-                  else toast(r.error ?? "Could not remove plugin");
-                }}>Confirm remove</button>
-                <button className="btn" onClick={() => setRemovingPluginId(null)}>Cancel</button>
-              </> : <button className="btn" onClick={() => setRemovingPluginId(p.id)}>Remove</button>}
-              {p.errors?.length > 0 && <div className="meta" style={{ flexBasis: "100%", color: "var(--danger, #f66)" }}>Some items could not load: {p.errors.join(" · ")}</div>}
-            </div>
-          ))}
+          {plugins.length === 0 ? <div className="empty">No plugins installed yet. Add a local plugin folder to get started.</div> : plugins.map((p) => {
+            const hooksList = Array.isArray(p.allHooks) ? p.allHooks : (Array.isArray(p.hooks) ? p.hooks : []);
+            const enabledSet = new Set((settings?.plugins?.allow?.[p.id]?.hooks ?? []).map(String));
+            return (
+              <div key={p.id} className="mrow2" style={{ flexWrap: "wrap" }}>
+                <span className="nm">{p.name}</span>
+                <span className="url">{p.version} · {p.skills.length} skills · {p.commands.length} commands · {Object.keys(p.mcpServers).length} MCP</span>
+                {Object.keys(p.mcpServers).map((name) => (
+                  <button key={name} className="btn" onClick={async () => { const r = await window.ketcode.plugins.mcpStart(name); toast(r.ok ? `MCP ${name}: ${r.tools?.length ?? 0} tools` : r.error); }}>{name} ▶</button>
+                ))}
+                {removingPluginId === p.id ? <>
+                  <span className="meta">Remove installed copy?</span>
+                  <button className="btn danger" onClick={async () => {
+                    const r = await window.ketcode.plugins.remove(p.id);
+                    setRemovingPluginId(null);
+                    if (r.ok) { setPlugins(await window.ketcode.plugins.list()); toast(`Removed ${p.name}`); }
+                    else toast(r.error ?? "Could not remove plugin");
+                  }}>Confirm remove</button>
+                  <button className="btn" onClick={() => setRemovingPluginId(null)}>Cancel</button>
+                </> : <button className="btn" onClick={() => setRemovingPluginId(p.id)}>Remove</button>}
+                {hooksList.length > 0 && settings && (
+                  <div style={{ flexBasis: "100%", marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--line-soft)" }}>
+                    <div className="meta" style={{ marginBottom: 4 }}>Hooks (default OFF — review exact command before enabling):</div>
+                    {hooksList.map((h) => {
+                      const hid = String(h.id || `${h.event}:${h.matcher || ""}:${h.command}`);
+                      const isOn = enabledSet.has(hid) || enabledSet.has(String(h.command));
+                      return (
+                        <div key={hid} className="setrow" style={{ gap: 8 }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="lbl">{h.event}{h.matcher ? ` (${h.matcher})` : ""}</div>
+                            <div className="meta mono" style={{ wordBreak: "break-all" }}>{h.command}</div>
+                          </div>
+                          <Switch on={isOn} onChange={(v) => {
+                            const prev = settings.plugins?.allow?.[p.id] || {};
+                            const curHooks = Array.isArray(prev.hooks) ? prev.hooks.slice() : [];
+                            const nextHooks = v
+                              ? Array.from(new Set([...curHooks, hid]))
+                              : curHooks.filter((x) => x !== hid && x !== String(h.command));
+                            patch({ plugins: { allow: { ...settings.plugins?.allow, [p.id]: { ...prev, hooks: nextHooks } } } });
+                          }} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {p.errors?.length > 0 && <div className="meta" style={{ flexBasis: "100%", color: "var(--danger, #f66)" }}>Some items could not load: {p.errors.join(" · ")}</div>}
+              </div>
+            );
+          })}
         </div>
       )}
 

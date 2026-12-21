@@ -155,6 +155,7 @@ function openaiBody({ model, messages, tools, toolChoice, maxTokens, temperature
     if (sampling.reasoning_effort != null) body.reasoning_effort = sampling.reasoning_effort === "off" ? "none" : sampling.reasoning_effort;
     if (sampling.reasoning_budget_tokens != null) body.reasoning_budget_tokens = sampling.reasoning_budget_tokens;
     if (sampling.chat_template_kwargs != null) body.chat_template_kwargs = sampling.chat_template_kwargs; // ket-unified PHASE 2: per-request thinking toggle (local engines honor it; the cloud strip removes it on non-local endpoints)
+    if (sampling.cache_prompt === true) body.cache_prompt = true;
   }
   if (tools?.length) {
     body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema ?? { type: "object", properties: {} } } }));
@@ -262,7 +263,7 @@ function sanitizeCloudRequest(cfg) {
   return changed ? { ...cfg, system, messages } : cfg;
 }
 
-const LOCAL_ONLY_KEYS = ["top_k", "min_p", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs"];
+const LOCAL_ONLY_KEYS = ["top_k", "min_p", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs", "cache_prompt"];
 function requestBody(cfg) {
   cfg = sanitizeCloudRequest(cfg);
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
@@ -286,8 +287,8 @@ function requestBody(cfg) {
           reasoning_effort: sampling?.reasoning_effort ?? (hasTools ? "low" : "off"),
         }
       : sampling;
-    sampling = polyStrataSampling(baseSampling);
-    if (cfg.protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; }
+    sampling = { ...polyStrataSampling(baseSampling), cache_prompt: true };
+    if (cfg.protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; delete sampling.cache_prompt; }
   } else {
     const localEndpoint = isLocalEndpoint(cfg.url);
     const localInferenceEndpoint = localEndpoint && !isOmniRouteEndpoint(cfg.url);
@@ -298,6 +299,9 @@ function requestBody(cfg) {
       // explicit effort, but only PolyStrata targets accept llama.cpp/Qwen extension keys.
       for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
       if (!localInferenceEndpoint) delete sampling.reasoning_effort;
+    }
+    if (localInferenceEndpoint && cfg.protocol === "openai") {
+      sampling = { ...(sampling || {}), cache_prompt: true };
     }
   }
   const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1

@@ -1,0 +1,37 @@
+{
+  "prompt": "Validate that n is non-negative in sqrtSafe(n), throwing an Error if n < 0.",
+  "check": {
+    "type": "cmd",
+    "command": "node -e \"const {sqrtSafe}=require('./sqrt'); let ok=false; try{sqrtSafe(-1);}catch{ok=true;} if(!ok||sqrtSafe(9)!==3) process.exit(1); console.log('OK');\"",
+    "includes": "OK"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "sqrt.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "sqrt.js",
+            "old_string": "Math.sqrt(n)",
+            "new_string": "{ if (n < 0) throw new Error(\"negative\"); return Math.sqrt(n); }"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Added negative-input check in sqrtSafe."
+}

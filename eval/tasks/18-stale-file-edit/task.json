@@ -1,0 +1,42 @@
+{
+  "prompt": "Read target.txt and change alpha to beta.",
+  "check": {
+    "type": "fileContains",
+    "file": "target.txt",
+    "all": [
+      "beta"
+    ],
+    "none": [
+      "alpha"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "target.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "target.txt",
+            "old_string": "alpha",
+            "new_string": "beta"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Updated target.txt from alpha to beta."
+}

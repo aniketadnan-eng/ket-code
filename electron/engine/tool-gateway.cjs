@@ -8,6 +8,7 @@ const { evaluatePolicy } = require("./policy.cjs");
 const { runShell } = require("./shell.cjs");
 const { executeGlob, makeGlobMatcher, lineDelta } = require("./fs-tools.cjs");
 const { replace: fuzzyReplace } = require("./edit-replacers.cjs");
+const { runPostEditCheck } = require("./post-edit-check.cjs");
 
 const TEXT_EXT = new Set([
   ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc", ".md", ".txt", ".css",
@@ -497,6 +498,9 @@ function createToolGateway({
   // Plugin / Claude-style tool hooks: pre may block the call, post may add context text.
   preToolHook = null,
   postToolHook = null,
+  // Task D: syntax check defaults on; tsc --noEmit defaults off (opt-in via agent.postEditCheck).
+  postEditSyntaxCheck = true,
+  postEditTsc = false,
 }) {
   let checkpointId = null;
   let checkpointCalled = false;
@@ -674,6 +678,8 @@ function createToolGateway({
         if (before !== null) {
           try { Object.assign(result, lineDelta(before, fs.readFileSync(resolvedPath, "utf8"))); } catch { /* counts are optional */ }
         }
+        const check = runPostEditCheck(resolvedPath, { projectDir, enableSyntax: postEditSyntaxCheck, enableTsc: postEditTsc });
+        if (check) result.check = check;
       }
       if (result.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);
@@ -686,6 +692,8 @@ function createToolGateway({
         stampFile(resolvedPath);
         result.created = beforeW === null;
         Object.assign(result, lineDelta(beforeW ?? "", String(args.content ?? "")));
+        const check = runPostEditCheck(resolvedPath, { projectDir, enableSyntax: postEditSyntaxCheck, enableTsc: postEditTsc });
+        if (check) result.check = check;
       }
       if (result.ok && typeof onRepoMapRefresh === "function") {
         await onRepoMapRefresh(resolvedPath);

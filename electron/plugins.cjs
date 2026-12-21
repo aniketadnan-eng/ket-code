@@ -128,7 +128,8 @@ function loadOne(dir, { id } = {}) {
         for (const cmd of [...flat, ...nested]) {
           if (cmd.type && cmd.type !== "command") continue;
           const timeoutMs = Math.min(Number(cmd.timeoutMs ?? 10000) || 10000, 30000);
-          plugin.hooks.push({ event: String(evt), matcher, command: cmd.command, timeoutMs });
+          const id = `${String(evt)}:${matcher}:${cmd.command}`;
+          plugin.hooks.push({ id, event: String(evt), matcher, command: cmd.command, timeoutMs });
         }
       }
     }
@@ -144,14 +145,43 @@ function loadOne(dir, { id } = {}) {
   return plugin;
 }
 
-/** Loads every plugin in pluginsDir. Disabled ids are skipped entirely. */
-function loadAll({ pluginsDir, disabled = [] } = {}) {
+/**
+ * Loads every plugin in pluginsDir. Disabled ids are skipped entirely.
+ * `allow` maps pluginId -> { skills?: string[], commands?: string[], agents?: string[], hooks?: string[] }.
+ * Hooks ALWAYS default OFF unless explicitly listed in `allow[pluginId].hooks` (by hook id or exact command).
+ * Skills are capped at `skillCap` (default 30) when no explicit `allow[pluginId].skills` list is given.
+ */
+function loadAll({ pluginsDir, disabled = [], allow = {}, skillCap = 30 } = {}) {
   const plugins = [];
   if (!pluginsDir || !fs.existsSync(pluginsDir)) return { plugins, commands: new Map(), skills: new Map() };
+  const cap = Math.max(1, Math.min(500, Math.floor(Number(skillCap) || 30)));
+  const allowMap = allow && typeof allow === "object" ? allow : {};
   for (const e of listDirSafe(pluginsDir)) {
     if (!e.isDirectory()) continue;
     const plugin = loadOne(path.join(pluginsDir, e.name), { id: e.name });
     if (disabled.includes(plugin.id)) continue;
+    const rule = allowMap[plugin.id] && typeof allowMap[plugin.id] === "object" ? allowMap[plugin.id] : null;
+    if (rule && Array.isArray(rule.skills)) {
+      const want = new Set(rule.skills.map((x) => String(x || "").trim().toLowerCase()));
+      plugin.skills = plugin.skills.filter((s) => want.has(String(s.name || "").toLowerCase()) || want.has(String(s.id || "").toLowerCase()));
+    } else if (plugin.skills.length > cap) {
+      plugin.skillsTruncated = plugin.skills.length - cap;
+      plugin.skills = plugin.skills.slice(0, cap);
+    }
+    if (rule && Array.isArray(rule.commands)) {
+      const want = new Set(rule.commands.map((x) => String(x || "").trim().toLowerCase()));
+      plugin.commands = plugin.commands.filter((c) => want.has(String(c.name || "").toLowerCase()));
+    }
+    if (rule && Array.isArray(rule.agents)) {
+      const want = new Set(rule.agents.map((x) => String(x || "").toLowerCase()));
+      plugin.agents = plugin.agents.filter((a) => want.has(String(a.name || "").toLowerCase()));
+    }
+    // Hooks default OFF. Expose full list as allHooks so UI can show exact commands before enabling.
+    plugin.allHooks = plugin.hooks.map((h) => ({ ...h }));
+    const enabledHooks = rule && Array.isArray(rule.hooks) ? new Set(rule.hooks.map((x) => String(x || ""))) : null;
+    plugin.hooks = enabledHooks
+      ? plugin.allHooks.filter((h) => enabledHooks.has(h.id) || enabledHooks.has(h.command))
+      : [];
     plugins.push(plugin);
   }
   const commands = new Map(), skills = new Map();
@@ -229,7 +259,7 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
         try { if (!new RegExp(String(h.matcher), "i").test(String(target))) continue; }
         catch { /* bad matcher: run the hook anyway */ }
       }
-      jobs.push({ plugin: p.id, hook: h });
+      jobs.push({ plugin: p.id, pluginDir: p.dir || "", hook: h });
     }
   }
   if (!jobs.length) return Promise.resolve([]);
@@ -258,7 +288,11 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
         child = spawn(String(job.hook.command), {
           shell: true,
           cwd: context.cwd || undefined,
-          env: { ...process.env, ...(job.hook.env || {}) },
+          env: {
+            ...process.env,
+            ...(job.pluginDir ? { CLAUDE_PLUGIN_ROOT: job.pluginDir } : {}),
+            ...(job.hook.env || {}),
+          },
           windowsHide: true,
           stdio: ["pipe", "pipe", "pipe"],
         });
@@ -272,7 +306,7 @@ function runPluginHooks({ plugins = [], event = "UserPromptSubmit", context = {}
       child.stderr.on("data", (d) => { err += d.toString(); });
       child.on("error", (e) => { err = String(e?.message ?? e); clearTimeout(timer); finish(false); });
       child.on("close", (code) => { clearTimeout(timer); finish(code === 0, code); });
-      try { child.stdin.write(JSON.stringify(context)); child.stdin.end(); } catch { /* hook may not read stdin */ }
+      try { child.stdin.on("error", () => {}); child.stdin.write(JSON.stringify(context)); child.stdin.end(); } catch { /* hook may not read stdin */ }
     });
   return Promise.all(jobs.map(runOne));
 }

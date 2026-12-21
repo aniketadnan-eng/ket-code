@@ -1,0 +1,36 @@
+{
+  "prompt": "Read SPEC.md and create hello.js matching the spec.",
+  "check": {
+    "type": "cmd",
+    "command": "node -e \"console.log(require('./hello').greet('Ket'))\"",
+    "includes": "Hello, Ket!"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "SPEC.md"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "write_file",
+          "args": {
+            "path": "hello.js",
+            "content": "exports.greet = (name) => `Hello, ${name}!`;\n"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Created hello.js per SPEC.md."
+}

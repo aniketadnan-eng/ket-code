@@ -1,0 +1,1 @@
+exports.tagB = (s) => "[" + s + "]";

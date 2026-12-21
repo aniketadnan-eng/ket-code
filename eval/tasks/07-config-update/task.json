@@ -1,0 +1,42 @@
+{
+  "prompt": "Update timeout in config.json from 5000 to 10000.",
+  "check": {
+    "type": "fileContains",
+    "file": "config.json",
+    "all": [
+      "10000"
+    ],
+    "none": [
+      "5000"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "config.json"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "config.json",
+            "old_string": "5000",
+            "new_string": "10000"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Updated timeout to 10000 in config.json."
+}

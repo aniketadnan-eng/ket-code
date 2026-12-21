@@ -173,7 +173,13 @@ describe("Claude commands, plugin skills, hooks and agents in runTurn", () => {
         sessionId: "plug-1",
         dataDir,
         ctx: { dataDir },
-        settings: { projects: { current: ws }, plugins: { disabled: [] } },
+        settings: {
+          projects: { current: ws },
+          plugins: {
+            disabled: [],
+            allow: { demo: { hooks: ["node -e \"process.stdout.write('HOOKCTX')\""] } },
+          },
+        },
         homeDir: ws,
         callModel: async (params) => {
           calls.push(params);

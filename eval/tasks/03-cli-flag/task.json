@@ -1,0 +1,37 @@
+{
+  "prompt": "Add a --upper flag to cli.js that prints the first non-flag arg in uppercase.",
+  "check": {
+    "type": "cmd",
+    "command": "node cli.js --upper hello",
+    "includes": "HELLO"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "cli.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "cli.js",
+            "old_string": "console.log(args[0] || \"\");",
+            "new_string": "const upper = args.includes(\"--upper\");\nconst word = args.find((a) => a !== \"--upper\") || \"\";\nconsole.log(upper ? word.toUpperCase() : word);"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Added --upper support to cli.js."
+}

@@ -4,6 +4,12 @@ const http = require("node:http");
 const https = require("node:https");
 const { isQuestionEcho } = require("../webconsult.cjs");
 const { isLocalModelEntry: isLocalEntry } = require("../local-model.cjs");
+const {
+  callCloudWithRetry,
+  checkToolCallArgs,
+  classifyCloudError,
+  defaultCloudHealth,
+} = require("./cloud-reliability.cjs");
 
 /**
  * Live Production Adapters for KetCode Engine v2.
@@ -141,9 +147,10 @@ async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeout
   return null;
 }
 
-function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null, allowCloudImages = false } = {}) {
+function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, sessionId = "default", signal, onEvent = null, allowCloudImages = false, cloudHealth = null, retryDelays = null, sleep = null } = {}) {
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
+  const health = cloudHealth || defaultCloudHealth;
   let checkpointTaken = false;
   let lastCheckpointId = null;
 
@@ -315,39 +322,110 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       };
 
       try {
-        const entrySystem = isLocalEntry(entry) ? String(systemPrompt || "") : cloudSystemPrompt;
+        const isLocal = isLocalEntry(entry);
+        const entrySystem = isLocal ? String(systemPrompt || "") : cloudSystemPrompt;
         const entryMessages = entrySystem
           ? [{ role: "system", text: entrySystem }, ...baseMessages]
           : baseMessages;
-        const res = await providers.completeWithFallback(
-          {
-            url: entry.url,
-            protocol: entry.protocol || "openai",
-            model: entry.model,
-            apiKey: entry.apiKey || "",
-            messages: entryMessages,
-            system: entrySystem,
-            tools: toolDefs,
-            maxTokens,
-            sampling: { reasoning_effort: reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" } },
-          },
-          (ev) => {
-            if (ev?.error) streamError = String(ev.error);
-            const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
-            if (delta) {
-              attemptStreamed += delta;
-              if (typeof onTextDelta === "function") onTextDelta(delta);
-            }
-          },
-          { signal: sig, timeoutMs: timeoutMs ?? 90000, maxRetries: 0 }
-        );
+
+        const invokeOnce = (msgs, streamCb) =>
+          providers.completeWithFallback(
+            {
+              url: entry.url,
+              protocol: entry.protocol || "openai",
+              model: entry.model,
+              apiKey: entry.apiKey || "",
+              messages: msgs,
+              system: entrySystem,
+              tools: toolDefs,
+              maxTokens,
+              sampling: { reasoning_effort: reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" } },
+            },
+            streamCb,
+            { signal: sig, timeoutMs: timeoutMs ?? 90000, maxRetries: 0 }
+          );
+
+        const streamCb = (ev) => {
+          if (ev?.error) streamError = String(ev.error);
+          const delta = ev?.token ?? ev?.delta ?? ev?.text ?? "";
+          if (delta) {
+            attemptStreamed += delta;
+            if (typeof onTextDelta === "function") onTextDelta(delta);
+          }
+        };
+
+        let res;
+        if (isLocal || nextEntry) {
+          res = await invokeOnce(entryMessages, streamCb);
+        } else {
+          const retryOpts = { signal: sig };
+          if (Array.isArray(retryDelays)) retryOpts.delays = retryDelays;
+          if (typeof sleep === "function") retryOpts.sleep = sleep;
+          const wrapped = await callCloudWithRetry(
+            () => {
+              attemptStreamed = "";
+              streamError = "";
+              return invokeOnce(entryMessages, streamCb);
+            },
+            retryOpts
+          );
+          if (wrapped.error && !wrapped.result) {
+            throw wrapped.error;
+          }
+          res = wrapped.result;
+        }
 
         const rawText = String(res?.text || res?.content || res?.reply || res?.message?.content || attemptStreamed || "");
         // Treat a bare "keepalive" (or empty) reply as no content so the engine can fall back.
-        const text = /^\s*keepalive\s*$/i.test(rawText) ? "" : rawText;
-        const toolCalls = (Array.isArray(res?.toolCalls) ? res.toolCalls : [])
+        let text = /^\s*keepalive\s*$/i.test(rawText) ? "" : rawText;
+        let toolCalls = (Array.isArray(res?.toolCalls) ? res.toolCalls : [])
           .map(normalizeToolCall)
           .filter(Boolean);
+
+        // One repair retry if a cloud/local model returned malformed JSON tool-call arguments.
+        const argsCheck = checkToolCallArgs(toolCalls);
+        if (!argsCheck.valid && !sig?.aborted) {
+          const badNames = argsCheck.malformed.map((m) => m.name).join(", ");
+          const repairMessages = [
+            ...entryMessages,
+            {
+              role: "user",
+              text: `Your previous tool call for (${badNames}) had malformed JSON arguments. Re-emit the tool call with a single valid JSON object for its arguments.`,
+            },
+          ];
+          try {
+            const repairedRes = await invokeOnce(repairMessages, () => {});
+            const repairedCalls = (Array.isArray(repairedRes?.toolCalls) ? repairedRes.toolCalls : [])
+              .map(normalizeToolCall)
+              .filter(Boolean);
+            const repairedCheck = checkToolCallArgs(repairedCalls);
+            if (repairedCheck.valid && repairedCalls.length > 0) {
+              toolCalls = repairedCalls;
+              const repairedText = String(repairedRes?.text || repairedRes?.content || repairedRes?.reply || "").trim();
+              if (repairedText && !/^\s*keepalive\s*$/i.test(repairedText)) text = repairedText;
+              res = repairedRes;
+            } else if (!text.trim()) {
+              lastErr = `Malformed JSON arguments for tool call(s): ${badNames}`;
+              if (!isLocal) health.recordFailure(lastErr);
+              attempts.push(
+                makeAttempt({
+                  ok: false,
+                  returned_model: String(repairedRes?.model || res?.model || "").trim() || null,
+                  finish_reason: repairedRes?.finishReason ?? res?.finishReason ?? null,
+                  http_status: repairedRes?.status ?? res?.status ?? null,
+                  usage: repairedRes?.usage ?? res?.usage ?? null,
+                  duration_ms: Date.now() - attemptStarted,
+                  error: lastErr,
+                })
+              );
+              pushFallback(lastErr);
+              continue;
+            }
+          } catch (repairErr) {
+            if (repairErr?.aborted || repairErr?.name === "AbortError" || sig?.aborted) throw repairErr;
+          }
+        }
+
         const errDetail = res?.error || streamError;
         const responseModel = String(res?.model || res?.raw?.model || "").trim() || null;
         const httpStatus = res?.status ?? res?.httpStatus ?? null;
@@ -356,6 +434,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
 
         if (!text.trim() && toolCalls.length === 0) {
           lastErr = errDetail || "Model returned an empty response.";
+          if (!isLocal) health.recordFailure(lastErr);
           attempts.push(
             makeAttempt({
               ok: false,
@@ -372,8 +451,10 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         }
         if (res?.error && !text.trim()) {
           lastErr = res.error;
+          if (!isLocal) health.recordFailure(lastErr);
           continue;
         }
+        if (!isLocal) health.recordSuccess();
         const emitEvent =
           typeof callEvent === "function" ? callEvent : typeof onEvent === "function" ? onEvent : null;
         if (emitEvent) {
@@ -413,6 +494,10 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         if (require("../compaction.cjs").isContextLengthError(err)) throw err;
         lastErr = err?.message || String(err);
         const status = err?.status ?? null;
+        const cls = classifyCloudError(err);
+        if (!isLocalEntry(entry) && (cls.retryable || cls.kind === "auth" || !status)) {
+          health.recordFailure(lastErr);
+        }
         attempts.push(
           makeAttempt({
             ok: false,

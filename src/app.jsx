@@ -1182,7 +1182,10 @@ function Message({ msg, i, streaming = false, startedAt = 0, onRetry, approvals,
   if (!hasContent) return null;
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
   const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
-  const modelTooltip = msg.tier && typeof msg.tier === "object" && msg.tier.model ? String(msg.tier.model) : undefined;
+  const tierObj = msg.tier && typeof msg.tier === "object" ? msg.tier : null;
+  const responseModel = String(msg.responseModel || tierObj?.responseModel || tierObj?.model || "").trim();
+  const tierLabel = tierObj?.label ? String(tierObj.label) : typeof msg.tier === "string" ? msg.tier : "";
+  const modelTooltip = responseModel || tierLabel || undefined;
   return (
     <div className="bot a" title={modelTooltip}>
       {(msg.media ?? []).length ? (
@@ -1208,6 +1211,8 @@ function Message({ msg, i, streaming = false, startedAt = 0, onRetry, approvals,
           steps={steps}
           live={Boolean(streaming)}
           startedAt={startedAt}
+          responseModel={responseModel}
+          tierLabel={tierLabel}
           renderText={(t) => <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(t) }} />}
         />
       ) : null}

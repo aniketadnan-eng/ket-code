@@ -1,0 +1,37 @@
+{
+  "prompt": "Add isPalindrome(str) to util.js ignoring case.",
+  "check": {
+    "type": "cmd",
+    "command": "node -e \"const {isPalindrome}=require('./util'); if(!isPalindrome('Racecar')||isPalindrome('abc')) process.exit(1); console.log('OK');\"",
+    "includes": "OK"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "util.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "util.js",
+            "old_string": "module.exports = {};",
+            "new_string": "exports.isPalindrome = (s) => { const c = String(s).toLowerCase(); return c === c.split(\"\").reverse().join(\"\"); };"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Added isPalindrome to util.js."
+}

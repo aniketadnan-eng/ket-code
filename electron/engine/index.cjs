@@ -12,6 +12,14 @@ const { runSubagents } = require("./subagent.cjs");
 const { runTwoModelTurn, verifyWithCloud } = require("./orchestrator.cjs");
 const { tierForEntry, isLocalEntry, supportsVision } = require("./adapters.cjs");
 const {
+  normalizeStrategy,
+  resolveLocalToolNames,
+  LOCAL_SKILLS_CATALOG_CHARS,
+  LOCAL_SKILLS_MAX_COUNT,
+  pickWorker,
+} = require("./strategy.cjs");
+const { defaultCloudHealth } = require("./cloud-reliability.cjs");
+const {
   roleEntryOf,
   runLocalSerial,
   runPlanner,
@@ -218,6 +226,10 @@ async function runTurn(opts = {}) {
   }
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
+  const rawStrategy = opts.strategy ?? s?.pipeline?.strategy;
+  const strategy = rawStrategy ? normalizeStrategy(rawStrategy, "local-first") : "local-first";
+  const cloudHealth = opts.cloudHealth || defaultCloudHealth;
+  const localTools = resolveLocalToolNames(s);
   const subagentCap = Math.max(1, Math.min(4, Math.floor(Number(s?.pipeline?.subagents?.max)) || 4));
   const maxSteps = Math.max(1, Math.min(100, Number(s?.pipeline?.maxSteps) || MAX_STEPS));
   const projectDir = s?.projects?.current || ctx?.projectDir || process.cwd();
@@ -293,8 +305,10 @@ async function runTurn(opts = {}) {
   let pluginState = { plugins: [], commands: new Map(), skills: new Map() };
   try {
     const disabled = Array.isArray(s?.plugins?.disabled) ? s.plugins.disabled : [];
+    const allow = s?.plugins?.allow && typeof s.plugins.allow === "object" ? s.plugins.allow : {};
+    const skillCap = Number(s?.plugins?.skillCap) > 0 ? Number(s.plugins.skillCap) : 30;
     const pluginsDir = opts.pluginsDir || (dataDir ? path.join(String(dataDir), "plugins") : "");
-    if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled });
+    if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled, allow, skillCap });
   } catch { /* plugins are optional */ }
   const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
   let pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
@@ -330,6 +344,7 @@ async function runTurn(opts = {}) {
       pluginAgents.slice(0, 20).map((a) => `${a.name}: ${a.description || ""}`).join("\n")
     : "";
   const skillsCatalog = buildSkillCatalog(skills) + commandsCatalog + agentsCatalog;
+  const localSkillsCatalog = buildSkillCatalog(skills.slice(0, LOCAL_SKILLS_MAX_COUNT)).slice(0, LOCAL_SKILLS_CATALOG_CHARS);
   const skillMap = new Map(skills.map((sk) => [String(sk.name).toLowerCase(), sk]));
 
   // Skills: /skillname forces a skill; otherwise router pre-match picks up to 2.
@@ -431,10 +446,17 @@ async function runTurn(opts = {}) {
   let history = require("./memory.cjs").withSummary(rawHistory, convSummary);
 
   const lastAssistant = [...history].reverse().find((h) => h && h.role === "assistant" && String(h.text ?? h.content ?? "").trim());
+  const hasAttachments = (Array.isArray(images) && images.length > 0) || (Array.isArray(opts.files) && opts.files.length > 0);
+  const hasHistoryWithTools = Array.isArray(rawHistory) && rawHistory.some((m) => m && (m.role === "tool" || (Array.isArray(m.toolCalls) && m.toolCalls.length > 0) || (Array.isArray(m.toolHistory) && m.toolHistory.length > 0)));
+  const lastRawAssistant = [...(Array.isArray(rawHistory) ? rawHistory : [])].reverse().find((m) => m && m.role === "assistant");
+  const lastAssistantEndedWithToolCall = Boolean(lastRawAssistant && Array.isArray(lastRawAssistant.toolCalls) && lastRawAssistant.toolCalls.length > 0);
   const route = await classifyIntent({
     userText: effectiveUserText,
     hasHistory: history.length > 0 || selectedSkills.length > 0,
     lastAssistantText: lastAssistant ? String(lastAssistant.text ?? lastAssistant.content ?? "") : "",
+    hasAttachments,
+    hasHistoryWithTools,
+    lastAssistantEndedWithToolCall,
     callLocal: allowLocal ? localHelper : null,
     onEvent: emit,
   });
@@ -748,6 +770,8 @@ async function runTurn(opts = {}) {
     // Local models get smaller tool results (spilled to disk above the cap) for faster prompts.
     readCharBudget: localWorker ? LOCAL_READ_CHAR_BUDGET : null,
     persistThreshold: localWorker ? LOCAL_PERSIST_RESULT_THRESHOLD : null,
+    postEditSyntaxCheck: true,
+    postEditTsc: Boolean(s?.agent?.postEditCheck),
     preToolHook,
     postToolHook,
   });
@@ -835,6 +859,8 @@ async function runTurn(opts = {}) {
     if (activeTier === "cloud" && allowLocal && typeof callLocal === "function") {
       activeTier = "local";
       fallbackFrom = "cloud";
+      const partialHistory = Array.isArray(err?.toolHistory) ? err.toolHistory : [];
+      const partialResults = Array.isArray(err?.toolResults) ? err.toolResults : [];
       logEvent({ kind: "fallback", from: "cloud", to: "local", reason: String(err?.message || "error") });
       newLog("fallback", { fallbackFrom: "cloud", from: "cloud", to: "local", reason: String(err?.message || "error") });
       emit({
@@ -844,7 +870,7 @@ async function runTurn(opts = {}) {
       });
       tier1 = await runCoreLoop({
         userText: effectiveUserText,
-        history,
+        history: partialHistory.length ? [...(Array.isArray(history) ? history : []), ...partialHistory] : history,
         mode,
         projectDir,
         fullAccess,
@@ -854,17 +880,22 @@ async function runTurn(opts = {}) {
         signal,
         images,
         maxTokens: effectiveMaxTokens,
-      reasoningEffort,
+        reasoningEffort,
         contextTokens: promptContextTokens,
-      maxSteps,
-        skillsCatalog,
+        maxSteps,
+        skillsCatalog: localSkillsCatalog,
+        skillsCatalogCap: LOCAL_SKILLS_CATALOG_CHARS,
         skillBodies,
         profileBlock,
         eventLog,
-        extraTools: extraToolDefs,
+        extraTools: [],
+        toolAllowlist: localTools,
         homeDir,
         weakModel,
       });
+      if (partialResults.length) {
+        tier1 = { ...tier1, toolResults: [...partialResults, ...(tier1.toolResults || [])], toolHistory: [...partialHistory, ...(tier1.toolHistory || [])] };
+      }
     } else {
       throw err;
     }
@@ -919,7 +950,7 @@ async function runTurn(opts = {}) {
       ? promptBudgetTokens(localEntry, opts.localContextTokens ?? contextTokensFor(localEntry))
       : promptContextTokens;
     const localLoopCall = serialLocalCall;
-    const runLoop = (callFn, { contextTokensIn = promptContextTokens, historyOverride, userTextOverride } = {}) =>
+    const runLoop = (callFn, { contextTokensIn = promptContextTokens, historyOverride, userTextOverride, localLean = false } = {}) =>
       runCoreLoop({
         userText: userTextOverride ?? effectiveUserText,
         history: historyOverride ?? history,
@@ -932,28 +963,28 @@ async function runTurn(opts = {}) {
         signal,
         images,
         maxTokens: effectiveMaxTokens,
-      reasoningEffort,
+        reasoningEffort,
         contextTokens: contextTokensIn,
         maxSteps,
-        skillsCatalog,
+        skillsCatalog: localLean ? localSkillsCatalog : skillsCatalog,
+        skillsCatalogCap: localLean ? LOCAL_SKILLS_CATALOG_CHARS : 4000,
         skillBodies,
         profileBlock,
         summarizeOlder: summarizeWithLocal,
         eventLog,
-        extraTools: extraToolDefs,
+        extraTools: localLean ? [] : extraToolDefs,
+        toolAllowlist: localLean ? localTools : null,
         homeDir,
         weakModel,
       });
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
 
-    // Two-model orchestration: the ALWAYS-ON cloud model plans + splits the work,
-    // local Qwen4 codes its half, the cloud itself does the other half, and the
-    // cloud TAKES OVER any subtask the local model stalls on or exceeds its budget.
-    // Only activates when a cloud planner AND a local coder are both present for a task.
+    // Two-model orchestration only activates in legacy `local-first` strategy.
     const localCoderAvailable = Boolean(localCoreCall) || (coderEntry && isLocalEntry(coderEntry));
     const twoModelOrchestrate =
       useTiers &&
+      strategy === "local-first" &&
       plannerCall &&
       localCoderAvailable &&
       route.intent === "task" &&
@@ -1015,30 +1046,38 @@ async function runTurn(opts = {}) {
       }
     }
 
-    // 2) Pick the caller: respect explicit user override (/coder, "use coder", "don't touch qwen", /local, "use qwen"),
-    //    else Coder is the main worker for every turn.
-    // (override was parsed from the user's message at the top of the turn)
-    // Coder is the main worker for every turn. Chat / Local / Planner are buffers
-    // (fallback and helpers), so plain questions also go to the Coder role when it is set.
-    // Default: prefer the configured cloud Coder/Chat worker. Local Qwen is used only when no
-    // cloud worker is set, or when the user forces it (/local, "use qwen"), or as fallback.
-    const wantedEntry = override.force === "coder"
-      ? (coderEntry || chatEntry || entries?.[0])
-      : override.force === "local"
-        ? (localEntry || chatEntry || entries?.[0])
-        : (coderEntry || chatEntry || localEntry || entries?.[0]);
-    const pickedLocal = override.force === "coder"
-      ? false
-      : override.force === "local"
-        ? true
-        : Boolean(wantedEntry && isLocalEntry(wantedEntry));
-    const primaryFn = override.force === "coder"
-      ? (coderCall || chatCall)
-      : override.force === "local"
-        ? (localLoopCall || chatCall)
-        : (pickedLocal
-            ? (localLoopCall || coderCall || chatCall)
-            : (coderEntry || hasTools ? coderCall : chatCall));
+    // 2) Hybrid strategy selection (auto / cloud-first / local-first) with circuit breaker.
+    const cloudCandidateEntry = [coderEntry, chatEntry, ...(Array.isArray(entries) ? entries : [])].find((e) => e && !isLocalEntry(e)) || null;
+    const cloudReady = Boolean(cloudCandidateEntry || ((coderEntry || chatEntry) && !isLocalEntry(coderEntry || chatEntry)));
+    const localReady = Boolean(localLoopCall || (localEntry && isLocalEntry(localEntry)));
+    const cloudHealthy = !cloudHealth.isOpen();
+    const decision = pickWorker({
+      strategy,
+      intent: route.intent,
+      uncertain: Boolean(route.uncertain),
+      hasTools,
+      hasAttachments,
+      hasHistoryWithTools,
+      lastAssistantEndedWithToolCall,
+      force: override.force,
+      cloudReady,
+      localReady,
+      cloudHealthy,
+    });
+    if (decision.reason === "cloud-unavailable-circuit-open") {
+      emit({ stage: "Cloud unavailable, using Local", note: "Cloud circuit breaker open — using Local" });
+    }
+    const wantedEntry = decision.worker === "cloud"
+      ? (coderEntry && !isLocalEntry(coderEntry) ? coderEntry : chatEntry && !isLocalEntry(chatEntry) ? chatEntry : cloudCandidateEntry || entries?.[0])
+      : (localEntry || chatEntry || entries?.[0]);
+    const pickedLocal = decision.worker === "local";
+    const primaryFn = pickedLocal
+      ? (localLoopCall || coderCall || chatCall)
+      : (coderEntry && !isLocalEntry(coderEntry)
+          ? coderCall
+          : chatEntry && !isLocalEntry(chatEntry)
+            ? chatCall
+            : callModel || chatCall);
     workerCall = primaryFn || callModel;
     const visionEntry = localEntry && supportsVision(localEntry) ? localEntry : null;
 
@@ -1047,21 +1086,39 @@ async function runTurn(opts = {}) {
       activeTier = "local";
       emit({ tier: "local", model: localEntry?.model || modelLabel, role: "local" });
       try {
-        tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+        tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget, localLean: true });
       } catch (err) {
         if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
-        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+        tier1 = {
+          ok: false,
+          text: "",
+          toolResults: Array.isArray(err?.toolResults) ? err.toolResults : [],
+          toolHistory: Array.isArray(err?.toolHistory) ? err.toolHistory : [],
+          error: String(err?.message || err),
+        };
       }
     } else if (!pickedLocal) {
       activeTier = "cloud";
-      const roleTier = coderEntry || hasTools ? "coder" : "chat";
-      emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier });
+      const roleTier = decision.role === "chat" ? "chat" : "coder";
+      emit({ tier: roleTier, model: wantedEntry?.model || modelLabel, role: roleTier, routeReason: decision.reason });
       const cloudPrimary = firstReplyTimeout(primaryFn, 90000);
       try {
         tier1 = await runLoop(cloudPrimary);
+        if (emptyResult(tier1) || Boolean(tier1?.error)) {
+          cloudHealth.recordFailure(tier1?.error || "cloud returned empty");
+        } else {
+          cloudHealth.recordSuccess();
+        }
       } catch (err) {
         if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
-        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+        cloudHealth.recordFailure(String(err?.message || err));
+        tier1 = {
+          ok: false,
+          text: "",
+          toolResults: Array.isArray(err?.toolResults) ? err.toolResults : [],
+          toolHistory: Array.isArray(err?.toolHistory) ? err.toolHistory : [],
+          error: String(err?.message || err),
+        };
       }
       // Quiet takeover: when cloud fails, times out, returns nothing, or errors on a malformed
       // tool call, let the local core model (Qwen4) continue instead of dying mid-turn —
@@ -1071,11 +1128,20 @@ async function runTurn(opts = {}) {
         activeTier = "local";
         fallbackFrom = roleTier;
         const reason = String(tier1?.error || "cloud returned nothing").slice(0, 200);
+        const partialHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
+        const partialResults = Array.isArray(tier1?.toolResults) ? tier1.toolResults : [];
         logEvent({ kind: "fallback", from: roleTier, to: "local", reason });
         newLog("fallback", { fallbackFrom: roleTier, from: roleTier, to: "local", reason });
         emit({ tier: "local", fallbackFrom: roleTier, stage: `Cloud failed (${reason}); local core is taking over` });
         try {
-          tier1 = await runLoop(localLoopCall, { contextTokensIn: localContextBudget });
+          const fallbackRes = await runLoop(localLoopCall, {
+            contextTokensIn: localContextBudget,
+            historyOverride: partialHistory.length ? [...(Array.isArray(history) ? history : []), ...partialHistory] : undefined,
+            localLean: true,
+          });
+          tier1 = partialResults.length
+            ? { ...fallbackRes, toolResults: [...partialResults, ...(fallbackRes?.toolResults || [])], toolHistory: [...partialHistory, ...(fallbackRes?.toolHistory || [])] }
+            : fallbackRes;
         } catch (err) {
           if (err?.aborted || signal?.aborted) throw err;
           if (emptyResult(tier1)) throw err;
@@ -1084,12 +1150,18 @@ async function runTurn(opts = {}) {
     } else {
       // The chosen model is the local model itself: run it (one local call at a time).
       activeTier = "local";
-      emit({ tier: "local", model: wantedEntry?.model || modelLabel, role: "local" });
+      emit({ tier: "local", model: wantedEntry?.model || modelLabel, role: "local", routeReason: decision.reason });
       try {
-        tier1 = await runLoop(localLoopCall || primaryFn, { contextTokensIn: localContextBudget });
+        tier1 = await runLoop(localLoopCall || primaryFn, { contextTokensIn: localContextBudget, localLean: true });
       } catch (err) {
         if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
-        tier1 = { ok: false, text: "", toolResults: [], toolHistory: [], error: String(err?.message || err) };
+        tier1 = {
+          ok: false,
+          text: "",
+          toolResults: Array.isArray(err?.toolResults) ? err.toolResults : [],
+          toolHistory: Array.isArray(err?.toolHistory) ? err.toolHistory : [],
+          error: String(err?.message || err),
+        };
       }
       // Local returned nothing: try a cloud model, never repeat tools it already ran.
       // Pick a real cloud caller (the Chat role can itself be the local model).
@@ -1099,7 +1171,7 @@ async function runTurn(opts = {}) {
         : typeof callModel === "function" && !isLocalEntry(entries?.[0])
           ? callModel
           : null;
-      if (!signal?.aborted && emptyResult(tier1) && typeof cloudFallbackFn === "function") {
+      if (!signal?.aborted && emptyResult(tier1) && typeof cloudFallbackFn === "function" && decision.fallback === "cloud") {
         const localToolHistory = Array.isArray(tier1?.toolHistory) ? tier1.toolHistory : [];
         const ranTools = localToolHistory.length > 0;
         activeTier = "cloud";

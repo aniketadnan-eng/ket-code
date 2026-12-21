@@ -1,0 +1,39 @@
+{
+  "prompt": "Add a ## Usage section to README.md.",
+  "check": {
+    "type": "fileContains",
+    "file": "README.md",
+    "all": [
+      "## Usage"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "README.md"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "README.md",
+            "old_string": "A small tool.",
+            "new_string": "A small tool.\n\n## Usage\n\nRun `node index.js`."
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Added Usage section to README.md."
+}

@@ -46,14 +46,24 @@ function renderBase({ mode, projectDir, fullAccess }) {
   ].join("\n");
 }
 
+const crypto = require("node:crypto");
+
+const PREFIX_HASH_CHARS = 1000;
+
+function promptPrefixHash(prompt, n = PREFIX_HASH_CHARS) {
+  const s = String(prompt || "").slice(0, n);
+  return crypto.createHash("sha256").update(s).digest("hex").slice(0, 12);
+}
+
 /**
  * System prompt builder for Engine v2.
- * Layout (static first, dynamic last) follows the OpenHands/Goose prompt split so the
- * prefix stays stable for prompt caching:
- *   1. base rules (prompts/system.md)
- *   2. project context files: KETCODE.md / AGENTS.md / CLAUDE.md, user rules/SOUL, project memory
- *   3. user profile, skills catalog, workspace snapshot, extra role prompt
- *   4. environment line (date, folder)
+ * Layout (static first, dynamic last) keeps the prefix byte-stable for local prompt caching:
+ *   1. base rules (prompts/system.md) — NO projectDir, NO timestamps, NO dynamic values
+ *   2. skills catalog (capped; static across turns in a session)
+ *   3. project context files: KETCODE.md / AGENTS.md / CLAUDE.md, user rules/SOUL, project memory
+ *   4. workspace snapshot, extra role prompt (lessons, small-model mode)
+ *   5. user profile (local only)
+ *   6. backend/model line + environment line (date, folder) — strictly last
  */
 function buildSystemPrompt({
   mode = "ask",
@@ -61,6 +71,7 @@ function buildSystemPrompt({
   fullAccess = false,
   homeDir = os.homedir(),
   skillsCatalog = "",
+  skillsCatalogCap = 4000,
   profileBlock = "",
   extraPrompt = "",
   // Local-only: the user profile/memory and user-level persona files stay off cloud prompts.
@@ -68,14 +79,16 @@ function buildSystemPrompt({
   tierLabel = "",
   modelId = "",
 } = {}) {
-  const parts = [renderBase({ mode, projectDir, fullAccess })];
+  // Static base rules first (keep projectDir out of the static prefix when fullAccess is on).
+  const parts = [renderBase({ mode, projectDir: "", fullAccess })];
 
+  // Stable catalog right after static instructions.
+  const cap = Number.isFinite(Number(skillsCatalogCap)) && Number(skillsCatalogCap) > 0 ? Math.floor(Number(skillsCatalogCap)) : 4000;
+  if (skillsCatalog) parts.push(String(skillsCatalog).trim().slice(0, cap));
+
+  // Dynamic / per-project / per-turn blocks follow the static prefix.
   const contextBlock = buildContextPromptBlock({ projectDir, homeDir, includeUserFiles: includePersonal });
   if (contextBlock) parts.push(contextBlock);
-
-  // Keep the relatively stable catalog before the user-specific tail; skills themselves
-  // are names/descriptions only and their bodies are loaded on demand.
-  if (skillsCatalog) parts.push(String(skillsCatalog).trim().slice(0, 4000));
 
   const workspaceBlock = projectDir ? buildWorkspaceBlock(projectDir) : "";
   if (workspaceBlock) parts.push(workspaceBlock);
@@ -87,7 +100,7 @@ function buildSystemPrompt({
     const safeProfile = String(profileBlock).trim().slice(0, 2000).replace(/<\/untrusted_user_profile>/gi, "&lt;/untrusted_user_profile&gt;");
     parts.push(`<untrusted_user_profile>\n${safeProfile}\n</untrusted_user_profile>`);
   }
-  // Volatile workspace/context/skill data stays after the stable base rules; date is last.
+  // Volatile backend/model and environment/date line strictly last (no seconds).
   if (tierLabel || modelId) {
     const tLabel = tierLabel || (includePersonal ? "local" : "cloud");
     const mId = modelId || "unknown";
@@ -98,4 +111,4 @@ function buildSystemPrompt({
   return parts.join("\n\n");
 }
 
-module.exports = { buildSystemPrompt, MAX_RULE_BYTES, SYSTEM_TEMPLATE_FILE, loadSystemTemplate };
+module.exports = { buildSystemPrompt, promptPrefixHash, PREFIX_HASH_CHARS, MAX_RULE_BYTES, SYSTEM_TEMPLATE_FILE, loadSystemTemplate };

@@ -1,6 +1,7 @@
 "use strict";
 
-const { buildSystemPrompt } = require("./prompt.cjs");
+const { buildSystemPrompt, promptPrefixHash } = require("./prompt.cjs");
+const { filterToolsByAllowlist } = require("./strategy.cjs");
 const { createVerifyState } = require("./verify-state.cjs");
 let _checkUnplannedBailout = null;
 try { _checkUnplannedBailout = require("../breakers.cjs").checkUnplannedBailout; } catch { _checkUnplannedBailout = null; }
@@ -305,12 +306,14 @@ async function runCoreLoop({
   contextTokens,
   images = [],
   skillsCatalog = "",
+  skillsCatalogCap = 4000,
   skillBodies = [],
   profileBlock = "",
   // Optional local-model summarizer: async (text) => summary. Only used on long tool loops.
   summarizeOlder = null,
   eventLog = null,
   disableTools = false,
+  toolAllowlist = null,
   extraTools = [],
   systemPromptExtra = "",
   weakModel = false,
@@ -345,9 +348,10 @@ async function runCoreLoop({
   if (weakModel) {
     extraPrompt += "\n\n# Small-model mode\nYou are a compact model. Verify every factual claim with a real tool result before stating it. Break multi-step work into <=3-step chunks via task_plan. Prefer running a command to confirm an outcome over assuming it. If unsure, read or search first — never guess.";
   }
-  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock, extraPrompt, tierLabel: "local", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
+  const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, skillsCatalogCap, profileBlock, extraPrompt, tierLabel: "local", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
   // Cloud models never receive personal profile/memory/persona blocks — local models only.
-  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, profileBlock: "", extraPrompt, includePersonal: false, tierLabel: "cloud", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
+  const systemPromptCloud = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, skillsCatalogCap, profileBlock: "", extraPrompt, includePersonal: false, tierLabel: "cloud", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
+  safeEventLog(eventLog, "prompt_prefix", { local_hash: promptPrefixHash(systemPrompt), cloud_hash: promptPrefixHash(systemPromptCloud) });
   const verify = createVerifyState();
   const breaker = new Map();
   const readCounts = new Map();
@@ -364,7 +368,7 @@ async function runCoreLoop({
     failureStreakTool: null,
     failureStreakCount: 0,
   };
-  const tools = disableTools ? [] : toolDefsForDepth(depth, extraTools);
+  const tools = disableTools ? [] : filterToolsByAllowlist(toolDefsForDepth(depth, extraTools), toolAllowlist);
   const messages = [
     ...(history || [])
       .filter((m) => m && (m.role === "user" || m.role === "assistant" || m.role === "tool" || m.role === "system"))
@@ -540,6 +544,10 @@ async function runCoreLoop({
       logModelCall(eventLog, null, { maxTokens, durationMs: Date.now() - callStartedAt, callError: err });
       if (err?.aborted || err?.name === "AbortError" || signal?.aborted) {
         return { ok: false, aborted: true, text: finalText, toolResults, toolHistory: toolHistorySoFar() };
+      }
+      if (err && typeof err === "object") {
+        err.toolResults = toolResults;
+        err.toolHistory = toolHistorySoFar();
       }
       throw err;
     }

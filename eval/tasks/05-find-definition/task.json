@@ -1,0 +1,25 @@
+{
+  "prompt": "Find where MAX_RETRIES is defined and tell me its value (read-only).",
+  "check": {
+    "type": "replyContains",
+    "all": [
+      "cfg.js",
+      "7"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "g1",
+          "name": "grep",
+          "args": {
+            "pattern": "MAX_RETRIES"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "MAX_RETRIES is defined in src/cfg.js with value 7."
+}

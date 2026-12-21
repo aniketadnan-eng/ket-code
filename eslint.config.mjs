@@ -140,7 +140,9 @@ export default [
       "audit/**",
       ".ket/**",
       ".ketcode/**",
-      ".tmp/**"
+      ".tmp/**",
+      "eval/tasks/**",
+      "eval/results/**"
     ]
   },
   {

@@ -172,6 +172,35 @@ function toolHistoryFromTools(tools) {
   return [{ role: "assistant", text: "", toolCalls: calls }, ...results];
 }
 
+function toolHistoryFromProgress(progress) {
+  const list = (Array.isArray(progress) ? progress : []).filter(
+    (p) => p && (typeof p.name === "string" || typeof p.verb === "string")
+  );
+  if (!list.length) return [];
+  const calls = list.map((p, i) => ({
+    id: String(p.id || `prog-${i + 1}`),
+    name: String(p.name || p.verb || "tool"),
+    args: p.target ? { target: String(p.target) } : {},
+  }));
+  const results = list.map((p, i) => {
+    const receipt = {
+      ok: !p.failed,
+      reconstructedFromProgress: true,
+      ...(p.verb ? { verb: String(p.verb) } : {}),
+      ...(p.target ? { target: String(p.target) } : {}),
+      ...(p.detail ? { detail: String(p.detail) } : {}),
+      ...(p.failed ? { failed: true } : {}),
+    };
+    return {
+      role: "tool",
+      name: calls[i].name,
+      toolCallId: calls[i].id,
+      content: JSON.stringify(receipt),
+    };
+  });
+  return [{ role: "assistant", text: "", toolCalls: calls }, ...results];
+}
+
 function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, keepRecent = 30, maxResultChars, maxTurnChars } = {}) {
   const limit = Number.isFinite(keepRecent) && keepRecent > 0 ? Math.floor(keepRecent) : 30;
   const msgs = (Array.isArray(sessionMsgs) ? sessionMsgs : []).slice(-limit);
@@ -196,7 +225,11 @@ function buildHistoryFromSession(sessionMsgs, { includeToolMessages = false, kee
       continue;
     }
     if (m.r !== "b") continue;
-    const raw = Array.isArray(m.toolHistory) && m.toolHistory.length ? m.toolHistory : toolHistoryFromTools(m.tools);
+    const raw = Array.isArray(m.toolHistory) && m.toolHistory.length
+      ? m.toolHistory
+      : (Array.isArray(m.tools) && m.tools.length
+          ? toolHistoryFromTools(m.tools)
+          : toolHistoryFromProgress(m.progress));
     if (raw.length) {
       const caps = {};
       if (maxResultChars != null) caps.maxResultChars = maxResultChars;
@@ -217,5 +250,6 @@ module.exports = {
   truncateToolResultContent,
   normalizeToolHistory,
   toolHistoryFromTools,
+  toolHistoryFromProgress,
   buildHistoryFromSession,
 };

@@ -243,6 +243,31 @@ export function ModelsPage({ models, onModels, toast }) {
           ))}
         </div>
         <div className="setrow" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
+          <div>
+            <div className="lbl">Hybrid strategy</div>
+            <div className="hint2">
+              {(settings.pipeline.strategy || "auto") === "auto"
+                ? "Auto: plain chat on Local, coding and uncertain turns on Cloud (falls back to Local)."
+                : (settings.pipeline.strategy === "cloud-first")
+                  ? "Cloud-first: Cloud handles all turns; Local takes over if Cloud is unavailable."
+                  : "Local-first: Local runs first with Cloud fallback when empty (legacy mode)."}
+            </div>
+          </div>
+          <select
+            aria-label="Hybrid strategy"
+            value={settings.pipeline.strategy || "auto"}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSettings({ ...settings, pipeline: { ...settings.pipeline, strategy: v } });
+              window.ketcode.settings.set({ pipeline: { strategy: v } });
+            }}
+          >
+            <option value="auto">Auto</option>
+            <option value="cloud-first">Cloud-first</option>
+            <option value="local-first">Local-first</option>
+          </select>
+        </div>
+        <div className="setrow">
           <div><div className="lbl">Pipeline rounds</div><div className="hint2">Tool rounds per message (default 3)</div></div>
           <input type="number" min={1} max={10} value={settings.pipeline.rounds} onChange={(e) => setSettings({ ...settings, pipeline: { ...settings.pipeline, rounds: Number(e.target.value) } })} onBlur={(e) => window.ketcode.settings.set({ pipeline: { rounds: Number(e.target.value) } })} />
         </div>

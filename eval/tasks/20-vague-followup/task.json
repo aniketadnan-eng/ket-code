@@ -1,0 +1,67 @@
+{
+  "prompt": "continue",
+  "history": [
+    {
+      "role": "user",
+      "text": "Update status in todo.js to done."
+    },
+    {
+      "role": "assistant",
+      "text": "I will read todo.js first.",
+      "toolCalls": [
+        {
+          "id": "h1",
+          "name": "read_file",
+          "args": {
+            "path": "todo.js"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "h1",
+      "toolName": "read_file",
+      "text": "exports.status = \"pending\";\n"
+    }
+  ],
+  "check": {
+    "type": "fileContains",
+    "file": "todo.js",
+    "all": [
+      "done"
+    ],
+    "none": [
+      "pending"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "todo.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "todo.js",
+            "old_string": "pending",
+            "new_string": "done"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Updated status in todo.js to done."
+}

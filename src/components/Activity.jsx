@@ -69,8 +69,11 @@ function StepRow({ step, active }) {
   );
 }
 
-function StepGroup({ steps, live }) {
+function StepGroup({ steps, live, forceOpen = null }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (forceOpen !== null) setOpen(Boolean(forceOpen));
+  }, [forceOpen]);
   const hasActive = steps.some((s) => s && (s.state === "running" || s.state === "asked"));
   const expanded = live || hasActive || open;
   const summary = groupSummary(steps);
@@ -103,8 +106,17 @@ function StepGroup({ steps, live }) {
  * in the order they happened, and each run of steps folded into one grey summary line after
  * the turn. No cat block.
  */
-export function Activity({ text = "", steps = [], live = false, startedAt = 0, renderText = null }) {
+export function Activity({
+  text = "",
+  steps = [],
+  live = false,
+  startedAt = 0,
+  renderText = null,
+  responseModel = "",
+  tierLabel = "",
+}) {
   const [now, setNow] = useState(() => Date.now());
+  const [showAll, setShowAll] = useState(null);
   useEffect(() => {
     if (!live) return undefined;
     setNow(Date.now());
@@ -112,12 +124,31 @@ export function Activity({ text = "", steps = [], live = false, startedAt = 0, r
     return () => clearInterval(t);
   }, [live]);
   const segs = buildSegments(text, steps);
+  const hasGroups = segs.some((s) => s.type === "steps");
   const secs = live && startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const metaText = [tierLabel, responseModel].filter(Boolean).join(" · ");
+  const showMeta = live || (!live && (hasGroups || metaText));
   return (
     <div className={`act${live ? " is-live" : " is-done"}`} aria-live={live ? "polite" : undefined}>
-      {live ? <div className="act-head">Working for {fmtElapsed(secs)}</div> : null}
+      {showMeta ? (
+        <div className="act-head">
+          <span>{live ? `Working for ${fmtElapsed(secs)}` : ""}</span>
+          <span className="act-head-right">
+            {metaText ? <span className="act-model" title={responseModel || tierLabel}>{metaText}</span> : null}
+            {!live && hasGroups ? (
+              <button
+                type="button"
+                className="act-toggle"
+                onClick={() => setShowAll((prev) => (prev === true ? false : true))}
+              >
+                {showAll ? "Hide work" : "Show work"}
+              </button>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
       {segs.map((seg, i) => {
-        if (seg.type === "steps") return <StepGroup key={`s-${i}`} steps={seg.steps} live={live} />;
+        if (seg.type === "steps") return <StepGroup key={`s-${i}`} steps={seg.steps} live={live} forceOpen={showAll} />;
         if (!String(seg.text || "").trim()) return null;
         if (typeof renderText === "function") return <React.Fragment key={`t-${i}`}>{renderText(seg.text)}</React.Fragment>;
         return <div key={`t-${i}`} className="body md">{seg.text}</div>;

@@ -1,0 +1,43 @@
+{
+  "prompt": "Resolve the conflict markers in notes.txt by keeping \"new version\".",
+  "check": {
+    "type": "fileContains",
+    "file": "notes.txt",
+    "all": [
+      "new version"
+    ],
+    "none": [
+      "<<<<<<<",
+      "old version"
+    ]
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "notes.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "notes.txt",
+            "old_string": "<<<<<<< HEAD\nold version\n=======\nnew version\n>>>>>>> main",
+            "new_string": "new version"
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Resolved conflict in notes.txt keeping new version."
+}

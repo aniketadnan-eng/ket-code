@@ -1,0 +1,79 @@
+{
+  "prompt": "Rename getUserName to fetchUserName across a.js and b.js.",
+  "check": {
+    "type": "cmd",
+    "command": "node b.js",
+    "includes": "Ada"
+  },
+  "mockScript": [
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "a.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "name": "edit_file",
+          "args": {
+            "path": "a.js",
+            "old_string": "getUserName",
+            "new_string": "fetchUserName"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "read_file",
+          "args": {
+            "path": "b.js"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c3",
+          "name": "edit_file",
+          "args": {
+            "path": "b.js",
+            "old_string": "getUserName",
+            "new_string": "fetchUserName",
+            "replace_all": true
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "toolCalls": [
+        {
+          "id": "c4",
+          "name": "edit_file",
+          "args": {
+            "path": "b.js",
+            "old_string": "getUserName",
+            "new_string": "fetchUserName",
+            "replace_all": true
+          }
+        }
+      ]
+    }
+  ],
+  "mockFinalText": "Renamed getUserName to fetchUserName in a.js and b.js."
+}
