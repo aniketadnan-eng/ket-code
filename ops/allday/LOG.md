@@ -76,3 +76,9 @@ Append-only. Times are UTC.
 - `buildHistoryFromSession(..., {includeToolMessages:true})` keeps all 4 (plus user and final assistant) and the next turn's model receives `ALPHA-CONTENT` and `BETA-CONTENT` in tool messages.
 - Added `test/engine/tool-history-next-turn.test.mjs`. An early version of my assertion expected 4 `tool` messages; there are 2 tool receipts + 2 assistant tool-call messages, which is the correct OpenAI-compatible shape.
 - Full suite 164 files / 1508 passed / 1 skipped; eval mock 20/20. Decision: keep (test hardening).
+
+## 03:06 — Cycle 8: plugin edge cases
+- Probed/covered: invalid `plugin.json` (falls back to folder name and still loads skills), skill without frontmatter (folder name, body kept), allowlist naming nothing (0 skills/commands/agents/hooks, `allHooks` still visible for review), hooks OFF by default with no side effect, hook runs only after explicit allow, hanging hook (`timeout_ms: 150`, 10 s command) resolves `ok:false` in well under 2.5 s.
+- One test bug of mine: the hook command used nested double quotes; switched to single quotes with forward-slash paths.
+- Added `test/engine/plugin-adversarial.test.mjs` (5 tests). Full suite 165 files / 1513 passed / 1 skipped; eval mock 20/20.
+- Accepted risk (logged in IDEAS/REPORT): an explicitly enabled hook is a user-trusted shell command and is not sandboxed to the project folder. Default-off + exact-command review is the guard.
