@@ -5,3 +5,4 @@ time,commit,test_files,tests_passed,tests_failed,eval_mock_pass,eval_local_pass,
 2026-12-21T02:40Z,cycle2,160,1494,0,20/20,,,,,,,,"BUG-006 both-down runTurn returns error result; routing-matrix 136 tests"
 2026-12-21T02:46Z,cycle3,160,1495,0,20/20,,,,,,,,"BUG-004 eval tokens now counted from replies"
 2026-12-21T02:50Z,cycle4,161,1498,0,20/20,,,,,,,,"BUG-003 lesson store only accepts fixed guard templates"
+2026-12-21T02:55Z,cycle5,162,1503,0,20/20,,,,,,,,"gateway-adversarial tests only; no product code change"

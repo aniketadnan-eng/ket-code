@@ -54,3 +54,9 @@ Append-only. Times are UTC.
 - Test: `test/engine/learnings-safety.test.mjs` — poisoned file dropped, known lesson kept, `capture` refuses arbitrary text, and a full `runCoreLoop` with a poisoned `.ket/learnings.json` never sees the poison or the lessons block in its system prompt.
 - Verify: focused 13/13 (with prompt-hermes and memory-safety); full suite 161 files / 1498 passed / 1 skipped; eval mock 20/20.
 - Decision: keep. This is a prompt-injection fix, not a path-escape fix; path confinement is unchanged.
+
+## 02:55 — Cycle 5: adversarial gateway and shell regression tests
+- Probed the tool gateway and shell runner with hostile inputs: `..`, absolute paths, Windows drive paths (`C:\Windows\win.ini`), UNC (`\server\share\x`), NUL bytes, unicode/space filenames, junction escape, missing/wrong-type/extra args, unknown tool, huge write (2 MB), `run_command` cwd escape, 1 ms timeout, 4.5 MB output, silent command, edit twice, write over existing file. All behaved correctly: path escapes blocked (including a directory junction), timeouts clamp to 1–600 s, output capped at 4 MB with `outputTruncated`.
+- One wrong expectation in my own new test: I assumed `write_file` could overwrite a file changed on disk. The documented stale-file guard covers both `edit_file` and `write_file`; the test now checks that a stale `write_file` is refused, succeeds after a re-read, and that a never-read existing file can be overwritten. No product code changed.
+- Added `test/engine/gateway-adversarial.test.mjs` (5 tests). Full suite 162 files / 1503 passed / 1 skipped; eval mock 20/20.
+- Decision: keep (test hardening). No bug found in path confinement.
