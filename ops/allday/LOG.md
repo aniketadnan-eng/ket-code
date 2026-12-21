@@ -70,3 +70,9 @@ Append-only. Times are UTC.
   - malformed tool-call JSON `"{bad"` → 2 requests; second request contains the repair instruction; final tool call has parsed args `{path:"a.txt"}`.
 - All behaviours already correct; added `test/engine/adapter-reliability.test.mjs` (4 tests) so they stay locked.
 - Full suite 163 files / 1507 passed / 1 skipped; eval mock 20/20. Decision: keep.
+
+## 03:02 — Cycle 7: stopped turn keeps 2 tool receipts for the next turn
+- Probed: Stop after two `read_file` calls returns `aborted: true` from `runCoreLoop` with both `toolResults` and `toolHistory` (roles: assistant call, tool receipt, assistant call, tool receipt).
+- `buildHistoryFromSession(..., {includeToolMessages:true})` keeps all 4 (plus user and final assistant) and the next turn's model receives `ALPHA-CONTENT` and `BETA-CONTENT` in tool messages.
+- Added `test/engine/tool-history-next-turn.test.mjs`. An early version of my assertion expected 4 `tool` messages; there are 2 tool receipts + 2 assistant tool-call messages, which is the correct OpenAI-compatible shape.
+- Full suite 164 files / 1508 passed / 1 skipped; eval mock 20/20. Decision: keep (test hardening).

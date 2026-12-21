@@ -7,3 +7,4 @@ time,commit,test_files,tests_passed,tests_failed,eval_mock_pass,eval_local_pass,
 2026-12-21T02:50Z,cycle4,161,1498,0,20/20,,,,,,,,"BUG-003 lesson store only accepts fixed guard templates"
 2026-12-21T02:55Z,cycle5,162,1503,0,20/20,,,,,,,,"gateway-adversarial tests only; no product code change"
 2026-12-21T02:58Z,cycle6,163,1507,0,20/20,,,,,,,,"adapter-reliability tests only (429/500/401/repair verified against mock server)"
+2026-12-21T03:02Z,cycle7,164,1508,0,20/20,,,,,,,,"tool-history-next-turn test only; verified queue item 3.1.3"
