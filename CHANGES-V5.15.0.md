@@ -22,5 +22,12 @@ Merge of the Redesign pack with the 5.14.13 project, plus harness hardening.
 - 20-task eval harness (`eval/run.mjs`, `eval/tasks/`, `eval/README.md`) plus docs (`docs/HYBRID.md`, `docs/ECC.md`, `docs/VERIFY-LIVE.md`).
 - Tests: `test/engine/harness-tools.test.mjs`, `test/ui-progress-pipeline.test.mjs`, `test/engine/strategy.test.mjs`, `test/engine/hybrid-routing.test.mjs`, `test/engine/tool-history-persist.test.mjs`, `test/engine/cloud-reliability.test.mjs`, `test/engine/post-edit-check.test.mjs`, `test/engine/prompt-cache.test.mjs`, `test/engine/plugin-allowlist.test.mjs`, `test/engine/eval-harness.test.mjs`, `test/ui-activity-leftovers.test.mjs`.
 
+## Hardening (all-day pass, 2026-12-21)
+- When both workers fail in a hybrid turn, `runTurn` now returns a normal `ok:false` result with the standard retry message instead of throwing (`electron/engine/index.cjs`). Covered by `test/engine/routing-matrix.test.mjs` (136 rows).
+- The lesson store (`electron/learnings.cjs`) now stores and recalls only the seven fixed truth-guard templates. Arbitrary text in `<project>/.ket/learnings.json` can no longer reach the system prompt (`test/engine/learnings-safety.test.mjs`).
+- `critic.cjs` and `frontier.cjs` call `git diff` with ignored stdin/stderr, so a non-git workspace prints no git error text (`test/engine/critic-git.test.mjs`).
+- `eval/run.mjs` now counts prompt and completion tokens from model replies instead of nonexistent usage events (`test/engine/eval-harness.test.mjs`).
+- Added `test/engine/gateway-adversarial.test.mjs`, `test/engine/adapter-reliability.test.mjs`, `test/engine/tool-history-next-turn.test.mjs`, `test/engine/plugin-adversarial.test.mjs`, `test/engine/learnings-loop.test.mjs`, `test/ui-stress.test.mjs`.
+
 ## Removed
 - `LiveThink` orb spinner, the old `ToolTimeline` ("Finished with errors" row), the duplicate `mockups/cat.js`, the task-card spinning ring (now a pulse).

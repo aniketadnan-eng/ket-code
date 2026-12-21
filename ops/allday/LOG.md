@@ -82,3 +82,10 @@ Append-only. Times are UTC.
 - One test bug of mine: the hook command used nested double quotes; switched to single quotes with forward-slash paths.
 - Added `test/engine/plugin-adversarial.test.mjs` (5 tests). Full suite 165 files / 1513 passed / 1 skipped; eval mock 20/20.
 - Accepted risk (logged in IDEAS/REPORT): an explicitly enabled hook is a user-trusted shell command and is not sandboxed to the project folder. Default-off + exact-command review is the guard.
+
+## 03:12 — Live prompt-cache measurement (PolyStrata local)
+- Direct POST to `http://127.0.0.1:8080/v1/chat/completions`, ~4,000-char stable system prompt, 332 prompt tokens:
+  - Cold call: `prompt_ms 892–951`, `cached_tokens 0`, `cache_n 0`, wall ~0.95–1.25 s.
+  - Same prompt again (exact messages): `prompt_ms 27–33`, `cached_tokens 331`, `cache_n 331`, wall ~0.08–0.32 s → ~30× faster prefill.
+  - Same system prompt but a different final user message: `cache_n 0`, `cached_tokens 0`, `prompt_ms ~950`. PolyStrata did not reuse the shared prefix without its `strata_prefix` / `pin` field, and it ignores llama.cpp's `cache_prompt` (it caches with its own checkpoints, `strata_checkpoint`).
+- Consequence: `cache_prompt: true` (sent only to local OpenAI-compatible endpoints) is harmless but does not enable PolyStrata's cache; Ket Code's byte-stable system prompt does not by itself produce cross-turn cache hits on PolyStrata today. Logged in IDEAS: add optional `strata_prefix` pinning when the local server is PolyStrata, only after measuring real eval impact.
