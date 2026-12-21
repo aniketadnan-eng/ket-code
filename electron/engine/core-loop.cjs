@@ -22,7 +22,6 @@ const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
 const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
 const { loadLearnings, capture: captureLearning, lessonForGuard } = require("../learnings.cjs");
 
-/** Turn a truth-guard id into a reusable, plain-language lesson for future runs. */
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';

@@ -9,3 +9,4 @@ time,commit,test_files,tests_passed,tests_failed,eval_mock_pass,eval_local_pass,
 2026-12-21T02:58Z,cycle6,163,1507,0,20/20,,,,,,,,"adapter-reliability tests only (429/500/401/repair verified against mock server)"
 2026-12-21T03:02Z,cycle7,164,1508,0,20/20,,,,,,,,"tool-history-next-turn test only; verified queue item 3.1.3"
 2026-12-21T03:06Z,cycle8,165,1513,0,20/20,,,,,,,,"plugin-adversarial tests only"
+2026-12-21T03:42Z,final,167,1517,0,20/20,60/60,60/60,60/60,4.88,29301,9.43,0,"3 live runs per mode; local avg steps 4.68 tok 17980 sec 9.99; cloud 5.13/30847/9.68; hybrid 4.88/29301/9.43; all 20/20"

@@ -89,3 +89,16 @@ Append-only. Times are UTC.
   - Same prompt again (exact messages): `prompt_ms 27–33`, `cached_tokens 331`, `cache_n 331`, wall ~0.08–0.32 s → ~30× faster prefill.
   - Same system prompt but a different final user message: `cache_n 0`, `cached_tokens 0`, `prompt_ms ~950`. PolyStrata did not reuse the shared prefix without its `strata_prefix` / `pin` field, and it ignores llama.cpp's `cache_prompt` (it caches with its own checkpoints, `strata_checkpoint`).
 - Consequence: `cache_prompt: true` (sent only to local OpenAI-compatible endpoints) is harmless but does not enable PolyStrata's cache; Ket Code's byte-stable system prompt does not by itself produce cross-turn cache hits on PolyStrata today. Logged in IDEAS: add optional `strata_prefix` pinning when the local server is PolyStrata, only after measuring real eval impact.
+
+## 03:16 — Cycle 9: UI stress + lesson loop tests; docs updated
+- Extra tests (no model): `test/ui-stress.test.mjs` (Activity SSR: 500 steps collapsed to a summary, very long unicode/RTL message, failed + running steps) and `test/engine/learnings-loop.test.mjs` (truth-guard fabrication in auto mode stores the fixed lesson in `.ket/learnings.json`; next run prompt contains "Lessons from past runs" + the lesson).
+- Test-authoring mistakes fixed: expected SSR length >1000 for 500 folded steps (actual 474 chars: folding works); lesson test needed `mode: "auto"` because the truth guard only runs outside ask mode.
+- Docs updated: `CHANGES-V5.15.0.md` hardening section, `docs/ARCHITECTURE.md` (both-down result, lesson allowlist, eval token counting). `IDEAS.md` gained 5 deferred items.
+- Fresh-eyes diff review `baseline..HEAD`: product diff is small (index fallback branches, learnings allowlist, critic/frontier stdio, eval token count, comment move); removed one orphan comment in `core-loop.cjs`. No new bug found.
+
+## 03:15–03:41 — Final live eval spread (3 runs per mode, current tree)
+- local: 20/20, 20/20, 20/20 → 60/60. Steps 4.65/4.65/4.75 (avg 4.68), tokens 17,870/17,825/18,246 (avg 17,980), seconds 9.31/9.08/11.58 (avg 9.99), fallbacks 0.
+- cloud: 20/20, 20/20, 20/20 → 60/60. Steps 5.00/5.10/5.30 (avg 5.13), tokens 30,000/30,535/32,007 (avg 30,847), seconds 8.90/10.03/10.12 (avg 9.68), fallbacks 0.
+- hybrid: 20/20, 20/20, 20/20 → 60/60. Steps 5.05/4.80/4.80 (avg 4.88), tokens 30,398/28,796/28,708 (avg 29,301), seconds 9.71/8.30/10.28 (avg 9.43), fallbacks 0.
+- Decision: keep. No regression; baseline local 19/20 did not repeat (all 3 final local runs 20/20). No speed gain claimed (same prompt/model, differences within noise).
+- Wrote `ops/allday/REPORT.md`. 10 hard tasks / same-session lesson growth, persistence fault injection, Electron window flows and Obscura/ECC are listed as not verified or deferred.
