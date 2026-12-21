@@ -1,2 +1,3 @@
 time,commit,test_files,tests_passed,tests_failed,eval_mock_pass,eval_local_pass,eval_cloud_pass,eval_hybrid_pass,avg_steps,avg_tokens,avg_seconds,fallbacks,notes
 2026-12-21T02:27Z,22197a2,158,1356,0,20/20,19/20,20/20,20/20,4.8,0,9.4,0,baseline; local run failed 15-readme-section (model asked a clarifying question); tokens not reported by adapters in eval
+2026-12-21T02:31Z,cycle1,159,1358,0,20/20,,,,,,,,"BUG-001 critic/frontier git diff stdio hardened + test; live local eval running"

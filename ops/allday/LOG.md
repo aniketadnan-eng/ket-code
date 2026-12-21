@@ -21,3 +21,10 @@ Append-only. Times are UTC.
   - hybrid 20/20 (all tasks routed to the cloud worker because the router marks them as tasks/uncertain).
 - Eval rows report `tokens=0` in all live modes: the adapters do not emit `usage` in the event shape the eval listens for. Logged as an open gap (BUG-004 candidate) for the scoreboard's token column.
 - Scope note: this is a single agent session, not a literal 8–10 hour wall-clock run. I will work the queue in priority order, commit each verified change, and keep the log and scoreboard current.
+
+## 02:30 — Cycle 1: critic/frontier git diff safety (BUG-001)
+- Tried: reproduce noisy/failing `git diff` in a non-git temp folder via `critic.reviewEdits` and `frontier.readGitDiff`.
+- Observed in Node 22: no visible noise because stderr was captured, but both files ran `git diff` through `execSync` with default stdio and silently swallowed errors. Hardened both to `execFileSync("git", ["diff","--no-color"], { stdio: ["ignore","pipe","ignore"] })`; exported `getGitDiff` / `readGitDiff` for tests.
+- Test: `test/engine/critic-git.test.mjs` — non-git folder returns empty diff, subprocess prints no `usage: git` or `fatal: not a git repository`; a real temp git repo still returns the diff.
+- Verify: focused 2/2; full suite 159 files / 1358 passed / 1 skipped; eval mock 20/20. Live local eval started (checkpoint below).
+- Decision: keep (commit on this cycle).

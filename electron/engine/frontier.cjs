@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
-const { execSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const { resolveConfinedPath } = require("./tool-gateway.cjs");
 const { tryParseJson } = require("./parse.cjs");
 
@@ -40,11 +40,12 @@ function raceAbort(promise, signal) {
 
 function readGitDiff(projectDir) {
   try {
-    const diff = execSync("git diff --no-color", {
+    const diff = execFileSync("git", ["diff", "--no-color"], {
       cwd: projectDir,
       encoding: "utf8",
       timeout: 5000,
       windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
     });
     return String(diff || "").slice(0, MAX_DIFF_CHARS);
   } catch {
@@ -185,4 +186,4 @@ async function consultFrontier({
   }
 }
 
-module.exports = { consultFrontier, ALLOWED_SERVICES, bundleFiles };
+module.exports = { consultFrontier, ALLOWED_SERVICES, bundleFiles, readGitDiff };

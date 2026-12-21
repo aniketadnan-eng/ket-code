@@ -1,6 +1,6 @@
 "use strict";
 
-const { execSync, execFileSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const JS_EXT_RE = /\.(js|cjs|mjs)$/i;
@@ -8,11 +8,12 @@ const JS_EXT_RE = /\.(js|cjs|mjs)$/i;
 function getGitDiff(projectDir) {
   try {
     return String(
-      execSync("git diff --no-color", {
+      execFileSync("git", ["diff", "--no-color"], {
         cwd: projectDir,
         encoding: "utf8",
         timeout: 5000,
         windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
       }) || ""
     );
   } catch {
@@ -84,4 +85,4 @@ async function reviewEdits({
   };
 }
 
-module.exports = { reviewEdits, checkJsSyntax };
+module.exports = { reviewEdits, checkJsSyntax, getGitDiff };
