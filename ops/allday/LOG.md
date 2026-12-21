@@ -28,3 +28,15 @@ Append-only. Times are UTC.
 - Test: `test/engine/critic-git.test.mjs` — non-git folder returns empty diff, subprocess prints no `usage: git` or `fatal: not a git repository`; a real temp git repo still returns the diff.
 - Verify: focused 2/2; full suite 159 files / 1358 passed / 1 skipped; eval mock 20/20. Live local eval started (checkpoint below).
 - Decision: keep (commit on this cycle).
+
+## 02:39 — Cycle 1 live eval checkpoint
+- Live local eval on commit `0fcb19f` (cycle 1): **20/20 passed** (task 15 passed this time; confirms the baseline 19/20 was model nondeterminism).
+
+## 02:40 — Cycle 2: both workers down throws out of runTurn (BUG-006)
+- Found with a routing probe: with both Cloud and Local entries configured, if the primary worker throws and its fallback also throws, `runTurn` rejected with the raw error in all three strategies.
+  - `auto` and `cloud-first`: cloud branch fallback catch rethrew when primary `tier1` was empty.
+  - `local-first`: the cloud fallback `runCoreLoop` had no try/catch at all.
+- Fix (`electron/engine/index.cjs`): both fallback branches now keep partial `toolResults`/`toolHistory`, set `ok:false` and `error`, and let the engine's existing no-silence block produce the normal user-facing retry message. Abort still rethrows. Legacy non-tiered path is untouched (its existing test expects a throw).
+- Test: `test/engine/routing-matrix.test.mjs` — 136 table rows: 3 strategies × 3 worker sets (both / cloud-only / local-only) × 3 intents (chat / task / vague) × 5 scenarios (cloud up / cloud down / cloud slow / local down / both down), plus a circuit-open test that checks the `"Cloud unavailable, using Local"` note and that Cloud is skipped.
+- Verify: focused 136/136 + existing fallback/routing tests pass; full suite 160 files / 1494 passed / 1 skipped; eval mock 20/20.
+- Decision: keep.

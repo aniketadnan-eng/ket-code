@@ -1143,8 +1143,19 @@ async function runTurn(opts = {}) {
             ? { ...fallbackRes, toolResults: [...partialResults, ...(fallbackRes?.toolResults || [])], toolHistory: [...partialHistory, ...(fallbackRes?.toolHistory || [])] }
             : fallbackRes;
         } catch (err) {
-          if (err?.aborted || signal?.aborted) throw err;
-          if (emptyResult(tier1)) throw err;
+          if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+          // Both workers failed: never throw out of the turn. Keep partial work and let the
+          // caller turn the empty text into the standard retry message.
+          const fbResults = Array.isArray(err?.toolResults) ? err.toolResults : [];
+          const fbHistory = Array.isArray(err?.toolHistory) ? err.toolHistory : [];
+          tier1 = {
+            ...(tier1 || {}),
+            ok: false,
+            text: String(tier1?.text || ""),
+            toolResults: [...partialResults, ...fbResults],
+            toolHistory: [...partialHistory, ...fbHistory],
+            error: String(err?.message || err),
+          };
         }
       }
     } else {
@@ -1179,31 +1190,46 @@ async function runTurn(opts = {}) {
         logEvent({ kind: "fallback", from: "local", to: "cloud", reason: "local returned empty" });
         newLog("fallback", { fallbackFrom: "local", from: "local", to: "cloud", reason: "local returned empty" });
         emit({ tier: "cloud", fallbackFrom: "local", stage: "Local worker returned nothing; falling back to cloud" });
-        tier1 = await runCoreLoop({
-          userText: effectiveUserText,
-          history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
-          mode,
-          projectDir,
-          fullAccess,
-          gateway,
-          callModel: firstReplyTimeout(cloudFallbackFn, 45000),
-          onEvent: emit,
-          signal,
-          images,
-          maxTokens: effectiveMaxTokens,
-      reasoningEffort,
-          contextTokens: promptContextTokens,
-      maxSteps,
-          skillsCatalog,
-          skillBodies,
-          profileBlock,
-          summarizeOlder: summarizeWithLocal,
-          eventLog,
-          disableTools: ranTools,
-          extraTools: extraToolDefs,
-          homeDir,
-          weakModel,
-        });
+        try {
+          tier1 = await runCoreLoop({
+            userText: effectiveUserText,
+            history: ranTools ? [...(Array.isArray(history) ? history : []), ...localToolHistory] : history,
+            mode,
+            projectDir,
+            fullAccess,
+            gateway,
+            callModel: firstReplyTimeout(cloudFallbackFn, 45000),
+            onEvent: emit,
+            signal,
+            images,
+            maxTokens: effectiveMaxTokens,
+            reasoningEffort,
+            contextTokens: promptContextTokens,
+            maxSteps,
+            skillsCatalog,
+            skillBodies,
+            profileBlock,
+            summarizeOlder: summarizeWithLocal,
+            eventLog,
+            disableTools: ranTools,
+            extraTools: extraToolDefs,
+            homeDir,
+            weakModel,
+          });
+        } catch (err) {
+          if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
+          // Local and its cloud fallback both failed: return a normal error result.
+          const fbResults = Array.isArray(err?.toolResults) ? err.toolResults : [];
+          const fbHistory = Array.isArray(err?.toolHistory) ? err.toolHistory : [];
+          tier1 = {
+            ...(tier1 || {}),
+            ok: false,
+            text: String(tier1?.text || ""),
+            toolResults: [...(Array.isArray(tier1?.toolResults) ? tier1.toolResults : []), ...fbResults],
+            toolHistory: [...localToolHistory, ...fbHistory],
+            error: `${tier1?.error ? `${tier1.error}; ` : ""}cloud fallback: ${String(err?.message || err)}`,
+          };
+        }
       }
       }
     }
