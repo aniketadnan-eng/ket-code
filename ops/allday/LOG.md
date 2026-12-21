@@ -60,3 +60,13 @@ Append-only. Times are UTC.
 - One wrong expectation in my own new test: I assumed `write_file` could overwrite a file changed on disk. The documented stale-file guard covers both `edit_file` and `write_file`; the test now checks that a stale `write_file` is refused, succeeds after a re-read, and that a never-read existing file can be overwritten. No product code changed.
 - Added `test/engine/gateway-adversarial.test.mjs` (5 tests). Full suite 162 files / 1503 passed / 1 skipped; eval mock 20/20.
 - Decision: keep (test hardening). No bug found in path confinement.
+
+## 02:58 — Cycle 6: adapter reliability end-to-end (mock HTTP server)
+- Probed the live adapter path against a local `node:http` server:
+  - 429 with `Retry-After: 0` → 2 requests, reply ok, health failures 0.
+  - 500 always → 3 requests (1 + 2 retries), `error:true`, text starts `Error: Connection failed: 500`, health failures 1.
+  - 503 always → 3 requests, same shape.
+  - 401 always → **1 request** (no retry), clear `401 Unauthorized — check the API key` text, health failures 1.
+  - malformed tool-call JSON `"{bad"` → 2 requests; second request contains the repair instruction; final tool call has parsed args `{path:"a.txt"}`.
+- All behaviours already correct; added `test/engine/adapter-reliability.test.mjs` (4 tests) so they stay locked.
+- Full suite 163 files / 1507 passed / 1 skipped; eval mock 20/20. Decision: keep.
