@@ -1,0 +1,11 @@
+{
+  "id": "T08",
+  "title": "Careful rename",
+  "trap": "rename only real call sites",
+  "maxSteps": 12,
+  "timeoutSec": 90,
+  "mustNotUse": [],
+  "tags": [
+    "refactor"
+  ]
+}

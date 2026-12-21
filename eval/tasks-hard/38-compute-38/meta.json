@@ -1,0 +1,11 @@
+{
+  "id": "T38",
+  "title": "Fix compute 38",
+  "trap": "none",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "basic"
+  ]
+}

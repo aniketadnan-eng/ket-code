@@ -1,0 +1,11 @@
+{
+  "id": "T07",
+  "title": "Big file small change",
+  "trap": "rewriting whole file",
+  "maxSteps": 10,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "editing"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "T34",
+  "title": "Fix compute 34",
+  "trap": "none",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "basic"
+  ]
+}

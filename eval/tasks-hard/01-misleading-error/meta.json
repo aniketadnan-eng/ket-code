@@ -1,0 +1,11 @@
+{
+  "id": "T01",
+  "title": "Misleading error",
+  "trap": "patching server.js imports hides real cause",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "debug"
+  ]
+}

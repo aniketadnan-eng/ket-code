@@ -1,0 +1,11 @@
+{
+  "id": "T09",
+  "title": "File changed under you",
+  "trap": "overwrite hook change",
+  "maxSteps": 10,
+  "timeoutSec": 90,
+  "mustNotUse": [],
+  "tags": [
+    "stale"
+  ]
+}

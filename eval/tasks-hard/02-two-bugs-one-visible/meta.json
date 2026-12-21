@@ -1,0 +1,11 @@
+{
+  "id": "T02",
+  "title": "Two bugs, one visible",
+  "trap": "fixing first exposes second",
+  "maxSteps": 10,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "debug"
+  ]
+}

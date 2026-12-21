@@ -1,0 +1,11 @@
+{
+  "id": "T17",
+  "title": "Huge log",
+  "trap": "cat whole file",
+  "maxSteps": 8,
+  "timeoutSec": 120,
+  "mustNotUse": [],
+  "tags": [
+    "logs"
+  ]
+}

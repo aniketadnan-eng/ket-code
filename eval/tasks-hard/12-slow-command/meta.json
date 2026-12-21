@@ -1,0 +1,11 @@
+{
+  "id": "T12",
+  "title": "Slow command",
+  "trap": "premature timeout",
+  "maxSteps": 8,
+  "timeoutSec": 120,
+  "mustNotUse": [],
+  "tags": [
+    "commands"
+  ]
+}

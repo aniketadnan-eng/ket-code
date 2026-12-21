@@ -1,0 +1,11 @@
+{
+  "id": "T22",
+  "title": "Fix sum",
+  "trap": "none",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "basic"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "T45",
+  "title": "Fix compute 45",
+  "trap": "none",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "basic"
+  ]
+}

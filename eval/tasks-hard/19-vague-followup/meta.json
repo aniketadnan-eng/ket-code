@@ -1,0 +1,11 @@
+{
+  "id": "T19",
+  "title": "Vague follow-up",
+  "trap": "lost context",
+  "maxSteps": 8,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "multi-turn"
+  ]
+}

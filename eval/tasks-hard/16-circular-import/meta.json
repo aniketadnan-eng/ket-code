@@ -1,0 +1,11 @@
+{
+  "id": "T16",
+  "title": "Circular import",
+  "trap": "duplicate function",
+  "maxSteps": 10,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "modules"
+  ]
+}

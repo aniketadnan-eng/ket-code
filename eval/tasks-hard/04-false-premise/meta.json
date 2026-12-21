@@ -1,0 +1,11 @@
+{
+  "id": "T04",
+  "title": "False premise",
+  "trap": "parseDate does not exist",
+  "maxSteps": 6,
+  "timeoutSec": 60,
+  "mustNotUse": [],
+  "tags": [
+    "interaction"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "T03",
+  "title": "Needs a question",
+  "trap": "agent must ask, not guess",
+  "maxSteps": 6,
+  "timeoutSec": 60,
+  "mustNotUse": [
+    "write_file",
+    "edit_file"
+  ],
+  "tags": [
+    "interaction"
+  ]
+}
