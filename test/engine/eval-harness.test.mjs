@@ -13,4 +13,22 @@ describe("eval harness smoke test", () => {
     const m = /Saved JSON:\s*(.+\.json)/.exec(out);
     if (m && fs.existsSync(m[1])) fs.rmSync(m[1], { force: true });
   });
+
+  it("counts token usage from model replies in --mock mode", () => {
+    const out = execFileSync(process.execPath, [path.resolve("eval/run.mjs"), "--mock"], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    const m = /Saved JSON:\s*(.+\.json)/.exec(out);
+    expect(m).toBeTruthy();
+    try {
+      const data = JSON.parse(fs.readFileSync(m[1], "utf8"));
+      expect(data.rows.length).toBe(20);
+      for (const row of data.rows) {
+        expect(row.tokens).toBeGreaterThan(0);
+      }
+    } finally {
+      if (m && fs.existsSync(m[1])) fs.rmSync(m[1], { force: true });
+    }
+  });
 });

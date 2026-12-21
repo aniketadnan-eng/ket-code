@@ -142,14 +142,20 @@ async function runOne(task, opts, cfg) {
     const onEvent = (ev) => {
       if (ev?.fallbackFrom) fallbacks += 1;
       if (ev?.tier) lastTier = typeof ev.tier === "string" ? ev.tier : ev.tier.id || lastTier;
-      if (ev?.usage) {
-        promptTokens += Number(ev.usage.prompt_tokens || 0);
-        completionTokens += Number(ev.usage.completion_tokens || 0);
+    };
+    // Count usage from each model reply. Events do not carry usage in the adapter path.
+    const countUsage = (r) => {
+      const u = r?.usage || r?.raw?.usage || null;
+      if (u) {
+        promptTokens += Number(u.prompt_tokens ?? u.input_tokens ?? 0) || 0;
+        completionTokens += Number(u.completion_tokens ?? u.output_tokens ?? 0) || 0;
       }
+      return r;
     };
     let turnRes;
     if (opts.mock) {
-      const mockCall = makeMockCaller(task);
+      const rawMockCall = makeMockCaller(task);
+      const mockCall = async (...a) => countUsage(await rawMockCall(...a));
       const localEntry = { id: "local", name: "Mock Local", url: "http://127.0.0.1:8080/v1", model: "mock-local", local: true };
       const cloudEntry = { id: "cloud", name: "Mock Cloud", url: "https://mock.cloud/v1", model: "mock-cloud", local: false };
       const entries = opts.mode === "local" ? [localEntry] : opts.mode === "cloud" ? [cloudEntry] : [cloudEntry, localEntry];
@@ -184,6 +190,11 @@ async function runOne(task, opts, cfg) {
       const roleEntries = {};
       if (cfg.cloud?.url && cfg.cloud?.model && opts.mode !== "local") roleEntries.coder = { ...cfg.cloud, local: false };
       if (cfg.local?.url && cfg.local?.model && opts.mode !== "cloud") roleEntries.local = { ...cfg.local, local: true };
+      const liveCall = async (...a) => countUsage(await adapters.callModel(...a));
+      const liveMake = (...a) => {
+        const fn = adapters.makeCaller(...a);
+        return async (...p) => countUsage(await fn(...p));
+      };
       turnRes = await runTurn({
         userText: task.prompt,
         history: Array.isArray(task.history) ? task.history : [],
@@ -193,8 +204,8 @@ async function runOne(task, opts, cfg) {
         settings,
         strategy,
         cloudHealth: createCloudHealth(),
-        callModel: adapters.callModel,
-        makeCaller: adapters.makeCaller,
+        callModel: liveCall,
+        makeCaller: liveMake,
         ctx: { projectDir: ws, roleEntry: (r) => roleEntries[r] || null },
         onEvent,
       });

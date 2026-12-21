@@ -40,3 +40,10 @@ Append-only. Times are UTC.
 - Test: `test/engine/routing-matrix.test.mjs` — 136 table rows: 3 strategies × 3 worker sets (both / cloud-only / local-only) × 3 intents (chat / task / vague) × 5 scenarios (cloud up / cloud down / cloud slow / local down / both down), plus a circuit-open test that checks the `"Cloud unavailable, using Local"` note and that Cloud is skipped.
 - Verify: focused 136/136 + existing fallback/routing tests pass; full suite 160 files / 1494 passed / 1 skipped; eval mock 20/20.
 - Decision: keep.
+
+## 02:46 — Cycle 3: eval token accounting (BUG-004)
+- Baseline live/mock eval rows all reported `tokens=0`; `eval/run.mjs` only counted usage from `onEvent` events, but the adapters return usage on the reply object and do not emit it as an event.
+- Fix: wrap `callModel`/`makeCaller` (live) and the mock caller to add `usage.prompt_tokens` / `completion_tokens` (or `input_tokens` / `output_tokens`) from each reply. Removed the dead event-based counter.
+- Test: new case in `test/engine/eval-harness.test.mjs` runs `--mock` and asserts every row has `tokens > 0`. Live check: single task `05-find-definition` reported 14,929 tokens for 4 steps.
+- Verify: focused 2/2; full suite 160 files / 1495 passed / 1 skipped; eval mock 20/20.
+- Decision: keep. Future scoreboards can report real tokens (baseline token columns stay 0 = not measured).
