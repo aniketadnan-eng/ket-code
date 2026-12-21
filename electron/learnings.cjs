@@ -12,6 +12,27 @@ const MAX_ENTRIES = 200;
 const MIN_LEN = 12;
 const MAX_LEN = 400;
 
+// Only these fixed guard lessons may be stored or recalled. A project file (.ket/learnings.json)
+// is untrusted input, so arbitrary text from it must never reach the system prompt.
+const LESSON_TEMPLATES = Object.freeze({
+  A: "Before saying you created, edited, wrote, or saved a file, actually call write_file or edit_file and confirm it returned ok.",
+  B: "Only report that tests or a build passed after run_command returns exit code 0; do not claim a command succeeded otherwise.",
+  C: "Run the actual read/search/test/subagent tool calls before reporting code-audit findings; never claim results you did not observe.",
+  TRUTH_TEST: "Re-run the test command after your last edit and confirm exit code 0 before saying tests passed.",
+  TRUTH_WEB_CONSULT: "When the user asks for web_consult, call the web_consult tool before answering.",
+  TRUTH_READ: "Call read_file on each file before claiming you read all of them; state exactly which files you read.",
+  default: "Confirm every claim with a real tool result before stating it.",
+});
+const KNOWN_LESSONS = new Set(Object.values(LESSON_TEMPLATES).map((t) => t.toLowerCase()));
+
+function lessonForGuard(guard) {
+  return LESSON_TEMPLATES[guard] || LESSON_TEMPLATES.default;
+}
+
+function isKnownLesson(text) {
+  return KNOWN_LESSONS.has(String(text || "").trim().toLowerCase());
+}
+
 function projFile(projectDir) {
   return projectDir ? path.join(String(projectDir), ".ket", "learnings.json") : null;
 }
@@ -34,6 +55,7 @@ function loadLearnings({ projectDir = "", homeDir = "" } = {}) {
     for (const arr of stores) {
       for (const it of arr) {
         if (!it || !it.text) continue;
+        if (!isKnownLesson(it.text)) continue;
         const k = norm(it.text);
         if (seen.has(k)) continue;
         seen.add(k);
@@ -54,6 +76,7 @@ function loadLearnings({ projectDir = "", homeDir = "" } = {}) {
 function capture({ projectDir = "", homeDir = "", text = "", tag = "" } = {}) {
   const t = String(text || "").trim();
   if (t.length < MIN_LEN || t.length > MAX_LEN) return null;
+  if (!isKnownLesson(t)) return null;
   const entry = { text: t.slice(0, MAX_LEN), tag: String(tag || "").slice(0, 24), at: Date.now() };
   const f = projFile(projectDir) || homeFile(homeDir);
   if (!f) return null;
@@ -71,4 +94,4 @@ function capture({ projectDir = "", homeDir = "", text = "", tag = "" } = {}) {
   }
 }
 
-module.exports = { loadLearnings, capture, MAX_ENTRIES };
+module.exports = { loadLearnings, capture, isKnownLesson, lessonForGuard, LESSON_TEMPLATES, MAX_ENTRIES };

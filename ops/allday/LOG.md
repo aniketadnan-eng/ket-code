@@ -47,3 +47,10 @@ Append-only. Times are UTC.
 - Test: new case in `test/engine/eval-harness.test.mjs` runs `--mock` and asserts every row has `tokens > 0`. Live check: single task `05-find-definition` reported 14,929 tokens for 4 steps.
 - Verify: focused 2/2; full suite 160 files / 1495 passed / 1 skipped; eval mock 20/20.
 - Decision: keep. Future scoreboards can report real tokens (baseline token columns stay 0 = not measured).
+
+## 02:50 — Cycle 4: lesson store prompt-injection hardening (BUG-003)
+- Reproduced: writing `.ket/learnings.json` with an arbitrary instruction made `loadLearnings` return it, and `core-loop` put it in the system prompt under "Lessons from past runs (apply these automatically)". A cloned repo could therefore inject instructions.
+- Fix: moved the 7 fixed guard templates into `electron/learnings.cjs` (`LESSON_TEMPLATES`, `lessonForGuard`, `isKnownLesson`). `loadLearnings` drops any entry whose text is not a known template; `capture` refuses unknown text. `core-loop.cjs` now imports `lessonForGuard` from `learnings.cjs` instead of keeping its own copy.
+- Test: `test/engine/learnings-safety.test.mjs` — poisoned file dropped, known lesson kept, `capture` refuses arbitrary text, and a full `runCoreLoop` with a poisoned `.ket/learnings.json` never sees the poison or the lessons block in its system prompt.
+- Verify: focused 13/13 (with prompt-hermes and memory-safety); full suite 161 files / 1498 passed / 1 skipped; eval mock 20/20.
+- Decision: keep. This is a prompt-injection fix, not a path-escape fix; path confinement is unchanged.

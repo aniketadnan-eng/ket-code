@@ -4,3 +4,4 @@ time,commit,test_files,tests_passed,tests_failed,eval_mock_pass,eval_local_pass,
 2026-12-21T02:39Z,0fcb19f,159,1358,0,20/20,20/20,,,4.7,0,9.0,0,"cycle1 live local eval 20/20"
 2026-12-21T02:40Z,cycle2,160,1494,0,20/20,,,,,,,,"BUG-006 both-down runTurn returns error result; routing-matrix 136 tests"
 2026-12-21T02:46Z,cycle3,160,1495,0,20/20,,,,,,,,"BUG-004 eval tokens now counted from replies"
+2026-12-21T02:50Z,cycle4,161,1498,0,20/20,,,,,,,,"BUG-003 lesson store only accepts fixed guard templates"

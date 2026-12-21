@@ -20,21 +20,9 @@ const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
 const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
 const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
-const { loadLearnings, capture: captureLearning } = require("../learnings.cjs");
+const { loadLearnings, capture: captureLearning, lessonForGuard } = require("../learnings.cjs");
 
 /** Turn a truth-guard id into a reusable, plain-language lesson for future runs. */
-function lessonForGuard(guard) {
-  switch (guard) {
-    case "A": return "Before saying you created, edited, wrote, or saved a file, actually call write_file or edit_file and confirm it returned ok.";
-    case "B": return "Only report that tests or a build passed after run_command returns exit code 0; do not claim a command succeeded otherwise.";
-    case "C": return "Run the actual read/search/test/subagent tool calls before reporting code-audit findings; never claim results you did not observe.";
-    case "TRUTH_TEST": return "Re-run the test command after your last edit and confirm exit code 0 before saying tests passed.";
-    case "TRUTH_WEB_CONSULT": return "When the user asks for web_consult, call the web_consult tool before answering.";
-    case "TRUTH_READ": return "Call read_file on each file before claiming you read all of them; state exactly which files you read.";
-    default: return "Confirm every claim with a real tool result before stating it.";
-  }
-}
-
 const MAX_STEPS = 10;
 const DEFAULT_MAX_TOKENS = 8192;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
