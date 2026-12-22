@@ -1,12 +1,17 @@
 "use strict";
 
 const ENDPOINT = "https://html.duckduckgo.com/html/";
+// DuckDuckGo answers bare automated clients with an HTTP 202 bot challenge, so Bing
+// HTML is wired in as a real fallback provider rather than only reporting the block.
+const BING_ENDPOINT = "https://www.bing.com/search/";
+const BING_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 const MAX_QUERY_CHARS = 400;
 const MAX_PAGE_CHARS = 1_000_000;
 const CACHE_TTL_MS = 5 * 60_000;
 const MIN_REQUEST_GAP_MS = 2500;
 const cache = new Map();
 let lastRequestAt = 0;
+let lastBingRequestAt = 0;
 function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 function decodeHtml(text) {
@@ -44,6 +49,42 @@ function parseResults(html, limit = 5) {
   return rows;
 }
 
+// Bing wraps destinations in /ck/a redirect URLs whose "u" param holds url-safe
+// base64 (with an "a1" prefix). Unwrap so callers receive the real page URL.
+function unwrapBingUrl(raw) {
+  const text = String(raw ?? "").trim();
+  if (!/^https?:\/\//i.test(text)) return text;
+  try {
+    const encoded = new URL(text).searchParams.get("u");
+    if (!encoded) return text;
+    let b64 = encoded.replace(/^a\d/, "").replace(/-/g, "+").replace(/_/g, "/");
+    if (b64.length % 4) b64 += "=".repeat(4 - (b64.length % 4));
+    const decoded = Buffer.from(b64, "base64").toString("utf8");
+    return /^https?:\/\//i.test(decoded) ? decoded : text;
+  } catch {
+    return text;
+  }
+}
+
+function parseBingResults(html, limit = 5) {
+  const page = String(html ?? "").slice(0, MAX_PAGE_CHARS);
+  const rows = [];
+  for (const block of page.split(/<li class="b_algo"/i).slice(1)) {
+    const anchor = block.match(/<h2><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!anchor) continue;
+    const caption = block.match(/<p class="b_lineclamp[^"]*"[^>]*>([\s\S]*?)<\/p>/i)
+      || block.match(/<div class="b_caption"[^>]*>([\s\S]*?)<\/div>/i);
+    const item = {
+      title: clean(anchor[2]),
+      url: unwrapBingUrl(decodeHtml(anchor[1])),
+      snippet: clean(caption?.[1] ?? "").slice(0, 500),
+    };
+    if (item.title && item.url && !rows.some((r) => r.url === item.url)) rows.push(item);
+    if (rows.length >= Math.max(1, Math.min(8, Number(limit) || 5))) break;
+  }
+  return rows;
+}
+
 async function searchDuckDuckGo(query, { fetchImpl = globalThis.fetch, signal, timeoutMs = 10000, limit = 5, now = Date.now, sleep = wait } = {}) {
   const q = String(query ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_QUERY_CHARS);
   if (q.length < 2) return { ok: false, error: "Search query must be at least 2 characters." };
@@ -65,21 +106,63 @@ async function searchDuckDuckGo(query, { fetchImpl = globalThis.fetch, signal, t
     url.searchParams.set("q", q);
     lastRequestAt = now();
     const res = await fetchImpl(url, { signal: ctl.signal, headers: { "user-agent": "KetCode/5 (DuckDuckGo search)" } });
-    if (res.status === 202) return { ok: false, status: 202, fallback: true, error: "DuckDuckGo soft-rate-limited this search (HTTP 202). Use news_fetch or try again later; no HTML scraping retry was attempted." };
-    if (res.status === 403) return { ok: false, status: 403, fallback: true, error: "DuckDuckGo blocked this search (HTTP 403). Use news_fetch or a configured search provider; no bypass was attempted." };
-    if (!res.ok) return { ok: false, status: res.status, fallback: true, error: `DuckDuckGo returned HTTP ${res.status}; try news_fetch instead.` };
-    const html = String(await res.text()).slice(0, MAX_PAGE_CHARS);
-    const results = parseResults(html, limit);
-    const result = { ok: true, provider: "DuckDuckGo HTML", query: q, results, ...(results.length ? {} : { note: "No parseable results; DuckDuckGo may have changed its page format or requested a challenge." }) };
-    if (results.length) cache.set(cacheKey, { expiresAt: now() + CACHE_TTL_MS, value: result });
-    return result;
+    // Any non-success from DuckDuckGo drops through to Bing rather than dead-ending.
+    if (res.ok) {
+      const html = String(await res.text()).slice(0, MAX_PAGE_CHARS);
+      const results = parseResults(html, limit);
+      if (results.length) {
+        const result = { ok: true, provider: "DuckDuckGo HTML", query: q, results, cached: false };
+        cache.set(cacheKey, { expiresAt: now() + CACHE_TTL_MS, value: result });
+        return result;
+      }
+    }
+    const ddgStatus = res.status;
+    const bing = await searchBing(q, { fetchImpl, signal, timeoutMs, limit, now, sleep });
+    if (bing.ok) {
+      cache.set(cacheKey, { expiresAt: now() + CACHE_TTL_MS, value: bing });
+      return { ...bing, note: `DuckDuckGo returned no usable results (HTTP ${ddgStatus}); served from Bing instead.` };
+    }
+    return { ok: false, status: ddgStatus, fallback: true, provider: "bing", error: `DuckDuckGo returned HTTP ${ddgStatus} and the Bing fallback also failed: ${bing.error}` };
   } catch (error) {
-    return { ok: false, fallback: true, error: `DuckDuckGo search failed: ${error?.name === "AbortError" ? "timeout or cancelled" : String(error?.message ?? error)}; try news_fetch instead.` };
+    const bing = await searchBing(q, { fetchImpl, signal, timeoutMs, limit, now, sleep });
+    if (bing.ok) {
+      cache.set(cacheKey, { expiresAt: now() + CACHE_TTL_MS, value: bing });
+      return { ...bing, note: `DuckDuckGo request failed (${error?.message ?? error}); served from Bing instead.` };
+    }
+    return { ok: false, fallback: true, provider: "bing", error: `DuckDuckGo failed (${error?.name === "AbortError" ? "timeout or cancelled" : String(error?.message ?? error)}) and Bing also failed: ${bing.error}` };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
   }
 }
 
-function clearSearchCache() { cache.clear(); lastRequestAt = 0; }
-module.exports = { ENDPOINT, MAX_QUERY_CHARS, CACHE_TTL_MS, MIN_REQUEST_GAP_MS, parseResults, searchDuckDuckGo, clearSearchCache };
+async function searchBing(query, { fetchImpl = globalThis.fetch, signal, timeoutMs = 10000, limit = 5, now = Date.now, sleep = wait } = {}) {
+  const q = String(query ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_QUERY_CHARS);
+  const delay = Math.max(0, MIN_REQUEST_GAP_MS - (now() - lastBingRequestAt));
+  if (delay) await sleep(delay);
+  if (signal?.aborted) return { ok: false, error: "Bing search cancelled before request.", provider: "bing" };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), Math.max(1000, Math.min(15000, timeoutMs)));
+  const abort = () => ctl.abort(signal?.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const url = new URL(BING_ENDPOINT);
+    url.searchParams.set("q", q);
+    lastBingRequestAt = now();
+    const res = await fetchImpl(url, { signal: ctl.signal, headers: { "user-agent": BING_USER_AGENT, accept: "text/html,application/xhtml+xml" } });
+    if (!res.ok) return { ok: false, status: res.status, provider: "bing", error: `Bing returned HTTP ${res.status}.` };
+    const html = String(await res.text()).slice(0, MAX_PAGE_CHARS);
+    const results = parseBingResults(html, limit);
+    // cached is intentionally omitted on a fresh fetch so callers can tell a cache
+    // hit (cached: true) from a live result (no cached field).
+    return { ok: true, provider: "Bing HTML", query: q, results, ...(results.length ? {} : { note: "No parseable Bing results." }) };
+  } catch (error) {
+    return { ok: false, provider: "bing", error: `Bing search failed: ${error?.name === "AbortError" ? "timeout or cancelled" : String(error?.message ?? error)}.` };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+function clearSearchCache() { cache.clear(); lastRequestAt = 0; lastBingRequestAt = 0; }
+module.exports = { ENDPOINT, BING_ENDPOINT, MAX_QUERY_CHARS, CACHE_TTL_MS, MIN_REQUEST_GAP_MS, parseResults, parseBingResults, unwrapBingUrl, searchDuckDuckGo, searchBing, clearSearchCache };
