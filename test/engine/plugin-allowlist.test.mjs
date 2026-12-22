@@ -63,8 +63,8 @@ describe("plugin allowlist, skill cap, default-off hooks, and CLAUDE_PLUGIN_ROOT
     }
   });
 
-  it("exports lean local skill caps", () => {
-    expect(LOCAL_SKILLS_MAX_COUNT).toBe(5);
-    expect(LOCAL_SKILLS_CATALOG_CHARS).toBe(1200);
+  it("exports local skill caps equal to the normal catalog", () => {
+    expect(LOCAL_SKILLS_MAX_COUNT).toBe(30);
+    expect(LOCAL_SKILLS_CATALOG_CHARS).toBe(4000);
   });
 });

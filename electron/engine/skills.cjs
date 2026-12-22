@@ -342,7 +342,7 @@ function buildSkillCatalog(skills) {
     .slice()
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   if (!list.length) return "";
-  const header = "--- Available Skills (call load_skill({name}) for full instructions) ---\nWhen the user names a skill, types /name, or asks for what a skill description covers, load that skill first.";
+  const header = "--- Available Skills (call load_skill({name}) for full instructions) ---\nBefore you answer or use tools, check this list. If a skill matches the user's request, call load_skill({name}) first and follow its steps. The user does not need to name the skill or type /name.";
   const lines = [header];
   let total = header.length;
   for (const skill of list.slice(0, MAX_CATALOG_SKILLS)) {
