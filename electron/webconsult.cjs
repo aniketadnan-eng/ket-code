@@ -1435,7 +1435,7 @@ class WebConsult {
     } catch { /* logging never breaks a send */ }
   }
 
-  async ask(question, { serviceId, timeoutMs = 10000, settings, visible = false, loginWaitMs = 12000, captchaWaitMs = 20000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 5000, overheadMs = 12000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 8000, attachUploadMs = 15000, autoFallback = false, resumeUrl = "", signal } = {}) {
+  async ask(question, { serviceId, timeoutMs = 60000, settings, visible = false, loginWaitMs = 12000, captchaWaitMs = 20000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 5000, overheadMs = 12000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 8000, attachUploadMs = 15000, autoFallback = false, resumeUrl = "", signal } = {}) {
     if (signal?.aborted) return { ok: false, aborted: true, reason: "Consult aborted." };
     this.cancelled = false;
     const abortConsult = () => this.cancel();
