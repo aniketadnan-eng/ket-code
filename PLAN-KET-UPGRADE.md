@@ -67,6 +67,16 @@ Phase 5 (sessions + growth)
 - Generation: 70 -> ~200 tok/s (needs hardware benchmarking; Qwen 35B on RTX 5060 laptop may not reach 200 with full offload; measure).
 - Prompt processing: 900 tok/s baseline; improve via KV cache prefix stability.
 
+## Benchmark (measured 2026-12-22, live)
+
+Model loaded: `swift-qwen4-35b-a3b-gsq-rco-iq3_xxs` (n_ctx 65536, speculative draft active).
+
+- Run 1 (3-sentence essay, default reasoning): 51.2 tok/s generation (267 tok in 5.2 s), 75.9 tok/s prompt (79 tok in 1.04 s). Draft acceptance 135/220.
+- Run 2 (10-item list, reasoning_effort low): 57.3 tok/s generation (138 tok in 2.4 s), 64.2 tok/s prompt. Draft acceptance 81/128.
+
+Note: measured on a short prompt (66-79 tokens). 200 tok/s target is NOT met by this quant on this laptop; ~50-60 tok/s is the realistic band with spec-decoding. KV prefix-stability changes still help longer sessions via prompt caching, not raw gen speed.
+Decision: keep `spawn_subagent` singular alias — it is wired in engine/index.cjs, schema.cjs, subagent.cjs, tool-gateway.cjs, tools.cjs and gives backward compatibility for models emitting the singular name (plan listed removal as optional).
+
 ## Risks
 
 - Disabling thinking on all tool steps may reduce quality on complex multi-file edits; deep-reasoning keywords (deep/thorough/step-by-step) still trigger xhigh.
@@ -113,7 +123,7 @@ Phase 5 (sessions + growth)
 
 ## Remaining risks
 
-- No live local-model tok/s benchmark because endpoint 127.0.0.1:8080 was down.
+- No live local-model tok/s benchmark because endpoint 127.0.0.1:8080 was down. (RESOLVED 2026-12-22: server reachable, benchmarked at ~51-57 tok/s gen / ~64-76 tok/s prompt — see Benchmark section.)
 - Auto-skill promotion writes to project `.ketcode/skills` (or global if no project) and could create low-value skills from noisy repeated chats; throttled + ledger-guarded, disable by not calling growth hook if unwanted.
 - Multi-account rotation stores extra keys in same encrypted `models.json`; providers using non-fallback direct `complete` rely on cloud-pool rotation only.
 - UI refresh is CSS override layer; full component redesign not done.
