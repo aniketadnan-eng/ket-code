@@ -213,8 +213,8 @@ function executeWriteFile(resolvedPath, { content }) {
 
 const DEFAULT_READ_CHAR_BUDGET = 100000;
 // Lean caps for local models: smaller tool results keep prompts fast to read (Hermes-style spill).
-const LOCAL_READ_CHAR_BUDGET = 12000;
-const LOCAL_PERSIST_RESULT_THRESHOLD = 12000;
+const LOCAL_READ_CHAR_BUDGET = 5000;
+const LOCAL_PERSIST_RESULT_THRESHOLD = 5000;
 const PERSIST_RESULT_THRESHOLD = 100000;
 const PERSIST_RESULT_PREVIEW = 1500;
 

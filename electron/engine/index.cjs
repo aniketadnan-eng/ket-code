@@ -37,6 +37,9 @@ const {
   buildSkillLoadResult,
   matchSkills,
   parseSlashSkill,
+  saveSkill,
+  skillUsageStats,
+  recordSkillUse,
   MAX_TURN_SKILLS,
 } = require("./skills.cjs");
 const {
@@ -46,6 +49,28 @@ const {
   ADVISOR_TAG,
   MAX_ESCALATIONS,
 } = require("./escalation.cjs");
+
+const fs = require("node:fs");
+
+// Discovery (plugins, agents, commands, skills) is read from disk on every turn.
+// Cache it briefly per workspace+home+config, invalidated by directory mtimes.
+const _discoveryCache = new Map();
+const DISCOVERY_TTL_MS = 10000;
+function dirStamp(dirs) {
+  return dirs.filter(Boolean).map((d) => {
+    try { const st = fs.statSync(d); return `${st.mtimeMs}`; } catch { return "0"; }
+  }).join("|");
+}
+function cachedDiscovery(key, dirs, compute) {
+  const full = `${key}::${dirStamp(dirs)}`;
+  const now = Date.now();
+  const hit = _discoveryCache.get(full);
+  if (hit && now - hit.at < DISCOVERY_TTL_MS) return hit.value;
+  const value = compute();
+  if (_discoveryCache.size >= 64) _discoveryCache.clear();
+  _discoveryCache.set(full, { at: now, value });
+  return value;
+}
 
 function summarizeToolArgs(args) {
   if (args == null) return "";
@@ -189,19 +214,41 @@ async function runTurn(opts = {}) {
   // User profile (memory-profile.md) + saved long-term facts (memory_write -> memory.json).
   // Both must reach the system prompt, or a fact saved in one chat is never recalled in the next.
   const profileBlock = (() => {
-    let block = require("./memory.cjs").loadProfileBlock(dataDir);
+    const memoryMod = require("./memory.cjs");
+    let block = memoryMod.loadProfileBlock(dataDir);
     try {
       const mem = ctx && typeof ctx === "object" ? ctx.memory : null;
-      const raw = mem && typeof mem.read === "function" ? String(mem.read() || "").trim() : "";
-      if (raw) {
-        block += `\n\n--- Long-term memory (saved by memory_write; may be stale — verify before trusting) ---\n${raw.slice(0, 4000)}`;
+      const memProjectDir =
+        (typeof settings?.get === "function" ? settings.get()?.projects?.current : settings?.projects?.current) ||
+        opts.projectDir || ctx?.projectDir || "";
+      let facts = "";
+      if (mem && typeof mem.recall === "function") {
+        facts = String(mem.recall({ query: userText, projectDir: memProjectDir }) || "").trim();
+      }
+      if (!facts) {
+        // Rank facts stored on disk even when the host memory object only exposes read().
+        facts = memoryMod.recallMemoryBlock({ dataDir, projectDir: memProjectDir, query: userText });
+      }
+      if (!facts) {
+        const raw = mem && typeof mem.read === "function" ? String(mem.read() || "").trim() : "";
+        if (raw) facts = memoryMod.rankMemoryText(raw, userText, { maxChars: 1800 });
+      }
+      if (facts) {
+        block += `\n\n--- Long-term memory (relevance-ranked for this request; may be stale - verify before trusting; use memory_read or memory_forget for more) ---\n${facts}`;
       }
     } catch { /* memory is optional */ }
     return block;
   })();
   const turnStartedAt = Date.now();
   newLog("turn_start", { mode, model: modelLabel });
+  const loadedSkillNames = [];
   const finishTurn = (result) => {
+    try {
+      if (loadedSkillNames.length && result?.ok !== false && !result?.aborted) {
+        const statsHome = opts.homeDir || ctx?.homeDir || os.homedir();
+        for (const nm of loadedSkillNames) recordSkillUse(nm, { homeDir: statsHome, use: false, success: true });
+      }
+    } catch { /* skill stats are best-effort */ }
     try {
       const fields = {
         ok: result?.ok !== false,
@@ -302,38 +349,63 @@ async function runTurn(opts = {}) {
   const homeDir = opts.homeDir ?? ctx?.homeDir ?? os.homedir();
   const skillsCfg = s?.skills && typeof s.skills === "object" ? s.skills : {};
   // Claude Code / ZCode plugin layout from <dataDir>/plugins (skills, commands, hooks, MCP).
-  let pluginState = { plugins: [], commands: new Map(), skills: new Map() };
-  try {
-    const disabled = Array.isArray(s?.plugins?.disabled) ? s.plugins.disabled : [];
-    const allow = s?.plugins?.allow && typeof s.plugins.allow === "object" ? s.plugins.allow : {};
-    const skillCap = Number(s?.plugins?.skillCap) > 0 ? Number(s.plugins.skillCap) : 30;
-    const pluginsDir = opts.pluginsDir || (dataDir ? path.join(String(dataDir), "plugins") : "");
-    if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled, allow, skillCap });
-  } catch { /* plugins are optional */ }
-  const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
-  let pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
-  // Agent roles from ~/.claude/agents, ~/.ketcode/agents, <project>/.claude/agents, <project>/.ketcode/agents.
-  try {
-    const fileAgents = Array.from(require("../plugins.cjs").loadAgents({ projectDir, homeDir }).values());
-    const seenAgents = new Set(fileAgents.map((a) => String(a.name || "").toLowerCase()));
-    pluginAgents = [...fileAgents, ...pluginAgents.filter((a) => !seenAgents.has(String(a.name || "").toLowerCase()))];
-  } catch { /* agents are optional */ }
-  // Claude Code command folders (~/.claude/commands, <project>/.claude/commands) + plugins.
-  const commandMap = new Map(pluginState.commands || []);
-  try {
-    const extraCommands = require("../plugins.cjs").loadCommands({ projectDir, homeDir });
-    for (const [name, cmd] of extraCommands) commandMap.set(name, cmd);
-  } catch { /* commands are optional */ }
-  const skills = Array.isArray(opts.skills)
-    ? opts.skills
-    : skillsCfg.enabled === false
-      ? []
-      : loadSkills({
-          workspaceDir: projectDir,
-          homeDir,
-          skillsDir: skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "",
-          extraSkills: pluginSkills,
-        });
+  const pluginsDir = opts.pluginsDir || (dataDir ? path.join(String(dataDir), "plugins") : "");
+  const disabled = Array.isArray(s?.plugins?.disabled) ? s.plugins.disabled : [];
+  const allow = s?.plugins?.allow && typeof s.plugins.allow === "object" ? s.plugins.allow : {};
+  const skillCap = Number(s?.plugins?.skillCap) > 0 ? Number(s.plugins.skillCap) : 30;
+  const skillsDirCfg = skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "";
+  const watchedDirs = [
+    pluginsDir,
+    projectDir, homeDir,
+    projectDir && path.join(projectDir, ".ketcode"), projectDir && path.join(projectDir, ".claude"),
+    projectDir && path.join(projectDir, ".ketcode", "skills"), projectDir && path.join(projectDir, ".ketcode", "agents"),
+    projectDir && path.join(projectDir, ".ketcode", "commands"),
+    projectDir && path.join(projectDir, ".claude", "skills"), projectDir && path.join(projectDir, ".claude", "agents"),
+    projectDir && path.join(projectDir, ".claude", "commands"),
+    homeDir && path.join(homeDir, ".ketcode"), homeDir && path.join(homeDir, ".claude"),
+    homeDir && path.join(homeDir, ".ketcode", "skills"), homeDir && path.join(homeDir, ".ketcode", "agents"),
+    homeDir && path.join(homeDir, ".ketcode", "commands"),
+    homeDir && path.join(homeDir, ".claude", "skills"), homeDir && path.join(homeDir, ".claude", "agents"),
+    homeDir && path.join(homeDir, ".claude", "commands"),
+    skillsDirCfg,
+  ];
+  const discoveryKey = JSON.stringify([
+    projectDir || "", homeDir || "", pluginsDir || "", skillsDirCfg,
+    disabled, allow, skillCap, skillsCfg.enabled === false, skillsCfg.autoLoad !== false,
+    Array.isArray(opts.skills) ? "custom" : "disk",
+  ]);
+  const discovered = cachedDiscovery(discoveryKey, watchedDirs, () => {
+    let pluginState = { plugins: [], commands: new Map(), skills: new Map() };
+    try {
+      if (pluginsDir) pluginState = require("../plugins.cjs").loadAll({ pluginsDir, disabled, allow, skillCap });
+    } catch { /* plugins are optional */ }
+    const pluginSkills = (pluginState.plugins || []).flatMap((p) => (p.skills || []).map((sk) => ({ ...sk, source: "plugin" })));
+    let pluginAgents = (pluginState.plugins || []).flatMap((p) => (p.agents || []).map((a) => ({ ...a, plugin: p.id })));
+    // Agent roles from ~/.claude/agents, ~/.ketcode/agents, <project>/.claude/agents, <project>/.ketcode/agents.
+    try {
+      const fileAgents = Array.from(require("../plugins.cjs").loadAgents({ projectDir, homeDir }).values());
+      const seenAgents = new Set(fileAgents.map((a) => String(a.name || "").toLowerCase()));
+      pluginAgents = [...fileAgents, ...pluginAgents.filter((a) => !seenAgents.has(String(a.name || "").toLowerCase()))];
+    } catch { /* agents are optional */ }
+    // Claude Code command folders (~/.claude/commands, <project>/.claude/commands) + plugins.
+    const commandMap = new Map(pluginState.commands || []);
+    try {
+      const extraCommands = require("../plugins.cjs").loadCommands({ projectDir, homeDir });
+      for (const [name, cmd] of extraCommands) commandMap.set(name, cmd);
+    } catch { /* commands are optional */ }
+    const skills = Array.isArray(opts.skills)
+      ? opts.skills
+      : skillsCfg.enabled === false
+        ? []
+        : loadSkills({
+            workspaceDir: projectDir,
+            homeDir,
+            skillsDir: skillsDirCfg,
+            extraSkills: pluginSkills,
+          });
+    return { pluginState, pluginAgents, commandMap, skills };
+  });
+  const { pluginState, pluginAgents, commandMap, skills } = discovered;
   const pluginCommands = Array.from(commandMap.values());
   const commandsCatalog = pluginCommands.length
     ? `\n--- Available slash commands (the user types /name; expand the matching command when useful) ---\n` +
@@ -371,13 +443,16 @@ async function runTurn(opts = {}) {
     effectiveUserText = slash.text;
     selectSkill(slash.matched, "slash");
   }
+  const skillStats = skillUsageStats(homeDir);
   if (skillsCfg.autoLoad !== false) {
-    for (const match of matchSkills(effectiveUserText, skills)) {
+    for (const match of matchSkills(effectiveUserText, skills, { stats: skillStats })) {
       if (selectedSkills.length >= MAX_TURN_SKILLS) break;
       selectSkill(match.skill, "router");
     }
   }
   for (const sel of selectedSkills) {
+    loadedSkillNames.push(sel.skill.name);
+    try { recordSkillUse(sel.skill.name, { homeDir, use: true, success: false }); } catch { /* best-effort */ }
     logEvent({ kind: "skill", skill: sel.skill.name, reason: sel.reason });
     newLog("skill_load", { skill: sel.skill.name, reason: sel.reason });
     emit({
@@ -591,7 +666,13 @@ async function runTurn(opts = {}) {
       const store = ctx?.memory;
       if (!store || typeof store.write !== "function") return { ok: false, error: "Memory store is not available" };
       try {
-        const res = await store.write(key, value);
+        const optsForWrite = {
+          ...(args?.kind ? { kind: String(args.kind) } : {}),
+          ...(args?.scope ? { scope: String(args.scope) } : {}),
+          ...(Array.isArray(args?.tags) ? { tags: args.tags.map(String).slice(0, 12) } : {}),
+          projectDir,
+        };
+        const res = await store.write(key, value, optsForWrite);
         if (res?.ok !== false && ctx && typeof ctx === "object") {
           ctx._memTurns = 0;
           if (ctx.memTurns && typeof ctx.memTurns.set === "function") { try { ctx.memTurns.set(sessionId, 0); } catch { /* ignore */ } }
@@ -602,10 +683,54 @@ async function runTurn(opts = {}) {
       }
     },
     memory_read: (args) => {
+      const memory = require("./memory.cjs");
       const store = ctx?.memory;
-      if (!store || typeof store.read !== "function") return { ok: false, error: "Memory store is not available" };
+      const key = args?.key;
+      const query = String(args?.query ?? "").trim();
       try {
-        return { ok: true, text: store.read(args?.key) };
+        if (key && store && typeof store.read === "function") {
+          return { ok: true, text: store.read(key) };
+        }
+        if (query) {
+          if (store && typeof store.recall === "function") {
+            return { ok: true, query, text: store.recall({ query, projectDir }) || "(no matching memory)" };
+          }
+          const ranked = memory.recallMemoryBlock({ dataDir, projectDir, query });
+          if (ranked) return { ok: true, query, text: ranked };
+        }
+        if (store && typeof store.read === "function") {
+          const raw = store.read();
+          if (query && raw) return { ok: true, query, text: memory.rankMemoryText(raw, query, { maxChars: 4000 }) };
+          return { ok: true, text: raw };
+        }
+        const all = memory.recallMemoryBlock({ dataDir, projectDir, query: query || "", maxChars: 4000, limit: 50 });
+        return { ok: true, text: all || (key ? "" : "") };
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err) };
+      }
+    },
+    memory_forget: (args) => {
+      const memory = require("./memory.cjs");
+      const key = String(args?.key ?? "").trim();
+      const match = String(args?.match ?? "").trim();
+      const id = String(args?.id ?? "").trim();
+      if (!key && !match && !id) return { ok: false, error: "Provide key, match, or id to forget" };
+      try {
+        let result = { ok: true, removed: [] };
+        const store = ctx?.memory;
+        if (store && typeof store.forget === "function") {
+          const r = store.forget({ key, match, id, projectDir });
+          if (r && typeof r === "object") result = r;
+        } else if (store && typeof store.delete === "function" && key) {
+          store.delete(key);
+          result = { ok: true, removed: [{ key, scope: "global" }] };
+        }
+        // Also remove from on-disk stores (covers hosts whose memory object cannot forget).
+        if (!result.removed || !result.removed.length) {
+          const fr = memory.forgetMemory({ dataDir, projectDir, key, match, id });
+          result = { ok: true, removed: fr.removed || [], count: fr.count || 0 };
+        }
+        return { ...result, ok: true, count: result.count ?? (result.removed || []).length };
       } catch (err) {
         return { ok: false, error: String(err?.message ?? err) };
       }
@@ -665,6 +790,23 @@ async function runTurn(opts = {}) {
       logEvent({ kind: "skill", skill: skill.name, reason: "tool" });
       newLog("skill_load", { skill: skill.name, reason: "tool" });
       return buildSkillLoadResult(skill);
+    },
+    skill_save: (args) => {
+      const res = saveSkill({
+        name: args?.name,
+        description: args?.description,
+        body: args?.body,
+        tags: args?.tags,
+        scope: args?.scope,
+        homeDir,
+        projectDir,
+        skillsDir: skillsCfg.directory ? resolveSkillsDir(skillsCfg.directory, homeDir) : "",
+      });
+      if (res?.ok) {
+        logEvent({ kind: "skill_save", skill: res.name, scope: res.scope });
+        newLog("skill_save", { skill: res.name, scope: res.scope, updated: !!res.updated });
+      }
+      return res;
     },
     web_consult: (args) =>
       consultFrontier({ args, projectDir, fullAccess, askWeb: askWeb || ctx?.askWeb, signal, onEvent: emit }),

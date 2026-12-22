@@ -128,12 +128,65 @@ function Switch({ on, onChange }) {
   return <button className={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}><i /></button>;
 }
 
+/** Claude multi-account: extra API keys for one saved model; 429 auto-switches keys. */
+function AccountPanel({ model, toast }) {
+  const [list, setList] = useState(Array.isArray(model.accounts) ? model.accounts : []);
+  const [name, setName] = useState("");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    try { setList(await window.ketcode.models.accountsList(model.id)); } catch { /* list is best-effort */ }
+  };
+  useEffect(() => { refresh(); }, [model.id]);
+  async function add() {
+    if (!key.trim()) { toast("Paste an API key for the extra account"); return; }
+    setBusy(true);
+    try {
+      const r = await window.ketcode.models.accountAdd({ id: model.id, name: name.trim(), apiKey: key.trim() });
+      if (r?.ok) { setList(r.accounts ?? []); setName(""); setKey(""); toast("Account key added"); }
+      else toast(r?.error || "Could not add the key");
+    } catch (e) { toast(e.message); }
+    setBusy(false);
+  }
+  async function removeAccount(accountId) {
+    const r = await window.ketcode.models.accountRemove({ id: model.id, accountId });
+    setList(r?.accounts ?? []);
+  }
+  async function select(accountId) {
+    const r = await window.ketcode.models.accountSelect({ id: model.id, accountId });
+    if (r?.ok) setList(r.accounts ?? []);
+  }
+  return (
+    <div className="acct-panel">
+      <div className="acct-head">Extra account keys <span>a 429 on one key switches to the next automatically</span></div>
+      {list.length ? (
+        <div className="acct-list">
+          {list.map((a) => (
+            <div key={a.id} className={`acct-row${model.activeAccount === a.id ? " on" : ""}`}>
+              <button className="acct-pick" title="Use this key first" onClick={() => select(a.id)}>{model.activeAccount === a.id ? "*" : "o"}</button>
+              <span className="acct-name">{a.name || "Account"}</span>
+              <span className="acct-key">{a.hasKey ? "key saved" : "no key"}</span>
+              <button className="btn btn-sm2" onClick={() => removeAccount(a.id)}>Remove</button>
+            </div>
+          ))}
+        </div>
+      ) : <div className="acct-empty">No extra keys yet. The primary key above is used until one is added.</div>}
+      <div className="acct-add">
+        <input placeholder="Label (e.g. Claude work)" value={name} onChange={(e) => setName(e.target.value)} />
+        <input placeholder="API key" type="password" value={key} onChange={(e) => setKey(e.target.value)} />
+        <button className="btn" disabled={busy} onClick={add}>Add key</button>
+      </div>
+    </div>
+  );
+}
+
 export function ModelsPage({ models, onModels, toast }) {
   const [settings, setSettings] = useState(null);
   const [dialog, setDialog] = useState(null); // {edit}
   const [roleDefs, setRoleDefs] = useState(() => ["free:decider", "free:chat", "free:instructor", "free:coder", "free:search"].map((name) => ({ name, model: "" })));   // [{name, model}]
   const [roleSource, setRoleSource] = useState(""); // source entry id (URL + key cloned)
   const [routeMsg, setRouteMsg] = useState("");
+  const [acctOpen, setAcctOpen] = useState("");
   useEffect(() => { window.ketcode.settings.get().then(setSettings); }, []);
 
   async function move(id, dir) {
@@ -298,7 +351,7 @@ export function ModelsPage({ models, onModels, toast }) {
         </div>
         <div className="mlist">
           {ordered.length === 0 ? <div className="empty">No models yet. Add one — a local router or any OpenAI-compatible URL.</div> : ordered.map((m) => (
-            <div key={m.id} className="mrow2" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", m.id)}
+            <div key={m.id}><div className="mrow2" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", m.id)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={async (e) => {
                 e.preventDefault();
@@ -316,9 +369,12 @@ export function ModelsPage({ models, onModels, toast }) {
               <div className="mrow-actions">
                 <button className="btn btn-sm2" onClick={() => move(m.id, -1)} title="Earlier in fallback">↑</button>
                 <button className="btn btn-sm2" onClick={() => move(m.id, 1)} title="Later in fallback">↓</button>
+                <button className="btn btn-sm2" onClick={() => setAcctOpen((v) => v === m.id ? "" : m.id)}>{acctOpen === m.id ? "Hide keys" : `Keys${(m.accounts ?? []).length ? ` (${(m.accounts ?? []).length})` : ""}`}</button>
                 <button className="btn btn-sm2" onClick={() => setDialog({ edit: m })}>Edit</button>
                 <button className="danger-btn btn-sm2" onClick={() => remove(m.id)}>Delete</button>
               </div>
+            </div>
+            {acctOpen === m.id ? <AccountPanel model={m} toast={toast} /> : null}
             </div>
           ))}
         </div>

@@ -27,7 +27,11 @@ function summaryMessage(summary) {
   return { role: "system", content: text, text, pinned: true, memory: "chat_summary" };
 }
 
-/** Prepend the chat summary to a history list (once). */
+/**
+ * Append the chat summary to a history list (once).
+ * Placed at the END of the loaded window so the earlier prompt prefix stays stable
+ * for the KV cache and a refreshed summary only invalidates the tail.
+ */
 function withSummary(history, summary) {
   const list = Array.isArray(history) ? history : [];
   const msg = summaryMessage(summary);
@@ -35,7 +39,7 @@ function withSummary(history, summary) {
   if (list.some((m) => m && m.role === "system" && String(m.text ?? m.content ?? "").startsWith("[Summary of the earlier part"))) {
     return list;
   }
-  return [msg, ...list];
+  return [...list, msg];
 }
 
 /** Reopen: summary + recent messages, not the whole chat. */
@@ -496,6 +500,218 @@ function searchChats(query, { dataDir, sessions, limit = 20, excludeSessionId = 
   return { ok: true, query: q, total: results.length, results: results.slice(0, max) };
 }
 
+// ---- typed long-term memory records (global + project scope, relevance recall) ----
+const { readJson, writeJsonAtomic } = require("../util.cjs");
+const crypto = require("node:crypto");
+
+const RECORD_KINDS = ["fact", "preference", "project"];
+const MEMORY_FILE = "memory.json";
+const PROJECT_RECORDS_REL = path.join(".ketcode", "memory", "records.json");
+const MEMORY_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "what", "when", "where", "which", "have", "from",
+  "about", "into", "your", "you", "are", "was", "were", "will", "would", "could", "should", "does",
+  "did", "can", "not", "but", "use", "using", "please", "hello", "there", "fix", "app", "code",
+  "file", "make", "just", "like", "some", "then", "than", "them", "they", "his", "her", "its",
+]);
+
+function memoryFilePath(dataDir, projectDir, scope = "global") {
+  if (scope === "project") return projectDir ? path.join(String(projectDir), PROJECT_RECORDS_REL) : null;
+  return dataDir ? path.join(String(dataDir), MEMORY_FILE) : null;
+}
+
+function inferMemoryKind(key, value) {
+  const t = `${key} ${value}`.toLowerCase();
+  if (/\b(prefers?|likes?|dislikes?|favou?rite|style|tone|always|never|concise|short|verbose)\b/.test(t)) return "preference";
+  if (/\b(project|repo|repository|codebase|stack|framework|deploy|build|package)\b/.test(t)) return "project";
+  return "fact";
+}
+
+function recordId(scope, key) {
+  return `m-${crypto.createHash("sha1").update(`${scope}:${key}`).digest("hex").slice(0, 10)}`;
+}
+
+function normalizeRecord(key, raw, scope = "global") {
+  const obj = raw && typeof raw === "object" ? raw : { value: String(raw ?? "") };
+  const k = String(key ?? obj.key ?? "").trim().slice(0, 80);
+  const text = String(obj.value ?? obj.text ?? "").trim().slice(0, 8000);
+  return {
+    id: String(obj.id || recordId(scope === "project" ? "project" : "global", k)),
+    key: k,
+    value: text,
+    text,
+    scope: obj.scope === "project" || scope === "project" ? "project" : "global",
+    kind: RECORD_KINDS.includes(obj.kind) ? obj.kind : inferMemoryKind(k, text),
+    ts: Number(obj.ts) || Date.now(),
+    hits: Math.max(0, Number(obj.hits) || 0),
+    successes: Math.max(0, Number(obj.successes) || 0),
+    tags: Array.isArray(obj.tags) ? obj.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12) : [],
+  };
+}
+
+function readRecordMap(file) {
+  if (!file) return {};
+  try {
+    const raw = readJson(file, {});
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!k || k.startsWith("__")) continue;
+      out[k] = normalizeRecord(k, v, file.includes("records.json") ? "project" : "global");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeRecordMap(file, map) {
+  if (!file) return false;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeJsonAtomic(file, map);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function collectMemoryRecords({ dataDir, projectDir } = {}) {
+  const records = [];
+  const seen = new Set();
+  for (const [scope, dir] of [["project", projectDir], ["global", dataDir]]) {
+    const file = memoryFilePath(dataDir, projectDir, scope);
+    if (!file) continue;
+    const map = readRecordMap(file);
+    for (const rec of Object.values(map)) {
+      if (!rec.key && !rec.value) continue;
+      const sig = `${rec.key.toLowerCase()}|${rec.value.toLowerCase()}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      records.push({ ...rec, scope: rec.scope === "project" || scope === "project" ? "project" : "global" });
+    }
+  }
+  return records;
+}
+
+function memoryTokens(text) {
+  const out = [];
+  for (const tok of String(text ?? "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (tok.length >= 2 && !MEMORY_STOP_WORDS.has(tok) && !out.includes(tok)) out.push(tok);
+  }
+  return out;
+}
+
+/** Rank records against the current user text: token overlap first, then kind/hits/recency. */
+function rankMemoryRecords(records, query, { limit = 8, maxChars = 1800 } = {}) {
+  const q = memoryTokens(query);
+  const maxRows = Math.max(1, Math.min(50, Number(limit) || 8));
+  const cap = Math.max(200, Number(maxChars) || 1800);
+  const scored = (Array.isArray(records) ? records : []).map((r, idx) => {
+    const hay = new Set(memoryTokens(`${r.key} ${r.value} ${(r.tags || []).join(" ")}`));
+    let overlap = 0;
+    for (const tok of q) if (hay.has(tok)) overlap += 1;
+    const kindBoost = r.kind === "preference" ? 0.2 : r.kind === "project" ? 0.1 : 0;
+    const usageBoost = Math.min(0.6, (r.hits || 0) * 0.05 + (r.successes || 0) * 0.1);
+    const recency = r.ts ? Math.min(0.05, Math.max(0, (r.ts - 1700000000000) / 1e13)) : 0;
+    return { rec: r, idx, score: overlap * 3 + kindBoost + usageBoost + recency };
+  });
+  scored.sort((a, b) => b.score - a.score || (b.rec.ts || 0) - (a.rec.ts || 0) || a.idx - b.idx);
+  const picked = [];
+  let chars = 0;
+  let truncated = false;
+  for (const { rec } of scored) {
+    if (picked.length >= maxRows) { truncated = true; break; }
+    const text = String(rec.value ?? rec.text ?? "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const line = `- ${rec.key}: ${text}`;
+    if (chars + line.length + 1 > cap) { truncated = true; continue; }
+    picked.push({ rec, line });
+    chars += line.length + 1;
+  }
+  let block = picked.map((p) => p.line).join("\n");
+  if (truncated && block) block += "\n… (more facts available via memory_read)";
+  return { block, picked: picked.map((p) => p.rec), total: scored.length, truncated };
+}
+
+/** Load + rank all stored records (global and project) for the current turn. */
+function recallMemoryBlock({ dataDir, projectDir, query = "", limit = 8, maxChars = 1800 } = {}) {
+  const records = collectMemoryRecords({ dataDir, projectDir });
+  if (!records.length) return "";
+  const ranked = rankMemoryRecords(records, query, { limit, maxChars });
+  // Persist hit counters best-effort so often-recalled facts rise to the top later.
+  try {
+    const byScope = { global: new Map(), project: new Map() };
+    for (const rec of ranked.picked) byScope[rec.scope === "project" ? "project" : "global"].set(rec.key, rec);
+    for (const scope of ["global", "project"]) {
+      const file = memoryFilePath(dataDir, projectDir, scope);
+      if (!file) continue;
+      const map = readRecordMap(file);
+      let changed = false;
+      for (const [k, rec] of byScope[scope]) {
+        if (map[k]) { map[k] = { ...map[k], hits: (map[k].hits || 0) + 1 }; changed = true; }
+      }
+      if (changed) writeRecordMap(file, map);
+    }
+  } catch { /* hit counters are best-effort */ }
+  return ranked.block;
+}
+
+/** Rank legacy plain-text memory lines by token overlap, capped with a memory_read hint. */
+function rankMemoryText(raw, query = "", { maxChars = 1800, maxLines = 40 } = {}) {
+  const lines = String(raw ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const q = memoryTokens(query);
+  const cap = Math.max(200, Number(maxChars) || 1800);
+  const scored = lines.map((line, idx) => {
+    const hay = new Set(memoryTokens(line));
+    let overlap = 0;
+    for (const tok of q) if (hay.has(tok)) overlap += 1;
+    return { line, idx, score: overlap };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  const out = [];
+  let chars = 0;
+  let truncated = scored.length > maxLines;
+  for (const item of scored) {
+    const row = item.line.startsWith("- ") ? item.line : `- ${item.line}`;
+    if (out.length >= maxLines) { truncated = true; break; }
+    if (out.length && chars + row.length + 1 > cap) { truncated = true; break; }
+    out.push(row.length > cap ? `${row.slice(0, cap - 1)}…` : row);
+    chars += Math.min(row.length, cap) + 1;
+  }
+  let block = out.join("\n");
+  if (block.length > cap) { block = `${block.slice(0, cap - 24)}…`; truncated = true; }
+  if (truncated) block += "\n… (truncated; use memory_read for the full list)";
+  return block;
+}
+
+/** Remove records by exact key, id, or substring match. Works on both global and project stores. */
+function forgetMemory({ dataDir, projectDir, key = "", match = "", id = "" } = {}) {
+  const wantKey = String(key ?? "").trim().toLowerCase();
+  const wantId = String(id ?? "").trim();
+  const needle = String(match ?? "").trim().toLowerCase();
+  if (!wantKey && !wantId && !needle) return { ok: false, error: "Provide key, id, or match" };
+  const removed = [];
+  for (const scope of ["global", "project"]) {
+    const file = memoryFilePath(dataDir, projectDir, scope);
+    if (!file) continue;
+    const map = readRecordMap(file);
+    let changed = false;
+    for (const [k, rec] of Object.entries(map)) {
+      const kl = k.toLowerCase();
+      const hit = (wantKey && kl === wantKey) ||
+        (wantId && (rec.id === wantId || kl === wantId.toLowerCase())) ||
+        (needle && (kl.includes(needle) || String(rec.value || "").toLowerCase().includes(needle)));
+      if (!hit) continue;
+      delete map[k];
+      removed.push({ key: k, scope, kind: rec.kind, file });
+      changed = true;
+    }
+    if (changed) writeRecordMap(file, map);
+  }
+  return { ok: true, removed, count: removed.length, ...(removed.length ? {} : { note: "No matching memory found" }) };
+}
+
 module.exports = {
   CHAT_SUMMARY_PREFIX,
   summaryMessage,
@@ -527,4 +743,16 @@ module.exports = {
   sensitiveConfirmation,
   MEMORY_NUDGE_NOTE,
   memoryNudge,
+  RECORD_KINDS,
+  MEMORY_FILE,
+  PROJECT_RECORDS_REL,
+  memoryFilePath,
+  normalizeRecord,
+  readRecordMap,
+  writeRecordMap,
+  collectMemoryRecords,
+  rankMemoryRecords,
+  recallMemoryBlock,
+  rankMemoryText,
+  forgetMemory,
 };

@@ -9,7 +9,7 @@
  */
 
 const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "glob", "search_files", "list_files", "task_plan", "plan_task", "load_skill", "search_chats", "memory_read", "web_consult", "news_fetch", "web_search", "spawn_subagents", "spawn_subagent"]);
-const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write"]);
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write", "memory_forget", "skill_save"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [
   /\brm\s+(-[rf]+\s+|\/|-recurse|-force)/i,

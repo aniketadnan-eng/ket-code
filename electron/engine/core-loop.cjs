@@ -469,8 +469,9 @@ async function runCoreLoop({
       messages[i] = { ...m, content: stub, text: stub };
     }
     const note = `--- Summary of earlier work (written by the local summary model; verify before trusting) ---\n${summary.slice(0, 2500)}`;
-    const firstUser = messages.findIndex((m) => m && m.role === "user");
-    messages.splice(firstUser >= 0 ? firstUser : 0, 0, {
+    // Append at the END of the window so the previous prompt prefix stays byte-identical
+    // for KV cache reuse (the model reads the note right before its next step).
+    messages.push({
       role: "system",
       content: note,
       text: note,

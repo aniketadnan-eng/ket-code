@@ -109,6 +109,10 @@ function extractContextTokens(json, modelName) {
  * /v1/models (context_length, max_model_len, meta.n_ctx) and /props (n_ctx).
  * Cloud entries are not probed. Returns null when unavailable so callers can fall back.
  */
+const _probeCache = new Map(); // "url|model" -> { value, at, ttlMs }
+const PROBE_CACHE_TTL_MS = 5 * 60 * 1000;
+const PROBE_FAIL_TTL_MS = 30 * 1000;
+
 async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeoutMs = 1500 } = {}) {
   if (!entry) return null;
   const explicit = positiveInt(entry.contextTokens ?? entry.context_tokens);
@@ -117,6 +121,14 @@ async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeout
   if (typeof fetchImpl !== "function") return null;
   const raw = String(entry.url || "").trim();
   if (!raw) return null;
+  // Cache successful probes per endpoint+model so we don't hit /v1/models + /props every turn.
+  // Only cache the real fetch (tests injecting a fake fetch always get a fresh probe).
+  const useCache = fetchImpl === globalThis.fetch;
+  const cacheKey = `${raw}|${String(entry.model || "")}`;
+  if (useCache) {
+    const hit = _probeCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < hit.ttlMs) return hit.value;
+  }
   let u;
   try { u = new URL(raw.includes("://") ? raw : `http://${raw}`); } catch { return null; }
   const origin = u.origin;
@@ -141,9 +153,13 @@ async function probeContextTokens(entry, { fetchImpl = globalThis.fetch, timeout
       if (!res || !res.ok) continue;
       const json = await res.json();
       const n = extractContextTokens(json, entry.model);
-      if (n) return n;
+      if (n) {
+        if (useCache) _probeCache.set(cacheKey, { value: n, at: Date.now(), ttlMs: PROBE_CACHE_TTL_MS });
+        return n;
+      }
     } catch { /* try the next endpoint */ }
   }
+  if (useCache) _probeCache.set(cacheKey, { value: null, at: Date.now(), ttlMs: PROBE_FAIL_TTL_MS });
   return null;
 }
 

@@ -1030,4 +1030,106 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .set-search input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--accent-soft)}
 .set-empty{padding:10px;color:var(--text-faint);font-size:12.5px}
 
+/* ============================================================
+   OpenCode-style chat refresh (Phase 3)
+   Flat near-black canvas, hairline borders, compact monospace
+   tool rows, quiet message chrome, single blue accent. Keeps
+   every existing class/id and Ket branding untouched.
+   ============================================================ */
+:root{
+  --bg-sidebar:#0a0a0b;
+  --bg-main:#0e0e10;
+  --bg-card:#141416;
+  --bg-input:#111113;
+  --bg-modal:#151517;
+  --bg-hover:#1c1c20;
+  --bg-sunken:#09090b;
+  --line:#242428;
+  --line-soft:#1b1b1f;
+  --text:#ececef;
+  --text-dim:#a0a0a8;
+  --text-faint:#6d6d76;
+  --radius-card:10px;
+  --radius-btn:7px;
+  --topbar-h:46px;
+}
+.sidebar{background:var(--bg-sidebar);border-right:1px solid var(--line-soft);padding:12px 10px 10px}
+.sb-head{padding:2px 4px 8px}
+.sb-title{letter-spacing:-.01em;font-weight:650}
+.btn-new{background:var(--bg-card);border:1px solid var(--line);border-radius:8px;font-weight:550;transition:background var(--t),border-color var(--t)}
+.btn-new:hover{background:var(--bg-hover);border-color:#34343a}
+.sb-label{padding:8px 4px 4px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
+.sess{border-radius:7px;padding:6px 8px;font-size:12.5px;color:var(--text-dim);transition:background var(--t),color var(--t)}
+.sess:hover{background:var(--bg-hover);color:var(--text)}
+.sess.on{background:#1a1a1e;color:var(--text);font-weight:550}
+.mode{height:32px;border-radius:7px;font-size:12.5px}
+.mode.on{background:#17191f;border-color:#2c3444;color:var(--blue-soft)}
+.sb-foot{border-top:1px solid var(--line-soft);padding-top:8px}
+.topbar{border-bottom:1px solid var(--line-soft);background:var(--bg-main)}
+.topbar h1{font-size:13px;font-weight:600;letter-spacing:-.005em}
+.chat{padding:16px 24px 10px}
+.hello{font-size:26px;font-weight:650;letter-spacing:-.025em;background:none;color:var(--text);-webkit-text-fill-color:currentColor;margin:10px 0 2px}
+.sugg-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:14px 0 6px;max-width:740px}
+.sugg{width:220px;padding:11px 12px;border-radius:9px;background:var(--bg-card);border:1px solid var(--line-soft);text-align:left;transition:background var(--t),border-color var(--t)}
+.sugg:hover{background:var(--bg-hover);border-color:#303038;transform:none}
+.sugg b{font-size:12.5px;font-weight:600;margin-bottom:3px}
+.sugg b::after{content:"->";font-size:10px;opacity:.35}
+.sugg span{font-size:11px;color:var(--text-faint);line-height:1.4}
+.ket-hint{margin-top:10px;max-width:620px;text-align:center;font-size:11.5px;color:var(--text-faint);line-height:1.5}
+.msgs{width:min(780px,100%);gap:18px;padding:16px 0 12px}
+.me{background:#191b21;border:1px solid #262b36;border-radius:10px;padding:9px 12px;font-size:13.5px;max-width:82%;line-height:1.55}
+.bot{padding:0;font-size:14px;line-height:1.62;border-left:2px solid transparent;padding-left:2px}
+.bot .body{margin-top:1px}
+.bot .body p:first-child{margin-top:0}
+.msg-actions{opacity:.25;margin-top:6px}
+.bot:hover .msg-actions{opacity:1}
+.msg-actions button{border:1px solid transparent;border-radius:6px;font-size:11px;padding:2px 7px}
+.thinkblock{border-left:1px solid var(--line);padding-left:10px;margin:4px 0 8px}
+.thinkblock summary{font-size:11px;letter-spacing:.02em;color:var(--text-faint)}
+.toolcard{font-family:var(--mono);font-size:11.5px;line-height:1.45;border:1px solid var(--line-soft);border-left:2px solid #30343c;border-radius:6px;background:#101012;padding:5px 9px;margin:4px 0;transition:border-color var(--t),background var(--t)}
+.toolcard:hover{background:#131316;border-color:#2c2c32;border-left-color:#3b4150}
+.toolcard.running{border-left-color:var(--blue)}
+.toolcard.done{border-left-color:#3fb950}
+.toolcard.failed,.toolcard.denied{border-left-color:var(--danger)}
+.toolcard .t-head{gap:7px;min-height:20px}
+.toolcard .t-name{color:#c9d4e5;font-weight:600;font-size:11px;background:none;padding:0}
+.toolcard .t-sum{color:var(--text-dim);font-size:11.5px}
+.toolcard .t-state{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint);margin-left:auto;flex:none}
+.toolcard.running .t-state{color:var(--blue)}
+.toolcard.done .t-state{color:#3fb950}
+.toolcard .t-args{color:var(--text-faint);font-size:11px;margin-top:3px}
+.toolcard .t-result{background:var(--bg-sunken);border:1px solid var(--line-soft);border-radius:5px;padding:6px 8px;font-size:11px;max-height:180px;margin-top:5px}
+.diffcard{border-radius:8px;border-color:var(--line-soft);background:#101012}
+.diffcard-head{padding:6px 10px}
+.diffcard-patch{font-size:11px;padding:8px 10px}
+.composer-wrap{border-top:1px solid var(--line-soft);background:var(--bg-main);padding:12px 24px 16px}
+.composer{width:min(780px,100%);background:var(--bg-card);border:1px solid var(--line);border-radius:12px;padding:8px 10px;box-shadow:none;transition:border-color var(--t),box-shadow var(--t)}
+.composer:focus-within{border-color:#3a4252;box-shadow:0 0 0 2px rgba(91,155,255,.12)}
+.composer textarea{font-size:13.5px;line-height:1.55;color:var(--text)}
+.composer button,.composer .icon-btn{border-radius:7px}
+.orch-strip{background:#111114;border:1px solid var(--line-soft);border-radius:8px;padding:7px 9px}
+.orch-stage{font-size:10px;letter-spacing:.08em}
+#send{border-radius:8px;background:var(--blue);color:#08101f;font-weight:650}
+#send:hover{background:var(--blue-press)}
+#stop{border-radius:8px}
+.mention-pop,.palette,.modal{border-radius:10px;border-color:var(--line);box-shadow:0 16px 40px rgba(0,0,0,.55)}
+.ctx-badge{border-radius:999px;font-family:var(--mono);font-size:10px;letter-spacing:.02em}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Claude multi-account panel in Models */
+.acct-panel{margin:4px 0 10px 18px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:8px;background:var(--bg-sunken)}
+.acct-head{font-size:12px;font-weight:600;color:var(--text);margin-bottom:7px}
+.acct-head span{font-weight:400;color:var(--text-faint);font-size:11px;margin-left:6px}
+.acct-list{display:flex;flex-direction:column;gap:4px;margin-bottom:7px}
+.acct-row{display:flex;align-items:center;gap:8px;padding:4px 6px;border:1px solid var(--line-soft);border-radius:6px;background:var(--bg-card)}
+.acct-row.on{border-color:rgba(91,155,255,.45)}
+.acct-pick{width:20px;height:20px;border-radius:5px;border:1px solid var(--line);background:var(--bg-input);color:var(--blue-soft);font:11px var(--mono)}
+.acct-name{font-size:12px;color:var(--text)}
+.acct-key{font-size:10.5px;color:var(--text-faint);margin-left:auto;font-family:var(--mono)}
+.acct-empty{font-size:11.5px;color:var(--text-faint);margin-bottom:7px}
+.acct-add{display:flex;gap:6px;flex-wrap:wrap}
+.acct-add input{flex:1;min-width:140px;background:var(--bg-input);border:1px solid var(--line);border-radius:6px;padding:5px 8px;color:var(--text);font-size:12px;outline:none}
+.acct-add input:focus{border-color:var(--blue)}
+.acct-add button{border-radius:6px}
+
 /* Finished run with no answer text: one quiet line instead of an empty reply. */

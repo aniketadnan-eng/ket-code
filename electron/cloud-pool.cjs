@@ -208,39 +208,53 @@ async function dispatchWorkerTask(taskSpec, providers, opts = {}) {
       continue;
     }
     const gate = gateFor(entry, opts);
-    let res = null;
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        res = await gate.run(() => withHardTimeout((sig) => callProvider(entry, taskSpec, { signal: sig, timeoutMs }), timeoutMs, opts.signal));
-        break;
-      } catch (e) {
-        if (opts.signal?.aborted) throw e; // user Stop propagates, never a provider failure
-        if (isRateLimited(e)) {
-          if (attempt < DEFAULTS.rateLimitRetries) {
-            note(`${name} rate limited — backing off (retry ${attempt + 1}/${DEFAULTS.rateLimitRetries})`);
-            await sleep(backoffMs(attempt, DEFAULTS.backoffBaseMs, DEFAULTS.backoffMaxMs, random), opts.signal);
-            continue;
+    // Claude multi-account: try each saved key for this provider before moving on.
+    const accountKeys = (Array.isArray(entry.accounts) ? entry.accounts : []).filter((a) => a && a.apiKey);
+    const candidates = accountKeys.length
+      ? accountKeys.map((a) => ({ ...entry, apiKey: a.apiKey, accountId: a.id, accountName: a.name }))
+      : [entry];
+    for (let ci = 0; ci < candidates.length; ci += 1) {
+      const candidate = candidates[ci];
+      const acctLabel = candidate.accountName ? `${name} (${candidate.accountName})` : name;
+      let res = null;
+      let rateLimited = false;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          res = await gate.run(() => withHardTimeout((sig) => callProvider(candidate, taskSpec, { signal: sig, timeoutMs }), timeoutMs, opts.signal));
+          break;
+        } catch (e) {
+          if (opts.signal?.aborted) throw e; // user Stop propagates, never a provider failure
+          if (isRateLimited(e)) {
+            if (attempt < DEFAULTS.rateLimitRetries) {
+              note(`${acctLabel} rate limited - backing off (retry ${attempt + 1}/${DEFAULTS.rateLimitRetries})`);
+              await sleep(backoffMs(attempt, DEFAULTS.backoffBaseMs, DEFAULTS.backoffMaxMs, random), opts.signal);
+              continue;
+            }
+            rateLimited = true;
+            lastReason = `${acctLabel}: ${e?.message ?? e} (rate limited, breaker untouched)`;
+            note(`${acctLabel} still rate limited${ci < candidates.length - 1 ? " - switching account" : " - next provider"}`);
+          } else {
+            breaker.recordFailure(entry);
+            lastReason = `${acctLabel}: ${e?.message ?? e}`;
+            note(`${acctLabel} failed (${e?.message ?? e}) - next provider`);
           }
-          lastReason = `${name}: ${e?.message ?? e} (rate limited, breaker untouched)`;
-          note(`${name} still rate limited — next provider`);
-        } else {
-          breaker.recordFailure(entry);
-          lastReason = `${name}: ${e?.message ?? e}`;
-          note(`${name} failed (${e?.message ?? e}) — next provider`);
+          break;
         }
+      }
+      if (!res) {
+        if (rateLimited && ci < candidates.length - 1) continue;
         break;
       }
+      const v = validateWorkerOutput(res, taskSpec);
+      if (!v.ok) {
+        breaker.recordFailure(entry);
+        lastReason = `${acctLabel}: ${v.reason}`;
+        note(`${acctLabel} output rejected (${v.reason}) - next provider`);
+        break;
+      }
+      breaker.recordSuccess(entry);
+      return { ok: true, provider: entry.id ?? name, result: res };
     }
-    if (!res) continue;
-    const v = validateWorkerOutput(res, taskSpec);
-    if (!v.ok) {
-      breaker.recordFailure(entry);
-      lastReason = `${name}: ${v.reason}`;
-      note(`${name} output rejected (${v.reason}) — next provider`);
-      continue;
-    }
-    breaker.recordSuccess(entry);
-    return { ok: true, provider: entry.id ?? name, result: res };
   }
 
   const local = opts.local === true ? LOCAL_ENTRY : opts.local;

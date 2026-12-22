@@ -66,7 +66,11 @@ class SessionStore {
     const prev = this.data[session.id];
     const now = Date.now();
     const allowCloudImages = session.allowCloudImages !== undefined ? session.allowCloudImages === true : prev?.allowCloudImages === true;
+    // Preserve fields this older writer does not know about (chatUrl, summary, future flags)
+    // instead of rebuilding the record from scratch and silently dropping them.
     const s = {
+      ...(prev || {}),
+      ...session,
       id: session.id,
       mode: session.mode ?? prev?.mode ?? 0,
       title: String(session.title ?? prev?.title ?? "New session").slice(0, 80),
@@ -75,15 +79,21 @@ class SessionStore {
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
       msgs: (session.msgs ?? prev?.msgs ?? []).slice(-MAX_MESSAGES).map(clampMsg),
-      ...(allowCloudImages ? { allowCloudImages: true } : {}),
-      ...((session.summary ?? prev?.summary) != null ? { summary: session.summary ?? prev?.summary, summaryUpTo: session.summaryUpTo ?? prev?.summaryUpTo ?? 0 } : {}),
-      ...((session.chatUrl ?? prev?.chatUrl) != null ? { chatUrl: session.chatUrl ?? prev?.chatUrl } : {}),
     };
+    if (allowCloudImages) s.allowCloudImages = true;
+    else delete s.allowCloudImages;
+    if ((session.summary ?? prev?.summary) != null) {
+      s.summary = session.summary ?? prev?.summary;
+      s.summaryUpTo = session.summaryUpTo ?? prev?.summaryUpTo ?? 0;
+    }
+    if ((session.chatUrl ?? prev?.chatUrl) != null) s.chatUrl = session.chatUrl ?? prev?.chatUrl;
     this.data[s.id] = s;
     this.persist();
     this.emit("save", s);
     return s;
   }
+  /** Full sessions (including messages) for background growth/analysis. */
+  all() { return Object.values(this.data).filter((s) => s && Array.isArray(s.msgs)); }
   /** Moves the session to the grace list; purged from disk after the undo window. */
   delete(id) {
     const s = this.data[id];

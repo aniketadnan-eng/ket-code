@@ -144,18 +144,137 @@ function readFileTool(args, ctx) {
 }
 
 class Memory {
-  constructor(dir) { this.file = path.join(dir, "memory.json"); this.data = readJson(this.file, {}); }
-  write(key, value) {
-    this.data[String(key).slice(0, 80)] = { value: String(value).slice(0, 8000), ts: Date.now() };
-    writeJsonAtomic(this.file, this.data);
-    return { ok: true, key };
+  constructor(dir, { projectDir = "" } = {}) {
+    this.dir = dir;
+    this.file = path.join(dir, "memory.json");
+    this.projectDir = projectDir;
+    this.data = readJson(this.file, {});
+    if (!this.data || typeof this.data !== "object" || Array.isArray(this.data)) this.data = {};
   }
-  read(key) {
-    if (key) return this.data[String(key)]?.value ?? "";
-    return Object.entries(this.data).map(([k, v]) => `${k}: ${v.value}`).join("\n");
+  _memoryModule() { return require("./engine/memory.cjs"); }
+  _projectFile(projectDir) {
+    const dir = projectDir || this.projectDir;
+    return dir ? path.join(String(dir), ".ketcode", "memory", "records.json") : null;
+  }
+  _valueOf(v) {
+    if (v == null) return "";
+    if (typeof v === "string") return v;
+    return String(v.value ?? v.text ?? "");
+  }
+  write(key, value, opts = {}) {
+    const meta = opts && typeof opts === "object" ? opts : {};
+    const k = String(key).slice(0, 80);
+    const mem = this._memoryModule();
+    const projectDir = meta.projectDir || this.projectDir || "";
+    let scope = meta.scope === "project" || meta.scope === "global" ? meta.scope : "";
+    const kind = ["fact", "preference", "project"].includes(meta.kind) ? meta.kind : undefined;
+    if (!scope) scope = kind === "project" && projectDir ? "project" : "global";
+    const file = scope === "project" ? this._projectFile(projectDir) : this.file;
+    if (scope === "project" && !file) return { ok: false, error: "projectDir is required for project memory" };
+    const map = scope === "project" ? mem.readRecordMap(file) : this.data;
+    const prev = map[k] && typeof map[k] === "object" ? map[k] : null;
+    const rec = mem.normalizeRecord(k, {
+      ...(prev || {}),
+      value: String(value).slice(0, 8000),
+      text: String(value).slice(0, 8000),
+      ts: Date.now(),
+      scope,
+      ...(kind ? { kind } : {}),
+      ...(Array.isArray(meta.tags) ? { tags: meta.tags } : {}),
+    }, scope);
+    map[k] = rec;
+    if (scope === "project") mem.writeRecordMap(file, map);
+    else {
+      this.data[k] = rec;
+      writeJsonAtomic(this.file, this.data);
+    }
+    return { ok: true, key: k, scope, kind: rec.kind, id: rec.id };
+  }
+  read(key, opts = {}) {
+    if (key) {
+      if (this.data[String(key)] !== undefined) return this._valueOf(this.data[String(key)]);
+      const pf = this._projectFile(opts?.projectDir);
+      if (pf) {
+        const rec = this._memoryModule().readRecordMap(pf)[String(key)];
+        if (rec) return this._valueOf(rec);
+      }
+      return "";
+    }
+    const lines = Object.entries(this.data).map(([k, v]) => `${k}: ${this._valueOf(v)}`);
+    const pf = this._projectFile(opts?.projectDir);
+    if (pf) {
+      const pmap = this._memoryModule().readRecordMap(pf);
+      for (const [k, rec] of Object.entries(pmap)) {
+        if (this.data[k] === undefined) lines.push(`${k}: ${this._valueOf(rec)}`);
+      }
+    }
+    return lines.join("\n");
+  }
+  /** Relevance-ranked recall across global + project records. Returns "" when empty. */
+  recall({ query = "", projectDir = "", limit = 8, maxChars = 1800 } = {}) {
+    const mem = this._memoryModule();
+    const records = [];
+    const seen = new Set();
+    for (const [k, v] of Object.entries(this.data)) {
+      const rec = mem.normalizeRecord(k, v, "global");
+      if (!rec.key && !rec.value) continue;
+      seen.add(`${rec.key.toLowerCase()}|${rec.value.toLowerCase()}`);
+      records.push(rec);
+    }
+    const pf = this._projectFile(projectDir);
+    if (pf) {
+      for (const rec of Object.values(mem.readRecordMap(pf))) {
+        const sig = `${rec.key.toLowerCase()}|${rec.value.toLowerCase()}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        records.push({ ...rec, scope: "project" });
+      }
+    }
+    if (!records.length) return "";
+    const ranked = mem.rankMemoryRecords(records, query, { limit, maxChars });
+    for (const rec of ranked.picked) {
+      const map = rec.scope === "project" ? null : this.data;
+      if (map && map[rec.key] && typeof map[rec.key] === "object") {
+        map[rec.key].hits = (Number(map[rec.key].hits) || 0) + 1;
+      }
+    }
+    return ranked.block;
+  }
+  forget({ key = "", match = "", id = "", projectDir = "" } = {}) {
+    const mem = this._memoryModule();
+    const removed = [];
+    const wantKey = String(key ?? "").trim();
+    const wantId = String(id ?? "").trim();
+    const needle = String(match ?? "").trim().toLowerCase();
+    if (!wantKey && !wantId && !needle) return { ok: false, error: "Provide key, id, or match" };
+    for (const [k, v] of Object.entries(this.data)) {
+      const rec = mem.normalizeRecord(k, v, "global");
+      const hit = (wantKey && k.toLowerCase() === wantKey.toLowerCase()) ||
+        (wantId && (rec.id === wantId || k.toLowerCase() === wantId.toLowerCase())) ||
+        (needle && (k.toLowerCase().includes(needle) || rec.value.toLowerCase().includes(needle)));
+      if (!hit) continue;
+      delete this.data[k];
+      removed.push({ key: k, scope: "global", kind: rec.kind });
+    }
+    if (removed.length) writeJsonAtomic(this.file, this.data);
+    const pf = this._projectFile(projectDir);
+    if (pf) {
+      const res = mem.forgetMemory({ projectDir: projectDir || this.projectDir, key: wantKey, match: needle, id: wantId });
+      for (const r of res.removed || []) removed.push(r);
+    }
+    return { ok: true, removed, count: removed.length, ...(removed.length ? {} : { note: "No matching memory found" }) };
   }
   keys() { return Object.keys(this.data); }
-  delete(key) { delete this.data[String(key)]; writeJsonAtomic(this.file, this.data); }
+  delete(key) {
+    const k = String(key);
+    delete this.data[k];
+    writeJsonAtomic(this.file, this.data);
+    const pf = this._projectFile(this.projectDir);
+    if (pf) {
+      const map = this._memoryModule().readRecordMap(pf);
+      if (map[k]) { delete map[k]; this._memoryModule().writeRecordMap(pf, map); }
+    }
+  }
 }
 
 /** Escapes like PowerShell regex-free where used; walks a tree with hard caps. */

@@ -479,6 +479,21 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
     } else {
       runSummary();
     }
+    // Phase 5 growth: every ~10 minutes, promote a fix that repeated across 3+ chats
+    // into a project/global skill. Runs off the turn path; never blocks the reply.
+    if (Date.now() - (state.lastGrowthAt || 0) > 10 * 60 * 1000) {
+      state.lastGrowthAt = Date.now();
+      const timer = setTimeout(() => {
+        try {
+          require("./engine/growth.cjs").maybePromoteSkills({
+            sessions: stores.sessions.all(),
+            homeDir: require("node:os").homedir(),
+            projectDir: stores.settings.get().projects?.current || "",
+          });
+        } catch { /* growth is best-effort */ }
+      }, 15000);
+      if (timer.unref) timer.unref();
+    }
   }
 }
 
@@ -953,6 +968,10 @@ function registerIpc() {
   ipcMain.handle("models:list", () => stores.keystore.list());
   ipcMain.handle("models:save", (_e, entry) => stores.keystore.save(entry));
   ipcMain.handle("models:delete", (_e, id) => { stores.keystore.remove(id); return { ok: true }; });
+  ipcMain.handle("models:accountsList", (_e, id) => stores.keystore.listAccounts(id));
+  ipcMain.handle("models:accountAdd", (_e, { id, name, apiKey } = {}) => stores.keystore.addAccount(id, { name, apiKey }));
+  ipcMain.handle("models:accountRemove", (_e, { id, accountId } = {}) => stores.keystore.removeAccount(id, accountId));
+  ipcMain.handle("models:accountSelect", (_e, { id, accountId } = {}) => stores.keystore.selectAccount(id, accountId));
   ipcMain.handle("models:fetchList", async (_e, cfg) => require("./providers.cjs").fetchModels(cfg));
   // Create/update the free:<role> entries from a source entry (URL + key cloned; keys never leave main)
   ipcMain.handle("models:setupRoles", (_e, { sourceId, defs }) => {

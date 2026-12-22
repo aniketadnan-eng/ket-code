@@ -10,6 +10,10 @@ const MAX_RULE_BYTES = 4096;
 const SYSTEM_TEMPLATE_FILE = path.join(__dirname, "prompts", "system.md");
 
 let _templateCache = { mtimeMs: -1, text: "" };
+// Per-input prompt memo: repeated turns in the same session/workspace rebuild the same
+// string; caching avoids re-reading context files and keeps the prefix byte-identical.
+const _promptCache = new Map();
+const PROMPT_CACHE_MAX = 32;
 
 /** Static base prompt lives in prompts/system.md (same layout idea as Letta/Goose/OpenCode). */
 function loadSystemTemplate() {
@@ -79,6 +83,14 @@ function buildSystemPrompt({
   tierLabel = "",
   modelId = "",
 } = {}) {
+  const cacheKey = JSON.stringify([
+    mode, projectDir, homeDir, fullAccess, skillsCatalog, skillsCatalogCap,
+    profileBlock, extraPrompt, includePersonal, tierLabel, modelId,
+    new Date().toISOString().slice(0, 10),
+  ]);
+  const cached = _promptCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   // Static base rules first (keep projectDir out of the static prefix when fullAccess is on).
   const parts = [renderBase({ mode, projectDir: "", fullAccess })];
 
@@ -108,7 +120,13 @@ function buildSystemPrompt({
   }
   parts.push(`Environment: Windows, shell is cmd.exe or PowerShell, working folder: ${projectDir || "."}. Date: ${new Date().toISOString().slice(0, 10)}.`);
 
-  return parts.join("\n\n");
+  const built = parts.join("\n\n");
+  if (_promptCache.size >= PROMPT_CACHE_MAX) {
+    const firstKey = _promptCache.keys().next().value;
+    _promptCache.delete(firstKey);
+  }
+  _promptCache.set(cacheKey, built);
+  return built;
 }
 
 module.exports = { buildSystemPrompt, promptPrefixHash, PREFIX_HASH_CHARS, MAX_RULE_BYTES, SYSTEM_TEMPLATE_FILE, loadSystemTemplate };

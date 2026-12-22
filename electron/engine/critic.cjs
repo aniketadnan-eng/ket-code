@@ -63,8 +63,11 @@ async function reviewEdits({
 
   const diffLines = diff ? diff.split("\n").length : 0;
   const isSmallVerifiedDiff = isVerified && editedFiles.length <= 3 && diffLines <= 120;
+  // Skip the extra local-LLM review on single-file edits or when syntax already
+  // passes and the diff is small; it stalls the single local serial slot.
+  const skipLlmReview = isVerified && (editedFiles.length <= 1 || (issues.length === 0 && diffLines <= 80));
 
-  if (issues.length === 0 && !isSmallVerifiedDiff && typeof callLocal === "function" && diff.trim()) {
+  if (issues.length === 0 && !isSmallVerifiedDiff && !skipLlmReview && typeof callLocal === "function" && diff.trim()) {
     try {
       const res = await callLocal({
         prompt: `Review this git diff against the user request. Reply "OK" if it looks good, or list concrete bugs.\nRequest: ${userText}\nDiff:\n${diff.slice(0, 4000)}`,

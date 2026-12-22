@@ -875,6 +875,14 @@ export function App() {
                 <div className={`chat${cur ? "" : " on"}`} id="empty">
                   <KetCat pose="wave" size={300} className="ket" />
                   <div className="hello" id="hello">Hi! What should Ket Code work on?</div>
+                  <div className="sugg-row">
+                    {(m[3] ?? []).map(([title, sub]) => (
+                      <button key={title} className="sugg" onClick={() => send(title)}>
+                        <b>{title}</b><span>{sub}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ket-hint">Ket remembers durable facts and learns reusable skills as you work. Type @ to attach a file, / for commands.</div>
                 </div>
                 <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
                   <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>

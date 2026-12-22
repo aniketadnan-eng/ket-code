@@ -277,14 +277,24 @@ function requestBody(cfg) {
     // For quick chat, explicitly disabling reasoning must also disable Qwen's template
     // thinking mode; otherwise it silently burns the chat token budget on hidden thoughts.
     const effortDisablesThinking = requestedEffort === "off" || requestedEffort === "none";
-    const enableThinking = effortDisablesThinking
+    // Thinking is opt-in: tools default to light reasoning ("low") when the caller did not pick
+    // an effort; explicit "off"/"none" or chat_template_kwargs.enable_thinking:false disables it.
+    const explicitCtk = sampling?.chat_template_kwargs && typeof sampling.chat_template_kwargs === "object"
+      ? sampling.chat_template_kwargs
+      : null;
+    const explicitThinkingOff = explicitCtk && explicitCtk.enable_thinking === false && !requestedEffort;
+    const effectiveEffort = effortDisablesThinking || explicitThinkingOff
+      ? (requestedEffort || "off")
+      : (requestedEffort || (hasTools ? "low" : "off"));
+    const enableThinking = effortDisablesThinking || explicitThinkingOff
       ? false
-      : (hasTools || Boolean(requestedEffort) || sampling?.chat_template_kwargs?.enable_thinking === true);
-    const baseSampling = hasTools || sampling?.reasoning_effort != null
+      : (Boolean(effectiveEffort) && effectiveEffort !== "off" && effectiveEffort !== "none") ||
+        sampling?.chat_template_kwargs?.enable_thinking === true;
+    const baseSampling = hasTools || sampling?.reasoning_effort != null || explicitThinkingOff
       ? {
           ...(sampling || {}),
           chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: enableThinking },
-          reasoning_effort: sampling?.reasoning_effort ?? (hasTools ? "low" : "off"),
+          reasoning_effort: effectiveEffort,
         }
       : sampling;
     sampling = { ...polyStrataSampling(baseSampling), cache_prompt: true };
@@ -619,15 +629,37 @@ async function completeStream(cfg, onEvent, { signal, timeoutMs } = {}) {
 async function completeWithFallback(cfg, onEvent, { signal, timeoutMs, maxRetries = 2 } = {}) {
   // Transient provider failures (429/502/503/408 and transport errors) get up to 2 same-model
   // retries with backoff; once exhausted the error goes to the caller's model walk (agent.cjs).
+  // Claude multi-account: a 429 rotates to the next saved account key for the SAME model before
+  // spending a retry, so a rate-limited account never stalls the turn.
   const TRANSIENT = new Set([429, 502, 503, 408]);
+  const accounts = (Array.isArray(cfg.accounts) ? cfg.accounts : []).filter((a) => a && a.apiKey);
+  let cfgNow = cfg;
+  let accountIdx = accounts.length > 1
+    ? Math.max(0, accounts.findIndex((a) => a.id && a.id === cfg.accountId))
+    : -1;
+  const triedAccounts = new Set(accountIdx >= 0 ? [accounts[accountIdx].id] : []);
   let res;
   let attempt = 0;
   for (;;) {
-    try { res = await completeStream(cfg, onEvent, { signal, timeoutMs }); break; }
+    try { res = await completeStream(cfgNow, onEvent, { signal, timeoutMs }); break; }
     catch (e) {
       if (e.aborted || signal?.aborted) throw e;
       const transient = (e.status != null && TRANSIENT.has(e.status)) || String(e.message ?? "").startsWith("Connection failed");
       if (!transient) { emitError(onEvent, e); res = { text: "", toolCalls: [], empty: true }; break; }
+      if (e.status === 429 && accounts.length > 1) {
+        let next = -1;
+        for (let i = 1; i < accounts.length; i += 1) {
+          const idx = (accountIdx + i) % accounts.length;
+          if (!triedAccounts.has(accounts[idx].id)) { next = idx; break; }
+        }
+        if (next >= 0) {
+          accountIdx = next;
+          triedAccounts.add(accounts[next].id);
+          cfgNow = { ...cfg, apiKey: accounts[next].apiKey, accountId: accounts[next].id };
+          try { onEvent?.({ accountSwitch: { id: accounts[next].id, name: accounts[next].name, model: cfg.model } }); } catch { /* UI callback */ }
+          continue;
+        }
+      }
       if (attempt >= maxRetries) throw e;
       attempt += 1;
       await new Promise((r) => setTimeout(r, e.status === 429 ? 1200 : 400));
@@ -636,11 +668,11 @@ async function completeWithFallback(cfg, onEvent, { signal, timeoutMs, maxRetrie
   if (res.empty && !(res.toolCalls ?? []).length) {
     let full = null;
     try {
-      full = await complete(cfg, { signal, timeoutMs });
+      full = await complete(cfgNow, { signal, timeoutMs });
       if (full.text || (full.toolCalls ?? []).length) return full;
     } catch (e) { if (e.aborted || signal?.aborted) throw e; /* both paths empty */ }
     // last resort: a reasoning-only stream (some free proxies emit reasoning_content and
-    // no content) — returning the reasoning beats a silent "empty reply" error
+    // no content) - returning the reasoning beats a silent "empty reply" error
     if (res.reasoning && String(res.reasoning).trim()) return { ...res, text: String(res.reasoning), empty: false };
     if (full && !full.text && full.reasoning && String(full.reasoning).trim()) return { ...full, text: String(full.reasoning), empty: false };
   }

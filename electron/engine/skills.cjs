@@ -384,7 +384,89 @@ function tokenize(text) {
  * Score skill name + description against the user message by lowercased token overlap.
  * Returns matches at or above the threshold, sorted by score then name.
  */
-function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD } = {}) {
+/** Save a reusable skill as <root>/<name>/SKILL.md with YAML frontmatter. */
+function saveSkill({ name, description, body, tags = [], scope = "global", homeDir = os.homedir(), projectDir = "", skillsDir = "" } = {}) {
+  const rawName = String(name ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9._-]/g, "");
+  if (!rawName || rawName.length > MAX_NAME_CHARS || !VALID_NAME_RE.test(rawName)) {
+    return { ok: false, error: "Invalid skill name. Use kebab-case letters, digits, dot, underscore or dash." };
+  }
+  const desc = String(description ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION_CHARS);
+  if (!desc) return { ok: false, error: "description is required" };
+  const textBody = normalizeNewlines(body).trim();
+  if (!textBody) return { ok: false, error: "body is required" };
+  try {
+    const { detectSecret } = require("./memory.cjs");
+    if (detectSecret(textBody) || detectSecret(desc)) {
+      return { ok: false, code: "forbidden", error: "Never save keys, passwords, tokens or secrets in a skill." };
+    }
+  } catch { /* safety check is best-effort */ }
+  const scopeOut = scope === "project" ? "project" : "global";
+  let root;
+  if (scopeOut === "project") {
+    if (!projectDir) return { ok: false, error: "A project folder is required to save a project skill." };
+    root = path.join(String(projectDir), ".ketcode", "skills");
+  } else {
+    root = skillsDir ? resolveSkillsDir(skillsDir, homeDir) : path.join(homeDir || os.homedir(), ".ketcode", "skills");
+  }
+  const dir = path.join(root, rawName);
+  const file = path.join(dir, SKILL_FILE);
+  const existed = fs.existsSync(file);
+  const tagList = (Array.isArray(tags) ? tags : typeof tags === "string" ? tags.split(",") : [])
+    .map((t) => String(t).replace(/[\r\n,]/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  const front = ["---", `name: ${rawName}`, `description: ${desc}`];
+  if (tagList.length) front.push(`tags: ${tagList.join(", ")}`);
+  front.push("---", "", textBody, "");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, front.join("\n"), "utf8");
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    return { ok: false, error: `Could not save skill: ${err?.message ?? err}` };
+  }
+  return { ok: true, name: rawName, description: desc, tags: tagList, scope: scopeOut, file, created: !existed, updated: existed };
+}
+
+// ---- skill usage stats (powers auto-match boosting and growth) ----
+function usageFile(homeDir = os.homedir()) {
+  return path.join(homeDir || os.homedir(), ".ketcode", "skills", ".usage.json");
+}
+
+function skillUsageStats(homeDir = os.homedir()) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(usageFile(homeDir), "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordSkillUse(name, { homeDir = os.homedir(), success = false, use = true } = {}) {
+  const key = String(name ?? "").trim().toLowerCase();
+  if (!key) return null;
+  const stats = skillUsageStats(homeDir);
+  const cur = stats[key] && typeof stats[key] === "object" ? stats[key] : { uses: 0, successes: 0 };
+  const next = {
+    uses: Math.max(0, Number(cur.uses) || 0) + (use ? 1 : 0),
+    successes: Math.max(0, Number(cur.successes) || 0) + (success ? 1 : 0),
+    lastUsed: Date.now(),
+    ...(success ? { lastSuccess: Date.now() } : {}),
+  };
+  stats[key] = next;
+  try {
+    const file = usageFile(homeDir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(stats, null, 2), "utf8");
+    fs.renameSync(tmp, file);
+  } catch { /* stats are best-effort */ }
+  return next;
+}
+
+/** Apply usage stats to ranked matches (success rate + frequency boost, capped). */
+function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD, stats = null } = {}) {
   const userTokens = tokenize(userText);
   if (!userTokens.size) return [];
   const out = [];
@@ -395,7 +477,13 @@ function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD } = {
     for (const tok of skillTokens) {
       if (userTokens.has(tok)) matched.push(tok);
     }
-    if (matched.length >= threshold) out.push({ skill, score: matched.length, matched });
+    if (matched.length >= threshold) {
+      const st = stats && typeof stats === "object" ? stats[String(skill.name).toLowerCase()] : null;
+      const uses = Number(st?.uses) || 0;
+      const successes = Number(st?.successes) || 0;
+      const boost = st ? Math.min(0.9, Math.min(0.45, uses * 0.05) + (uses ? Math.min(0.45, (successes / uses) * 0.3) : 0)) : 0;
+      out.push({ skill, score: matched.length + boost, matched });
+    }
   }
   out.sort((a, b) => b.score - a.score || String(a.skill.name).localeCompare(String(b.skill.name)));
   return out;
@@ -452,6 +540,9 @@ module.exports = {
   tokenize,
   matchSkills,
   parseSlashSkill,
+  saveSkill,
+  skillUsageStats,
+  recordSkillUse,
   SKILL_MATCH_THRESHOLD,
   MAX_TURN_SKILLS,
 };

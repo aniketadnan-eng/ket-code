@@ -15,6 +15,8 @@ const ENGINE_TOOL_DEFS = [
         path: { type: "string", description: "File path relative to the project folder" },
         start_line: { type: "integer", description: "First line to return (1-based)" },
         end_line: { type: "integer", description: "Last line to return (1-based, inclusive)" },
+        offset: { type: "integer", description: "Line offset to start reading from (1-based; alias for start_line)" },
+        limit: { type: "integer", description: "Maximum number of lines to return" },
       },
       required: ["path"],
     },
@@ -106,7 +108,7 @@ const ENGINE_TOOL_DEFS = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", description: "set | update | complete" },
+        action: { type: "string", enum: ["set", "update", "complete"], description: "set | update | complete" },
         tasks: {
           type: "array",
           description: "Steps for action 'set' (2-6 short steps)",
@@ -115,7 +117,7 @@ const ENGINE_TOOL_DEFS = [
             properties: {
               id: { type: "string" },
               title: { type: "string" },
-              status: { type: "string", description: "pending | in_progress | done | blocked" },
+              status: { type: "string", enum: ["pending", "in_progress", "done", "blocked"], description: "pending | in_progress | done | blocked" },
             },
             required: ["title"],
           },
@@ -134,7 +136,7 @@ const ENGINE_TOOL_DEFS = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", description: "view | add | update | delete | clear" },
+        action: { type: "string", enum: ["view", "add", "update", "delete", "clear"], description: "view | add | update | delete | clear" },
         entry: { type: "string", description: "Profile entry text (for add/update)" },
         index: { type: "integer", description: "0-based entry index (for update/delete)" },
         match: { type: "string", description: "Text to match an entry (for update/delete)" },
@@ -151,6 +153,9 @@ const ENGINE_TOOL_DEFS = [
       properties: {
         key: { type: "string", description: "Short topic/key" },
         value: { type: "string", description: "The fact to remember" },
+        kind: { type: "string", enum: ["fact", "preference", "project"], description: "Type of memory (default inferred): fact | preference | project" },
+        scope: { type: "string", enum: ["global", "project"], description: "global (all projects) or project (this workspace only)" },
+        tags: { type: "array", items: { type: "string" }, description: "Optional short tags for recall" },
         confirm_sensitive: { type: "boolean", description: "Set true only after the user agrees to save a sensitive personal fact" },
       },
       required: ["key", "value"],
@@ -158,10 +163,40 @@ const ENGINE_TOOL_DEFS = [
   },
   {
     name: "memory_read",
-    description: "Read saved long-term facts. Omit key to list all remembered facts.",
+    description: "Read saved long-term facts. Omit key to list all remembered facts; pass query to get the facts most relevant to a topic first.",
     inputSchema: {
       type: "object",
-      properties: { key: { type: "string", description: "Optional key to read" } },
+      properties: {
+        key: { type: "string", description: "Optional key to read" },
+        query: { type: "string", description: "Optional topic to rank facts by relevance" },
+      },
+    },
+  },
+  {
+    name: "memory_forget",
+    description: "Delete saved long-term memory records by key, id, or matching text. Use when the user asks to forget something or a saved fact is wrong.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: { type: "string", description: "Exact key to forget" },
+        id: { type: "string", description: "Record id to forget" },
+        match: { type: "string", description: "Substring to match against keys or values" },
+      },
+    },
+  },
+  {
+    name: "skill_save",
+    description: "Save a reusable skill (SKILL.md with YAML frontmatter) for future turns. Use after solving a repeatable multi-step fix or when the user asks to remember a procedure. Scope 'global' saves to ~/.ketcode/skills, 'project' saves to <project>/.ketcode/skills.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Short kebab-case skill name" },
+        description: { type: "string", description: "One-line description of when to use the skill" },
+        body: { type: "string", description: "Full Markdown instructions for the skill" },
+        tags: { type: "array", items: { type: "string" }, description: "Optional tags for matching" },
+        scope: { type: "string", enum: ["global", "project"], description: "global (default) or project" },
+      },
+      required: ["name", "description", "body"],
     },
   },
   {
@@ -220,7 +255,7 @@ const ENGINE_TOOL_DEFS = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", description: "list_windows | open_app | focus_window | type_text | press_key | click | wait | read_text | screenshot" },
+        action: { type: "string", enum: ["list_windows", "open_app", "focus_window", "type_text", "press_key", "click", "wait", "read_text", "screenshot"], description: "list_windows | open_app | focus_window | type_text | press_key | click | wait | read_text | screenshot" },
         app: { type: "string", description: "App name or full exe path for open_app (e.g. notepad, calc, chrome)" },
         args: { description: "Optional arguments for the app (array of strings or one string)" },
         window: { type: "string", description: "Window title (or part of it) to target" },
