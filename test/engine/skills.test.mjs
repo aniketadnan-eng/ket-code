@@ -205,7 +205,7 @@ describe("Task 7b: catalog and load_skill tool", () => {
     const home = tmpDir("home");
     const ws = tmpDir("ws");
     try {
-      const bigBody = `START ${'x'.repeat(17000)} END`;
+      const bigBody = `START ${'x'.repeat(52000)} END`;
       const dir = writeSkill(
         path.join(ws, ".ketcode", "skills"),
         "verify-before-done",
@@ -243,7 +243,7 @@ describe("Task 7b: catalog and load_skill tool", () => {
       const loaded = result.toolResults.find((t) => t.name === "load_skill" && t.args.name === "verify-before-done");
       expect(loaded.result.ok).toBe(true);
       expect(loaded.result.body).toContain("START ");
-      expect(loaded.result.body.length).toBeLessThanOrEqual(16000);
+      expect(loaded.result.body.length).toBeLessThanOrEqual(50000);
       expect(loaded.result.body.endsWith("…")).toBe(true);
       expect(loaded.result.helperFiles).toContain("scripts/check.ps1");
 
@@ -298,6 +298,28 @@ describe("Task 7c: router pre-match, slash commands, and pinning", () => {
     expect(skillsMod.matchSkills("the of and please with it", skills)).toEqual([]);
     // One shared token is below the threshold (weak match).
     expect(skillsMod.matchSkills("verify", skills)).toEqual([]);
+  });
+
+  it("handles disable-model-invocation skills like Claude Code (user-only, hidden, /name works)", () => {
+    const home = tmpDir("home");
+    const ws = tmpDir("ws");
+    try {
+      makeSkill(ws, "handoff", "Write a handoff document. Use when handing off work.", "HANDOFF_BODY");
+      fs.writeFileSync(
+        path.join(ws, ".ketcode", "skills", "handoff", "SKILL.md"),
+        "---\nname: handoff\ndescription: Write a handoff document. Use when handing off work.\ndisable-model-invocation: true\n---\nHANDOFF_BODY\n",
+        "utf8"
+      );
+      const list = skillsMod.loadSkills({ workspaceDir: ws, homeDir: home });
+      const skill = list.find((s) => s.name === "handoff");
+      expect(skill.disableModelInvocation).toBe(true);
+      expect(skillsMod.buildSkillCatalog(list)).not.toContain("handoff");
+      expect(skillsMod.matchSkills("handoff document handoff", list)).toEqual([]);
+      expect(skillsMod.parseSlashSkill("/handoff now", list).matched.name).toBe("handoff");
+    } finally {
+      rm(home);
+      rm(ws);
+    }
   });
 
   it("loads a strongly matched skill, emits a visible status, and keeps its body through compaction", async () => {

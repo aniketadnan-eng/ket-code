@@ -164,25 +164,25 @@ describe("Skill system: Hermes-style packs in Engine v2", () => {
     const skillsDir = path.join(home, ".ketcode", "skills");
     try {
       const first = skillsMod.ensureBundledSkills({ skillsDir, homeDir: home });
-      expect(first.copied.length).toBeGreaterThanOrEqual(18);
-      expect(first.copied).toContain("ket-code-patching");
+      expect(first.copied.length).toBeGreaterThanOrEqual(7);
+      expect(first.copied).toContain("requesting-code-review");
       expect(first.copied).toContain("systematic-debugging");
-      expect(first.copied).toContain("github");
+      expect(first.copied).toContain("test-driven-development");
 
       const loaded = skillsMod.loadSkills({ workspaceDir: "", homeDir: home });
-      expect(loaded.length).toBeGreaterThanOrEqual(18);
+      expect(loaded.length).toBeGreaterThanOrEqual(7);
       for (const skill of loaded) {
         expect(skill.description).toBeTruthy();
         expect(skill.body.length).toBeGreaterThan(20);
       }
-      expect(loaded.map((s) => s.name)).toContain("ket-code-patching");
+      expect(loaded.map((s) => s.name)).toContain("systematic-debugging");
 
       // User edits are kept on the next seed.
-      fs.writeFileSync(path.join(skillsDir, "ket-code-patching", "SKILL.md"), "---\nname: ket-code-patching\ndescription: Mine.\n---\nMINE\n", "utf8");
+      fs.writeFileSync(path.join(skillsDir, "systematic-debugging", "SKILL.md"), "---\nname: systematic-debugging\ndescription: Mine.\n---\nMINE\n", "utf8");
       const second = skillsMod.ensureBundledSkills({ skillsDir, homeDir: home });
       expect(second.copied).toEqual([]);
-      expect(second.skipped).toContain("ket-code-patching");
-      expect(fs.readFileSync(path.join(skillsDir, "ket-code-patching", "SKILL.md"), "utf8")).toContain("MINE");
+      expect(second.skipped).toContain("systematic-debugging");
+      expect(fs.readFileSync(path.join(skillsDir, "systematic-debugging", "SKILL.md"), "utf8")).toContain("MINE");
     } finally {
       rm(home);
     }

@@ -78,3 +78,42 @@ These skills repeat the base system prompt, so loading them costs tokens without
 
 Caveman itself (JuliusBrussee/caveman) is still current; this machine has the 5 caveman skills from it.
 Install method in Ket: copy the skill folder to `~/.ketcode/skills/` (or install as a plugin folder in Settings -> Plugins). Review a third-party SKILL.md before installing; it is prompt text the model will follow.
+
+
+## Update: installed, pruned and wired (2026-12-22, second pass)
+
+### Installed (from GitHub, full skill folders with helper files)
+
+| Skill | Source |
+|---|---|
+| brainstorming | obra/superpowers |
+| writing-plans | obra/superpowers |
+| executing-plans | obra/superpowers |
+| grill-me | mattpocock/skills (user-only, `/grill-me`) |
+| grilling | mattpocock/skills |
+| handoff | mattpocock/skills (user-only, `/handoff`) |
+| diagnosing-bugs | mattpocock/skills |
+| ponytail | DietrichGebert/ponytail |
+| karpathy-guidelines | multica-ai/andrej-karpathy-skills |
+| security-audit | cloudflare/security-audit-skill |
+
+### Moved out to `~/.ketcode/skills-disabled-2026-12-22/` (nothing deleted)
+
+- Needs a tool not installed: `codex`, `github`, `codebase-inspection`, `computer-use`.
+- Missing helper script or wrong product: `caveman-compress`, `caveman-discover`, `hermes-agent`.
+- Duplicate of base prompt: `verify-before-done`, `windows-powershell`, `ket-code-patching`.
+- Niche / not coding: `obsidian`, `weekly-review-planning`, `meeting-action-items`, `document-to-action-items`, `dogfood`.
+
+### Removed from `electron/bundled-skills/`
+
+The same 11 bundled copies as above (codex, github, codebase-inspection, computer-use, hermes-agent, ket-code-patching, obsidian, weekly-review-planning, meeting-action-items, document-to-action-items, dogfood). Bundled set is now 7: blocked-page-recovery, claude-code, requesting-code-review, simplify-code, spike, systematic-debugging, test-driven-development.
+
+### Ket engine support added
+
+- `disable-model-invocation: true` is parsed. Such skills are hidden from the catalog and from auto-match; they run only with `/name`. `load_skill` refuses them with a message.
+- `load_skill` result and injected skill text now include the skill folder path, so helper scripts (`$SKILL_DIR`) can be found. The tool map line tells the model that "Skill tool" means `load_skill`.
+- Skill body cap raised from 16000 to 50000 chars so brainstorming, executing-plans, security-audit and claude-code load in full.
+
+### Still owned by another tool (left as is)
+
+`~/.claude/skills` symlinks: agent-browser, cross-review, frontend-design, init, plan, research, skill-creator, zen-comprehensive-review, zen-review. `agent-browser` and both `zen-*` need CLIs that are not installed.

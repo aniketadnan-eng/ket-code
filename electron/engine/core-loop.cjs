@@ -376,7 +376,8 @@ async function runCoreLoop({
   const skillMessages = (Array.isArray(skillBodies) ? skillBodies : [])
     .filter((sk) => sk && sk.name)
     .map((sk) => {
-      const content = `--- Skill: ${sk.name} ---\n${String(sk.body ?? "")}`;
+      const dirLine = sk.dir ? `Skill folder: ${sk.dir}\n` : "";
+      const content = `--- Skill: ${sk.name} ---\n${dirLine}${String(sk.body ?? "")}`;
       return { role: "system", content, text: content, pinned: true, skill: String(sk.name) };
     });
   if (skillMessages.length) {

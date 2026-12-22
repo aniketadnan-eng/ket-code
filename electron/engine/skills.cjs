@@ -17,7 +17,7 @@ const SKILL_FILE = "SKILL.md";
 const MAX_NAME_CHARS = 64;
 const MAX_DESCRIPTION_CHARS = 1024;
 const MAX_HELPER_FILES = 50;
-const MAX_BODY_CHARS = 16000;
+const MAX_BODY_CHARS = 50000;
 const MAX_CATALOG_SKILLS = 40;
 const MAX_CATALOG_CHARS = 8000;
 const MAX_CATALOG_DESC = 200;
@@ -27,6 +27,7 @@ const DEFAULT_BUNDLED_SKILLS_DIR = path.join(__dirname, "..", "bundled-skills");
 /** Hermes skills name Hermes tools. Ket maps them to its own tools when it loads a skill. */
 const KET_TOOL_MAP = [
   "--- Ket tool map (skills come from Hermes; use Ket tool names instead) ---",
+  "- Skill tool / \"call the Skill tool\" -> load_skill({name})",
   "- terminal / shell / execute_code -> run_command",
   "- patch / Edit -> edit_file (exact unique old_string -> new_string)",
   "- read_file / Read -> read_file; write_file / Write -> write_file",
@@ -152,6 +153,7 @@ function parseSkill(raw, { folderName = "", dir = "", file = "", source = "perso
     .slice(0, MAX_DESCRIPTION_CHARS);
   if (!description) return { ok: false, error: "missing description" };
 
+  const disableRaw = String(data["disable-model-invocation"] ?? "").trim().toLowerCase();
   return {
     ok: true,
     skill: {
@@ -162,6 +164,8 @@ function parseSkill(raw, { folderName = "", dir = "", file = "", source = "perso
       dir,
       file,
       source,
+      // Claude-compatible: user-only skill, runs only via /name, hidden from the model.
+      disableModelInvocation: disableRaw === "true" || disableRaw === "yes" || disableRaw === "1",
     },
   };
 }
@@ -343,7 +347,7 @@ function truncateText(text, max) {
 /** One-line-per-skill catalog: "name: description", capped at 30 skills and ~6000 chars. */
 function buildSkillCatalog(skills) {
   const list = (Array.isArray(skills) ? skills : [])
-    .filter((s) => s && s.name)
+    .filter((s) => s && s.name && !s.disableModelInvocation)
     .slice()
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   if (!list.length) return "";
@@ -498,7 +502,7 @@ function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD, stat
   const userWords = wordList(userText);
   const out = [];
   for (const skill of Array.isArray(skills) ? skills : []) {
-    if (!skill || !skill.name) continue;
+    if (!skill || !skill.name || skill.disableModelInvocation) continue;
     const skillTokens = tokenize(`${skill.name} ${skill.description || ""} ${(skill.tags || []).join(" ")}`);
     const matched = [];
     for (const tok of skillTokens) {
@@ -543,6 +547,7 @@ function buildSkillLoadResult(skill) {
     body: truncateText(rawBody, MAX_BODY_CHARS),
     truncated: rawBody.length > MAX_BODY_CHARS,
     toolMap: KET_TOOL_MAP,
+    dir: String(skill.dir || ""),
     helperFiles: Array.isArray(skill.helperFiles) ? skill.helperFiles.slice() : [],
   };
 }

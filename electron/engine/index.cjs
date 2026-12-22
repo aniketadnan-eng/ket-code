@@ -467,6 +467,7 @@ async function runTurn(opts = {}) {
   }
   const skillBodies = selectedSkills.map(({ skill }) => ({
     name: skill.name,
+    dir: skill.dir || "",
     body: withKetToolMap(buildSkillLoadResult(skill).body),
   }));
 
@@ -786,6 +787,9 @@ async function runTurn(opts = {}) {
             ? `Unknown skill '${name || "(empty)"}'. Valid skills: ${names.join(", ")}`
             : `Unknown skill '${name || "(empty)"}'. No skills are installed.`,
         };
+      }
+      if (skill.disableModelInvocation) {
+        return { ok: false, error: `Skill '${skill.name}' is user-only. Ask the user to type /${skill.name}.` };
       }
       logEvent({ kind: "skill", skill: skill.name, reason: "tool" });
       newLog("skill_load", { skill: skill.name, reason: "tool" });
