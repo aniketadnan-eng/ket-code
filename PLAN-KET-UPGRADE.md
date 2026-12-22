@@ -115,3 +115,20 @@ Phase 5 (sessions + growth)
 - Auto-skill promotion writes to project `.ketcode/skills` (or global if no project) and could create low-value skills from noisy repeated chats; throttled + ledger-guarded, disable by not calling growth hook if unwanted.
 - Multi-account rotation stores extra keys in same encrypted `models.json`; providers using non-fallback direct `complete` rely on cloud-pool rotation only.
 - UI refresh is CSS override layer; full component redesign not done.
+## Comparison with downloaded ketcode-5.15.0-upgraded.zip (Dec 22 2026)
+
+Compared the downloaded zip with this tree (which is already at commit 9f028e9, a superset).
+
+Found in the download but already present here (no action):
+- Typed memory records, project scope, relevance recall, memory_forget: here in `engine/memory.cjs`; there in `engine/records.cjs` (module split only).
+- skill_save + usage tracking + repeated-fix capture: here in `engine/skills.cjs` + `engine/growth.cjs`; there in `engine/skill-save.cjs`.
+- glob tool, grep include, run_command timeout_ms, stale-file guard, added/removed counts, components.css shipping.
+- OpenCode-style empty state (cat, suggestion cards, memory hint) and tool-progress/transcript clean-up.
+
+Only real gap found and applied:
+- Added `src/opencode.css` (OpenCode visual layer: flat near-black, hairline borders, mono tool cards, compact input).
+- Linked it in `src/index.html` and in `scripts/build-renderer.cjs` output (index/check html).
+
+Kept all current features (multi-account keys, account UI, growth/session fixes) on top of the new look.
+
+Checks: `npm run build:renderer` OK; `npx vitest run` 171 files, 1770 passed, 1 skipped.
