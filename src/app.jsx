@@ -17,6 +17,7 @@ import { Activity } from "./components/Activity.jsx";
 import { stepsFromTools, compactProgressLog } from "./progress-steps.mjs";
 import { DiffCard } from "./components/DiffCard.jsx";
 import { Mascot, poseForAgent } from "./Mascot.jsx";
+import { MessageList, persistable, fileIcon, fmtKB } from "./components/chat/MessageList.jsx";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
 import {
   streamFor,
