@@ -342,7 +342,7 @@ function buildSkillCatalog(skills) {
     .slice()
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   if (!list.length) return "";
-  const header = "--- Available Skills (call load_skill({name}) for full instructions) ---";
+  const header = "--- Available Skills (call load_skill({name}) for full instructions) ---\nWhen the user names a skill, types /name, or asks for what a skill description covers, load that skill first.";
   const lines = [header];
   let total = header.length;
   for (const skill of list.slice(0, MAX_CATALOG_SKILLS)) {
@@ -378,6 +378,27 @@ function tokenize(text) {
     if (tok.length >= 2 && !STOP_WORDS.has(tok)) out.add(tok);
   }
   return out;
+}
+
+/** Ordered lowercase words (hyphens, dots and underscores split words). */
+function wordList(text) {
+  return String(text ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+}
+
+/** True when the full skill name appears as a contiguous phrase in the user text. */
+function hasNamePhrase(userWords, nameWords) {
+  if (!nameWords.length || nameWords.length > userWords.length) return false;
+  for (let i = 0; i <= userWords.length - nameWords.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < nameWords.length; j += 1) {
+      if (userWords[i + j] !== nameWords[j]) { ok = false; break; }
+    }
+    if (ok) return true;
+  }
+  return false;
 }
 
 /**
@@ -469,6 +490,7 @@ function recordSkillUse(name, { homeDir = os.homedir(), success = false, use = t
 function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD, stats = null } = {}) {
   const userTokens = tokenize(userText);
   if (!userTokens.size) return [];
+  const userWords = wordList(userText);
   const out = [];
   for (const skill of Array.isArray(skills) ? skills : []) {
     if (!skill || !skill.name) continue;
@@ -477,7 +499,10 @@ function matchSkills(userText, skills, { threshold = SKILL_MATCH_THRESHOLD, stat
     for (const tok of skillTokens) {
       if (userTokens.has(tok)) matched.push(tok);
     }
-    if (matched.length >= threshold) {
+    // A plain mention of the full skill name ("caveman", "use caveman-commit") is a strong
+    // match on its own, like Claude Code: no need for a second keyword hit.
+    const nameHit = hasNamePhrase(userWords, wordList(skill.name));
+    if (matched.length >= threshold || nameHit) {
       const st = stats && typeof stats === "object" ? stats[String(skill.name).toLowerCase()] : null;
       const uses = Number(st?.uses) || 0;
       const successes = Number(st?.successes) || 0;
