@@ -40,7 +40,18 @@ const DEFAULT_RECIPES = [
     id: "chatgpt", name: "ChatGPT (web)", url: "https://chatgpt.com/", recipeVersion: RECIPE_VERSION,
     editors: ["#prompt-textarea", "div[contenteditable=\"true\"]#prompt-textarea", "textarea#prompt-textarea", "textarea[data-id]", "div[contenteditable=\"true\"]", "textarea"],
     // PATCH 12: new ChatGPT DOM has no article, no data-message-author-role and no .markdown; assistant-message is one element per answer; data-markdown-copy is per block and must not be used.
-    responses: ["[data-markdown-text-style=\"assistant-message\"]", "[data-response-body]", "[data-message-author-role=\"assistant\"] .markdown", "[data-message-author-role=\"assistant\"]", "article .markdown", ".markdown"],
+    responses: [
+      "[data-markdown-text-style=\"assistant-message\"]",
+      "[data-response-body]",
+      "[data-message-author-role=\"assistant\"] [class*=\"markdown\"]",
+      "[data-message-author-role=\"assistant\"] .markdown",
+      "[data-message-author-role=\"assistant\"]",
+      "[data-testid*=\"conversation-turn\"] [data-message-author-role=\"assistant\"]",
+      ".agent-turn",
+      "article .markdown",
+      "article",
+      ".markdown",
+    ],
     responseExclude: [],
     sendButtons: ["[data-testid=\"send-button\"]", "button[data-testid=\"send-button\"]", "button[aria-label*=\"Send\" i]", "#composer-submit-button", "button[type=\"submit\"]"],
     loginHints: ["button[data-testid=\"login-button\"]", "a[data-testid=\"login-button\"]", "[data-testid=\"welcome-login-button\"]", "a[href*=\"/auth/login\"]", "button[data-testid=\"first-time-continue-button\"]"],
@@ -1094,7 +1105,7 @@ class WebConsult {
         return "wait";
       })()`), true));
       if (r === "ok") return true;
-      await sleep(500);
+      await sleep(150);
     }
     log?.(`editor not found for ${svc.id} after ${Math.round(timeoutMs / 1000)} s`);
     return false;
@@ -1116,7 +1127,7 @@ class WebConsult {
     // instant robot dump — gentle on the sites, same verification + fallbacks
     await this.clearEditor(wc, svc); // V5.14.11: no leftover draft next to the new prompt
     await this.humanInsert(wc, q);
-    await sleep(350);
+    await sleep(150);
     if (await this.editorHasText(wc, svc, q)) return { ok: true };
     // fallback 1: clear, then execCommand insertText (works on ProseMirror + plain textareas)
     // V5.14.6 Angular/Quill hardening: the insert is followed by a REAL InputEvent
@@ -1697,9 +1708,10 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
         if (sig && (sig.stop || sig.n > probeBase)) { this.sentWhy = `probe (stop=${sig.stop}, n=${sig.n}, base=${probeBase})`; return true; }
         return false;
       };
+      sent = await sentCheck();
       for (let i = 0; i < 8 && !sent; i += 1) {
         if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; // V5.14.3 retest fix: a zombie stops touching the page
-        await sleep(500);
+        await sleep(150);
         // a CAPTCHA widget that popped on the send is NOT a failed send — let the poll
         // loop below show it (Z.ai's Aliyun slider pops exactly here)
         if (i % 4 === 3 && (await captchaVisibleNow())) { maybeCaptcha = true; break; }
@@ -1712,7 +1724,7 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
         this.ketLog("PRESS ENTER fallback (click did nothing)");
         // fallback: Enter on the window — ONLY when the click demonstrably did nothing
         await this.pressEnter(wc);
-        for (let i = 0; i < 8 && !sent; i += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(500); sent = await sentCheck(); }
+        for (let i = 0; i < 8 && !sent; i += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(150); sent = await sentCheck(); }
       }
       if (!sent) {
         // still try the poll below — some sites keep the text but stream the answer anyway;
@@ -1720,7 +1732,7 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
         maybeCaptcha = maybeCaptcha || (await captchaVisibleNow());
         if (!maybeCaptcha) {
           const st = await this.sendState(wc, svc);
-          if (st.edLen >= qLen * 0.95 && st.url === beforeUrl) { for (let w = 0; w < 6 && !sent; w += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(1200); sent = await sentCheck(); } } // V5.14.8: a late send is not a failure
+          if (st.edLen >= qLen * 0.95 && st.url === beforeUrl) { for (let w = 0; w < 6 && !sent; w += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(500); sent = await sentCheck(); } } // V5.14.8: a late send is not a failure
           if (!sent && st.edLen >= qLen * 0.95 && st.url === beforeUrl) {
             await this.debugSnapshot(wc, svc, { clicked, qLen, beforeUrl });
             return { ok: false, reason: `${svc.name}: the message stayed in the input box (send button did not fire).`, service: svc.name };
@@ -1739,7 +1751,7 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
       let diffLogged = false;
       let rawLogged = false;
       const pollStart = Date.now(); // V5.14.19: selectors are re-probed on EVERY tick; the body-diff fallback waits 30 s
-      const SELECTOR_GRACE_MS = 30000;
+      const SELECTOR_GRACE_MS = 3000;
       const GEMINI_NO_ANSWER_MS = 45000; // V5.14.21 PATCH 8 - Gemini only: fail loud if no NEW answer element and no stop button ever show
       let sawActivity = false; // V5.14.21 PATCH 8 - true once a NEW answer element or a visible stop button was seen
       let sawStop = false;
@@ -1930,7 +1942,7 @@ if (liveClean.length > streamedText.length && streamedText.length > 0 && !liveCl
               streamEmit(liveClean, "nostop");
             }
           }
-          const reqStable = 9;
+          const reqStable = (res && res.stop) ? 8 : 3;
           if (text === lastDiff) {
             stable += 1;
             if (stable >= reqStable) {

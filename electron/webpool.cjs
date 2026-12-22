@@ -162,7 +162,8 @@ class WebPool {
     return "not eligible";
   }
 
-  async runJob({ capability, prompt, prefer = null, visible = false, timeoutMs = 10000, loginWaitMs = 12000, onUserNotify = null, onChunk = null, maxChars = 30000, maxAnswerChars = 60000, attachments = [], wantMedia = false, resumeUrl = "" }) {
+  async runJob({ capability, prompt, prefer = null, serviceId = null, visible = false, timeoutMs = 10000, loginWaitMs = 12000, onUserNotify = null, onChunk = null, maxChars = 30000, maxAnswerChars = 60000, attachments = [], wantMedia = false, resumeUrl = "" }) {
+    prefer = prefer || serviceId;
     // V5.14.21 PATCH 5: a NAMED service bypasses the cooldown. The cooldown exists so
     // unnamed auto-rotation avoids a flaky site — but "ask gemini" is an explicit request;
     // skipping it silently sent the question to another AI. Only the cooldown is bypassed:
