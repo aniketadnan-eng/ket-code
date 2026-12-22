@@ -55,7 +55,7 @@ function catInner(){
   ${arm('armL',1)}`;
 }
 
-window.catSVG = function(pose, o){
+(typeof window !== "undefined" ? window : globalThis).catSVG = function(pose, o){
   o = o || {};
   const w = o.w || 120, h = Math.round(w*780/900);
   const sparkW = `<g class="sparks sparkW" stroke-linecap="round" stroke-width="20">${wrap('spk s1',[40,180], ticks(40,180,[-150,-115,-80],34,86))}</g>`;
@@ -77,7 +77,7 @@ window.catSVG = function(pose, o){
 };
 
 // head-only mark for the sidebar brand
-window.catHead = function(w){
+(typeof window !== "undefined" ? window : globalThis).catHead = function(w){
   w = w || 30;
   return `<svg class="kc-head" viewBox="40 0 520 420" width="${w}" height="${Math.round(w*420/520)}" style="width:${w}px;height:${Math.round(w*420/520)}px" aria-hidden="true">
    <path class="part body" d="${P.body}"/><ellipse class="eye" cx="${E[0].cx}" cy="${E[0].cy}" rx="${E[0].rx}" ry="${E[0].ry}"/>

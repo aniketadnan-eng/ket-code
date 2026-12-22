@@ -1,158 +1,107 @@
 import React, { useEffect, useState } from "react";
-import { buildSegments, groupSummary, stepKindForTool } from "../progress-steps.mjs";
+import { buildSegments, groupSummary } from "../progress-steps.mjs";
+import { KetCatHead } from "./cat/KetCat.jsx";
 import "./Activity.css";
 
-function fmtElapsed(sec) {
-  if (sec < 60) return `${sec}s`;
-  return `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
-}
+const ICONS = {
+  search: <path d="M10.5 10.5 14 14M7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z" />,
+  read: <path d="M4 2.5h5.5L12.5 5.5v8h-8.5v-11ZM9.5 2.5v3h3" />,
+  edit: <path d="M3 13l.7-3L11 2.7l2.3 2.3L6 12.3 3 13Z" />,
+  run: <path d="M2.5 4.5l4 3.5-4 3.5M8 12.5h5.5" />,
+  think: <path d="M3 4h10M3 8h7M3 12h10" />,
+};
 
 function iconKind(step) {
-  const name = String(step?.name || "");
-  if (name === "grep" || name === "search_files" || name === "web_search" || name === "search_chats" || name === "web_consult" || name === "news_fetch") return "search";
-  if (name === "read_file") return "read";
-  if (name === "edit_file" || name === "write_file" || name === "apply_patch") return "edit";
-  const k = step?.kind || stepKindForTool(name);
-  if (k === "read") return "search";
-  return k;
+  if (step.name === "grep" || step.name === "glob" || step.name === "search_files" || /web|news/.test(step.name || "")) return "search";
+  return ICONS[step.kind] ? step.kind : "think";
 }
 
-function StepIcon({ step }) {
+export function StepIcon({ step }) {
   const k = iconKind(step);
-  if (k === "search") {
-    return (
-      <span className="act-ic act-ic-search" aria-hidden="true">
-        <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2L13.5 13.5" /></svg>
-      </span>
-    );
-  }
-  if (k === "read") {
-    return (
-      <span className="act-ic act-ic-read" aria-hidden="true">
-        <svg viewBox="0 0 16 16"><path d="M3 3.5h7l3 3v6H3z" /><path d="M5.5 8h5M5.5 10.3h4" /></svg>
-      </span>
-    );
-  }
-  if (k === "edit") {
-    return (
-      <span className="act-ic act-ic-edit" aria-hidden="true">
-        <svg viewBox="0 0 16 16"><path d="M3 13l1-3.2L10.8 3l2.2 2.2L6.2 12z" /><path d="M9.5 4.3l2.2 2.2" /></svg>
-      </span>
-    );
-  }
-  if (k === "run") {
-    return (
-      <span className="act-ic act-ic-run" aria-hidden="true">
-        <svg viewBox="0 0 16 16"><path d="M4 5l3.2 3L4 11" /><path d="M8.5 11.2H12" /></svg>
-      </span>
-    );
-  }
   return (
-    <span className="act-ic act-ic-think" aria-hidden="true">
-      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.4" /></svg>
-    </span>
+    <svg className={`act-ico is-${k}`} viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICONS[k]}
+    </svg>
   );
 }
 
-function StepRow({ step, active }) {
-  const failed = Boolean(step.failed);
+export function StepRow({ step }) {
+  const running = step.state === "running";
   return (
-    <div className={`act-row${active ? " is-active" : ""}${failed ? " is-failed" : ""}`}>
+    <div className={`act-row${step.failed ? " is-failed" : ""}${running ? " is-running" : ""}`}>
       <StepIcon step={step} />
-      <span className="act-text">
-        <span className="act-verb">{step.verb || "Used"}</span>
-        {step.target ? <span className="act-target" title={String(step.target)}>{step.target}</span> : null}
-        {step.detail ? <span className={`act-detail${/^\+/.test(String(step.detail)) ? " has-add" : ""}`}>{step.detail}</span> : null}
-        {active ? <span className="act-dots" aria-label="in progress"><i /><i /><i /></span> : null}
-      </span>
+      <div className="act-main">
+        <span className="act-verb">{step.verb}</span>
+        {step.target ? <span className="act-target" title={step.target}>{step.target}</span> : null}
+        {step.detail ? <span className={`act-detail${/^\+/.test(step.detail) ? " has-add" : ""}`}>{step.detail}</span> : null}
+      </div>
+      {running && step.kind === "run" && step.outputLine ? <div className="act-out">{step.outputLine}</div> : null}
     </div>
   );
 }
 
-function StepGroup({ steps, live, forceOpen = null }) {
+/** A run of steps. While the turn runs the rows are shown; afterwards they fold into one summary line. */
+export function ToolGroup({ steps, live }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (forceOpen !== null) setOpen(Boolean(forceOpen));
-  }, [forceOpen]);
-  const hasActive = steps.some((s) => s && (s.state === "running" || s.state === "asked"));
-  const expanded = live || hasActive || open;
-  const summary = groupSummary(steps);
-  return (
-    <div className={`act-group${expanded ? " is-open" : ""}`}>
-      {expanded ? (
-        live && hasActive ? null : (
-          <button type="button" className="act-summary" aria-expanded="true" onClick={() => setOpen(false)}>
-            <span>{summary}</span><span className="act-chev">▾</span>
+  const rows = steps.filter((s) => s.state !== "asked");
+  if (!rows.length) return null;
+  if (live || open) {
+    return (
+      <div className="act-group">
+        {!live ? (
+          <button type="button" className="act-sum is-open" onClick={() => setOpen(false)} aria-expanded="true">
+            <span>{groupSummary(rows)}</span><span className="act-chev">{"\u203a"}</span>
           </button>
-        )
-      ) : (
-        <button type="button" className="act-summary" aria-expanded="false" onClick={() => setOpen(true)}>
-          <span>{summary}</span><span className="act-chev">›</span>
-        </button>
-      )}
-      {expanded ? (
-        <div className="act-rows">
-          {steps.map((s, j) => (
-            <StepRow key={s.id || j} step={s} active={Boolean(live && (s.state === "running" || s.state === "asked"))} />
-          ))}
-        </div>
-      ) : null}
+        ) : null}
+        <div className="act-rows">{rows.map((s, i) => <StepRow key={s.id || i} step={s} />)}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="act-group">
+      <button type="button" className={`act-sum${rows.some((s) => s.failed) ? " has-fail" : ""}`} onClick={() => setOpen(true)} aria-expanded="false">
+        <span>{groupSummary(rows)}</span><span className="act-chev">{"\u203a"}</span>
+      </button>
+    </div>
+  );
+}
+
+function fmtElapsed(sec) {
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
+}
+
+export function WorkingHeader({ startedAt }) {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    if (!startedAt) return undefined;
+    const tick = () => setSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    tick();
+    const t = setInterval(tick, 500);
+    return () => clearInterval(t);
+  }, [startedAt]);
+  return (
+    <div className="act-working" aria-live="polite">
+      <KetCatHead size={20} className="ket-mark" />
+      <span className="act-working-a">Working</span>
+      <span className="act-working-b">for {fmtElapsed(sec)}</span>
     </div>
   );
 }
 
 /**
- * The activity view: a "Working for 9s" header while the turn runs, narration and step rows
- * in the order they happened, and each run of steps folded into one grey summary line after
- * the turn. No cat block.
+ * The reply body: narration and steps in the order they happened.
+ * `renderText(text)` turns a text segment into the markdown element.
  */
-export function Activity({
-  text = "",
-  steps = [],
-  live = false,
-  startedAt = 0,
-  renderText = null,
-  responseModel = "",
-  tierLabel = "",
-}) {
-  const [now, setNow] = useState(() => Date.now());
-  const [showAll, setShowAll] = useState(null);
-  useEffect(() => {
-    if (!live) return undefined;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [live]);
+export function Activity({ text, steps, live, startedAt, renderText = (t) => <span className="body">{t}</span>, responseModel = "", tierLabel = "" }) {
   const segs = buildSegments(text, steps);
-  const hasGroups = segs.some((s) => s.type === "steps");
-  const secs = live && startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
   const metaText = [tierLabel, responseModel].filter(Boolean).join(" · ");
-  const showMeta = live || (!live && (hasGroups || metaText));
   return (
-    <div className={`act${live ? " is-live" : " is-done"}`} aria-live={live ? "polite" : undefined}>
-      {showMeta ? (
-        <div className="act-head">
-          <span>{live ? `Working for ${fmtElapsed(secs)}` : ""}</span>
-          <span className="act-head-right">
-            {metaText ? <span className="act-model" title={responseModel || tierLabel}>{metaText}</span> : null}
-            {!live && hasGroups ? (
-              <button
-                type="button"
-                className="act-toggle"
-                onClick={() => setShowAll((prev) => (prev === true ? false : true))}
-              >
-                {showAll ? "Hide work" : "Show work"}
-              </button>
-            ) : null}
-          </span>
-        </div>
-      ) : null}
-      {segs.map((seg, i) => {
-        if (seg.type === "steps") return <StepGroup key={`s-${i}`} steps={seg.steps} live={live} forceOpen={showAll} />;
-        if (!String(seg.text || "").trim()) return null;
-        if (typeof renderText === "function") return <React.Fragment key={`t-${i}`}>{renderText(seg.text)}</React.Fragment>;
-        return <div key={`t-${i}`} className="body md">{seg.text}</div>;
-      })}
+    <div className="act">
+      {live ? <WorkingHeader startedAt={startedAt} /> : null}
+      {segs.map((seg, i) => (seg.type === "text"
+        ? <React.Fragment key={i}>{renderText(seg.text)}</React.Fragment>
+        : <ToolGroup key={i} steps={seg.steps} live={live} />))}
+      {!live && metaText ? <div className="act-meta">{metaText}</div> : null}
     </div>
   );
 }

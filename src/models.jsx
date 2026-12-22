@@ -297,17 +297,11 @@ export function ModelsPage({ models, onModels, toast }) {
         </div>
         <div className="setrow" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
           <div>
-            <div className="lbl">Hybrid strategy</div>
-            <div className="hint2">
-              {(settings.pipeline.strategy || "auto") === "auto"
-                ? "Auto: plain chat on Local, coding and uncertain turns on Cloud (falls back to Local)."
-                : (settings.pipeline.strategy === "cloud-first")
-                  ? "Cloud-first: Cloud handles all turns; Local takes over if Cloud is unavailable."
-                  : "Local-first: Local runs first with Cloud fallback when empty (legacy mode)."}
-            </div>
+            <div className="lbl">Local + Cloud strategy</div>
+            <div className="hint2">Auto: chat on Local, tool work on Cloud, Local takes over if Cloud fails. Cloud-first: Cloud does everything. Local-first: Local does everything, Cloud is the fallback.</div>
           </div>
           <select
-            aria-label="Hybrid strategy"
+            aria-label="Local + Cloud strategy"
             value={settings.pipeline.strategy || "auto"}
             onChange={(e) => {
               const v = e.target.value;
@@ -315,7 +309,7 @@ export function ModelsPage({ models, onModels, toast }) {
               window.ketcode.settings.set({ pipeline: { strategy: v } });
             }}
           >
-            <option value="auto">Auto</option>
+            <option value="auto">Auto (recommended)</option>
             <option value="cloud-first">Cloud-first</option>
             <option value="local-first">Local-first</option>
           </select>

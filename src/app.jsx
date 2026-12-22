@@ -14,7 +14,7 @@ import * as TL from "./tasklist.mjs";
 import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { KetCat, KetCatHead } from "./components/cat/KetCat.jsx";
 import { Activity } from "./components/Activity.jsx";
-import { compactProgressLog, stepsFromTools } from "./progress-steps.mjs";
+import { stepsFromTools, compactProgressLog } from "./progress-steps.mjs";
 import { DiffCard } from "./components/DiffCard.jsx";
 import { Mascot, poseForAgent } from "./Mascot.jsx";
 import { createTokenBatcher, sliceVisibleMessages } from "./stream-batcher.mjs";
@@ -68,6 +68,7 @@ export function App() {
   const [cur, setCur] = useState(null);              // {id,title,msgs,mode}
   const [chatTab, setChatTab] = useState(false);
   const [box, setBox] = useState("");
+  const [showOpts, setShowOpts] = useState(false);   // extra composer controls stay folded away
   const [status, setStatus] = useState("Ready");
   useEffect(() => { if (!box.trim() && boxRef.current) { boxRef.current.style.height = "auto"; } }, [box]);
   const [modal, setModal] = useState(false);
@@ -565,13 +566,13 @@ export function App() {
       if (ev.media) patchMsg(thread.id, (msgs) => msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, media: [...(m.media ?? []), ...ev.media] } : m)), liveThread);
       if (ev.autonomous || ev.subagent || (ev.tool && ev.tool.name === "task_plan")) setTasks((s2) => TL.applyEvent(s2, ev));
       if (ev.tool) {
+        // Flush pending text first, then remember where this step sits in the narration.
+        flushBatcherFor(thread.id);
         const te = ev.tool;
         const isLive = te.state === "running" || te.state === "asked";
         if (isLive) setActiveTool({ ...te, sessionId: thread.id, startedAt: te.startedAt ?? Date.now() });
         else setActiveTool((cur) => (cur && cur.sessionId === thread.id && (cur.id === te.id || cur.name === te.name) ? null : cur));
         const patch = isLive ? { ...te, startedAt: te.startedAt ?? Date.now() } : te;
-        // Flush pending text first, then remember where this step sits in the narration.
-        flushBatcherFor(thread.id);
         patchMsg(thread.id, (msgs) => msgs.map((mm, i) => {
           if (i !== msgs.length - 1) return mm;
           const tools = mm.tools ?? [];
@@ -791,7 +792,15 @@ export function App() {
             <button className="icon-btn" id="hide" title="Hide sidebar" onClick={() => setCollapsed(true)}>❮</button>
           </div>
           <button className="btn-new" id="new" onClick={newSession}><span className="btn-new-ic">＋</span>New chat</button>
-          <div className="sb-label"><span>Recents</span></div>
+          <div className="modes" id="modes">
+            {MODES.map((mm, i) => (
+              <button key={mm[0]} className={`mode${i === mode ? " on" : ""}`} data-i={i} onClick={() => switchMode(i)}>
+                <span className="ico">{mm[1]}</span>{mm[0]}
+                {i === 3 && alertsCount > 0 ? <span style={{ marginLeft: "auto", color: "var(--danger)" }}>●{alertsCount}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="sb-label"><span>Chats</span></div>
           <div className="sessions" id="sessions">
             {filtered.map((s) => (
               <div key={s.id} className={`sess${cur?.id === s.id ? " on" : ""}`} onClick={() => openSession(s.id)}>
@@ -801,14 +810,6 @@ export function App() {
               </div>
             ))}
             {filtered.length === 0 && <div className="empty">No sessions yet</div>}
-          </div>
-          <div className="modes" id="modes">
-            {MODES.map((mm, i) => (
-              <button key={mm[0]} className={`mode${i === mode ? " on" : ""}`} data-i={i} onClick={() => switchMode(i)}>
-                <span className="ico">{mm[1]}</span>{mm[0]}
-                {i === 3 && alertsCount > 0 ? <span style={{ marginLeft: "auto", color: "var(--danger)" }}>●{alertsCount}</span> : null}
-              </button>
-            ))}
           </div>
           <div className="sb-foot">
             <button className="foot-btn" title="Settings" id="gear" onClick={() => setShowSettings(true)}><span className="foot-ic">⚙</span><span>Settings</span></button>
@@ -873,16 +874,8 @@ export function App() {
             <>
               <div className={`view${showSystem ? "" : " on"}`} id="v-chat" style={{ overflow: "hidden" }}>
                 <div className={`chat${cur ? "" : " on"}`} id="empty">
-                  <KetCat pose="wave" size={300} className="ket" />
+                  <KetCatHead size={44} className="ket-mark ket-mark-lg" />
                   <div className="hello" id="hello">Hi! What should Ket Code work on?</div>
-                  <div className="sugg-row">
-                    {(m[3] ?? []).map(([title, sub]) => (
-                      <button key={title} className="sugg" onClick={() => send(title)}>
-                        <b>{title}</b><span>{sub}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="ket-hint">Ket remembers durable facts and learns reusable skills as you work. Type @ to attach a file, / for commands.</div>
                 </div>
                 <div className={`chat${cur ? " on" : ""}`} id="thread" style={{ justifyContent: "flex-start", position: "relative" }}>
                   <div className="msgs" id="msgs" ref={msgsRef} onScroll={onScroll}>
@@ -898,7 +891,7 @@ export function App() {
                           {visible.map((x, idx) => {
                             const i = startIndex + idx;
                             return (
-                              <Message key={i} msg={x} i={i} streaming={Boolean(stream) && i === (cur?.msgs ?? []).length - 1} startedAt={stream?.t0 ?? 0} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
+                              <Message key={i} msg={x} i={i} streaming={Boolean(stream) && i === (cur?.msgs ?? []).length - 1} startedAt={stream?.t0} onRetry={retry} approvals={filterApprovalsForSession(approvals, cur?.id)} onApprove={onApprove}
                                 onRollback={async () => {
                                   const r = await window.ketcode.checkpoints.undo(projectDir, cur?.id);
                                   pushToast(r.ok ? `Rolled back — project restored to ${r.restoredTo}` : (r.error || "Rollback failed"));
@@ -1037,12 +1030,23 @@ export function App() {
                         <button className="ghost-apply" onMouseDown={(ev) => { ev.preventDefault(); setBox(ghost.suggestion); }}>Tab</button>
                       </div>
                     ) : null}
+                    <button className={`more${showOpts ? " on" : ""}`} id="more" title="Permissions, models and Loop" aria-label="More options" aria-expanded={showOpts} onClick={() => setShowOpts((v) => !v)}>⋯</button>
+                      <div className="model-pick">
+                        <select id="modelSel" value={modelPick} onChange={(e) => { setModelPick(e.target.value); window.ketcode.settings.set({ models: { pick: e.target.value } }); }}>
+                          {models.length === 0
+                            ? <option value="auto">No model</option>
+                            : <>
+                                <option value="auto">Auto — {models[0].name}</option>
+                                {models.map((mm) => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
+                              </>}
+                        </select>
+                      </div>
                     <button className={`mic${recording ? " rec" : ""}`} id="mic" title={voiceBusy ? `Voice model ${voiceBusy}` : recording ? "Stop and transcribe" : "Voice input"} onClick={toggleMic}>{voiceBusy ? voiceBusy : recording ? "■" : "🎙"}</button>
                     {stream
                       ? <button className="send stop" id="stop" onClick={stop}>Stop</button>
                       : <button className="send" id="send" disabled={!box.trim() && !attachFiles.length} onClick={() => send()}>Send</button>}
                   </div>
-                  <div className="row2">
+                  <div className={`row2${showOpts || models.length === 0 || (canUndo && mode === 0 && !stream) ? " open" : ""}`}>
                     <span id="state">{status}{routeMode === "web" ? " · Web help" : routeMode === "self" ? " · Self only" : ""}</span>
                     {compacts.n > 0 ? (
                       <span className="ctx-badge" title={`Context compacted ${compacts.n} time(s) in this turn · about ${compacts.saved} tokens saved · last reduction ${compacts.pct}%`}>
@@ -1065,14 +1069,6 @@ export function App() {
                         ))}
                       </div>
                       <div className="model-pick">
-                        <select id="modelSel" value={modelPick} onChange={(e) => { setModelPick(e.target.value); window.ketcode.settings.set({ models: { pick: e.target.value } }); }}>
-                          {models.length === 0
-                            ? <option value="auto">No model</option>
-                            : <>
-                                <option value="auto">Auto — {models[0].name}</option>
-                                {models.map((mm) => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
-                              </>}
-                        </select>
                         <button className="add" id="addModel" title="Add a model" onClick={() => { setEditModel(null); setModal(true); }}>+ Model</button>
                         {models.length > 0 && <button className="add add-icon" onClick={() => { setEditModel(activeModel); setModal(true); }} title="Edit the selected model">Edit</button>}
                       </div>
@@ -1146,7 +1142,7 @@ function SubagentCard({ agents }) {
     </div>
   );
 }
-/** What gets saved to disk: tool records become a small progress log (with `at` offsets),
+/** What gets saved to disk: tool records become a small progress log + one summary line,
  *  never raw tool output. The in-memory copy keeps them until the chat is reloaded. */
 function persistable(thread) {
   if (!thread || !Array.isArray(thread.msgs)) return thread;
@@ -1184,9 +1180,9 @@ function Message({ msg, i, streaming = false, startedAt = 0, onRetry, approvals,
   }
   const tools = msg.tools ?? [];
   const askedTools = tools.filter((t) => t.state === "asked");
-  const steps = tools.length ? stepsFromTools(tools) : (Array.isArray(msg.progress) ? msg.progress : []);
-  const showActivity = Boolean(msg.text || steps.length);
-  const hasContent = showActivity || msg.error || msg.stopped || msg.think || msg.diff || askedTools.length > 0 || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
+  const steps = Array.isArray(msg.progress) && msg.progress.length ? msg.progress : stepsFromTools(tools);
+  const shownSteps = steps.filter((st) => st.state !== "asked");
+  const hasContent = msg.text || msg.error || msg.stopped || msg.think || msg.diff || askedTools.length > 0 || shownSteps.length > 0 || streaming || (msg.agents ?? []).length > 0 || (msg.media ?? []).length > 0;
   if (!hasContent) return null;
   const askedApproval = Object.entries(approvals ?? {}).find(([, a]) => a.state === "asked");
   const approvalFor = (t) => (t.state === "asked" && askedApproval && askedApproval[1].name === t.name ? { id: askedApproval[0], ...askedApproval[1] } : null);
@@ -1213,11 +1209,11 @@ function Message({ msg, i, streaming = false, startedAt = 0, onRetry, approvals,
           <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.think) }} />
         </details>
       ) : null}
-      {showActivity ? (
+      {(msg.text || shownSteps.length || streaming) ? (
         <Activity
           text={msg.text ?? ""}
-          steps={steps}
-          live={Boolean(streaming)}
+          steps={shownSteps}
+          live={streaming}
           startedAt={startedAt}
           responseModel={responseModel}
           tierLabel={tierLabel}

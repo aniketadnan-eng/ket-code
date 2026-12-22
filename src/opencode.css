@@ -1,0 +1,53 @@
+/* Ket Code clean chat layer. Loaded last; delete the link in index.html to roll back the look. */
+:root{ --bg-sidebar:#1a1a1a; --bg-main:#1e1e1e; --bg-card:#262626; --bg-input:#1e1e1e; --bg-sunken:#171717; --bg-hover:#282828;
+  --line:#333; --line-soft:#2a2a2a; --sidebar-w:264px; --topbar-h:52px; }
+
+/* no glow, no blue frame, anywhere in the chat box */
+.composer, .composer:focus-within, .composer:hover{ border:1px solid var(--line); box-shadow:none; }
+.composer:focus-within{ border-color:#4a4a4a; }
+.composer textarea, .composer textarea:focus, .composer textarea:focus-visible{ outline:none; border:0; box-shadow:none; }
+
+.composer-wrap{ border:0; background:none; padding:8px 24px 18px; }
+.composer{ width:min(780px,100%); background:var(--bg-main); border-radius:28px; padding:8px; }
+.row1{ display:flex; align-items:center; gap:6px; }
+.composer textarea{ flex:1; min-width:0; font-size:15px; padding:8px 6px; }
+.plus, .mic, .more{ width:36px; height:36px; flex:none; display:grid; place-items:center; border:0; border-radius:50%; background:transparent; color:var(--text-dim); }
+.plus{ background:var(--bg-card); font-size:20px; }
+.more:hover, .mic:hover, .more.on{ background:var(--bg-card); color:var(--text); }
+.row1 .model-pick select{ border:0; background:transparent; max-width:170px; font-size:13px; font-weight:600; }
+.row1 .send, .row1 .send:hover{ width:36px; height:36px; padding:0; border-radius:50%; font-size:0; background:var(--text); color:#111; box-shadow:none; }
+.row1 .send::before{ content:"↑"; font-size:18px; font-weight:700; }
+.row1 .send.stop::before{ content:"■"; font-size:13px; }
+.row1 .send:disabled{ opacity:.3; }
+.row2{ display:none; border:0; }
+.row2.open{ display:flex; flex-wrap:wrap; padding:8px 8px 2px; }
+.ghost-hint{ display:none; }
+
+/* sidebar: New chat, modes, then chats */
+.sidebar{ box-shadow:none; }
+.btn-new, .btn-new:hover{ justify-content:flex-start; height:46px; padding:0 16px; border:1px solid var(--line); border-radius:14px; background:transparent; box-shadow:none; }
+.btn-new:hover{ background:var(--bg-hover); }
+.modes{ flex:none; border:0; padding:0; margin:0; gap:2px; }
+.mode, .mode.on{ border:0; box-shadow:none; }
+.mode.on{ background:var(--bg-card); }
+.mode::before{ display:none; }
+.sb-label{ text-transform:none; letter-spacing:0; font-size:13px; }
+.sess, .sess.on{ border:0; box-shadow:none; border-radius:12px; }
+.sb-privacy{ display:none; }
+
+/* top bar: centred title, quiet buttons */
+.topbar{ border:0; box-shadow:none; backdrop-filter:none; background:var(--bg-main); }
+.tb-title{ flex:1; display:flex; justify-content:center; min-width:0; }
+.tb-title h1{ flex:none; border:1px solid var(--line); border-radius:999px; padding:7px 18px; font-size:14px; }
+.topbar .icon-btn, #projectBtn{ border:0 !important; background:transparent; }
+
+/* conversation and activity feed */
+.hello{ background:none; color:var(--text); font-size:24px; font-weight:600; }
+.me{ background:var(--bg-card); border:0; border-radius:22px; box-shadow:none; }
+.bot{ font-size:15px; line-height:1.7; }
+.act{ gap:12px; }
+.act-working{ border-bottom:1px solid var(--line-soft); padding-bottom:12px; font-size:15px; }
+.act-row{ min-height:30px; font-size:14.5px; }
+.act-target, .act-detail{ font-size:14px; }
+.md pre{ background:var(--bg-sunken); border:1px solid var(--line); border-radius:12px; box-shadow:none; }
+.diffcard, .appr, .taskcard{ background:transparent; border:1px solid var(--line); border-radius:12px; box-shadow:none; }

@@ -18,9 +18,10 @@ describe("Activity UI stress rendering (SSR)", () => {
       React.createElement(Activity, { text: "Done with 500 steps.", steps, live: false, tierLabel: "Cloud", responseModel: "qwen3.8-27b" })
     );
     expect(html.length).toBeGreaterThan(100);
-    expect(html).toContain("Show work");
+    expect(html).toContain("act-sum");
     // Folded summary, not 500 expanded rows.
-    expect((html.match(/act-step/g) || []).length).toBeLessThan(500);
+    expect((html.match(/act-row/g) || []).length).toBeLessThan(500);
+    expect(html).toContain("Cloud · qwen3.8-27b");
   });
 
   it("renders a very long message, unicode and RTL text without escaping errors", () => {
@@ -51,7 +52,8 @@ describe("Activity UI stress rendering (SSR)", () => {
         startedAt: Date.now() - 5000,
       })
     );
-    expect(html).toContain("Working for");
+    expect(html).toContain("act-working");
+    expect(html).toContain("a.js");
     expect(html).toContain("a.js");
     expect(html).toContain("npm test");
   });

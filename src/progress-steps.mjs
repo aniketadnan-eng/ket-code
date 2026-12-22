@@ -4,7 +4,6 @@
 // live block while a task runs. They are never part of the finished transcript: when the
 // turn ends the chat keeps only the answer (see doneSummary / compactProgressLog).
 
-export const MAX_LIVE_STEPS = 4;
 const MINUS = "\u2212";
 
 // Tools that are bookkeeping, not work the user needs to watch.
@@ -142,7 +141,8 @@ export function mapToolEventToStep(evt = {}) {
     outputLine: outputLineFor(name, result),
     state,
     failed: Boolean(failed),
-    ...(Number.isFinite(tool.at) ? { at: tool.at } : {}),
+    // Where in the message text this step started, so narration and steps keep their order.
+    at: Number.isFinite(tool.at) ? tool.at : (Number.isFinite(evt.at) ? evt.at : 0),
     startedAt: tool.startedAt || now,
     endedAt: state === "done" || state === "error" || state === "denied" ? now : 0,
   };
@@ -160,6 +160,7 @@ export function upsertProgressStep(progress, evt) {
       ...next,
       startedAt: steps[idx].startedAt || next.startedAt,
       endedAt: next.endedAt || steps[idx].endedAt,
+      at: steps[idx].at || next.at,
       outputLine: next.outputLine || steps[idx].outputLine,
       detail: next.detail || steps[idx].detail,
     };
@@ -179,129 +180,88 @@ export function stepsFromTools(tools) {
   return out;
 }
 
-/** The live block shows the newest few steps; older ones have already scrolled away. */
-export function visibleSteps(steps, max = MAX_LIVE_STEPS) {
-  const list = Array.isArray(steps) ? steps : [];
-  return list.length > max ? list.slice(list.length - max) : list;
-}
-
-/** Which cat pose goes with the step in progress. */
-export function poseForStep(step, { done = false, failed = false } = {}) {
-  if (done) return "happy";
-  if (failed) return "idle";
-  if (!step) return "think";
-  if (step.kind === "edit") return "type";
-  if (step.kind === "run") return "run";
-  if (step.kind === "read") return "read";
-  return "think";
-}
-
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function countPhrase(n, one, many) {
+  return n === 1 ? one : `${n} ${many}`;
+}
+
 /**
- * One short line for a run that produced tool work but no answer text,
- * for example "Done \u00b7 edited 3 files \u00b7 ran 2 commands".
+ * Collapsed one-line summary of a run of steps, in the order the work happened:
+ * "Read a file, ran 6 commands", "Searched 3 times, edited 2 files".
  */
-export function doneSummary(tools) {
-  const list = Array.isArray(tools) ? tools : [];
-  const edited = new Set();
-  let ran = 0;
-  for (const t of list) {
-    const ok = t && t.result && t.result.ok !== false && t.state !== "denied";
-    if (!ok) continue;
-    if (t.name === "edit_file" || t.name === "write_file" || t.name === "apply_patch") edited.add(String(t.args?.path ?? t.args?.file_path ?? t.id ?? edited.size));
-    else if (t.name === "run_command") ran += 1;
-  }
-  const parts = [];
-  if (edited.size) parts.push(`edited ${plural(edited.size, "file")}`);
-  if (ran) parts.push(`ran ${plural(ran, "command")}`);
-  if (!parts.length) {
-    const reads = list.filter((t) => t && (t.name === "read_file" || t.name === "grep" || t.name === "glob") && t.result && t.result.ok !== false).length;
-    if (reads) parts.push(`looked at ${plural(reads, "item")}`);
-  }
-  return parts.length ? `Done \u00b7 ${parts.join(" \u00b7 ")}` : "Done";
-}
-
-/** What gets stored on the saved message instead of the full tool records: no output, small.
- *  `at` is the text length when the tool started, so a reopened chat folds the same way. */
-export function compactProgressLog(tools) {
-  return stepsFromTools(tools).map((s) => ({
-    kind: s.kind,
-    verb: s.verb,
-    target: s.target,
-    detail: s.detail,
-    state: s.state,
-    ...(Number.isFinite(s.at) ? { at: s.at } : {}),
-    ...(s.failed ? { failed: true } : {}),
-  }));
-}
-
-/** Cut the message text at each step's `at` offset into interleaved text and step groups.
- *  Returns [{ type: "text", text }, { type: "steps", steps }] in display order. */
-export function buildSegments(text = "", steps = []) {
-  const src = String(text ?? "");
+export function groupSummary(steps) {
   const list = Array.isArray(steps) ? steps : [];
+  const order = [];
+  const counts = new Map();
+  const bump = (key) => {
+    if (!counts.has(key)) { counts.set(key, 0); order.push(key); }
+    counts.set(key, counts.get(key) + 1);
+  };
+  for (const st of list) {
+    const n = st?.name || "";
+    if (n === "read_file") bump("read");
+    else if (n === "grep" || n === "glob" || n === "search_files" || n === "list_dir" || n === "list_files" || n === "study_repo") bump("search");
+    else if (n === "edit_file" || n === "write_file" || n === "apply_patch") bump("edit");
+    else if (n === "run_command") bump("run");
+    else if (n === "web_search" || n === "news_fetch" || n === "web_consult") bump("web");
+    else if (n === "spawn_subagents" || n === "spawn_subagent" || n === "plan_task") bump("plan");
+    else bump("other");
+  }
+  const phrase = {
+    read: (n) => `read ${countPhrase(n, "a file", "files")}`,
+    search: (n) => (n === 1 ? "searched the project" : `searched ${n} times`),
+    edit: (n) => `edited ${countPhrase(n, "a file", "files")}`,
+    run: (n) => `ran ${countPhrase(n, "a command", "commands")}`,
+    web: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
+    plan: (n) => (n === 1 ? "planned" : `planned ${n} times`),
+    other: (n) => `used ${countPhrase(n, "a tool", "tools")}`,
+  };
+  const text = order.map((k) => phrase[k](counts.get(k))).join(", ");
+  const failed = list.filter((st) => st && st.failed).length;
+  const out = text ? text.charAt(0).toUpperCase() + text.slice(1) : "Worked";
+  return failed ? `${out} \u00b7 ${failed} failed` : out;
+}
+
+/**
+ * Interleave the message text with its steps in the order they happened:
+ * [{type:"text"}, {type:"tools", steps:[...]}, {type:"text"}, ...]. Consecutive steps with only
+ * whitespace between them share one group.
+ */
+export function buildSegments(text, steps) {
+  const t = String(text ?? "");
   const segs = [];
   let cursor = 0;
-  let i = 0;
-  const clamp = (v, min) => Math.max(min, Math.min(src.length, Math.floor(Number(v))));
-  while (i < list.length) {
-    const first = list[i];
-    const firstAt = first && Number.isFinite(Number(first.at)) ? clamp(Number(first.at), cursor) : cursor;
-    const group = [];
-    while (i < list.length) {
-      const s = list[i];
-      const at = s && Number.isFinite(Number(s.at)) ? clamp(Number(s.at), cursor) : firstAt;
-      if (at !== firstAt) break;
-      group.push(s);
-      i += 1;
+  let group = null;
+  for (const st of Array.isArray(steps) ? steps : []) {
+    if (!st) continue;
+    const at = Math.min(Math.max(Number(st.at) || 0, cursor), t.length);
+    if (at > cursor) {
+      const chunk = t.slice(cursor, at);
+      if (chunk.trim()) { segs.push({ type: "text", text: chunk }); group = null; }
+      cursor = at;
     }
-    if (firstAt > cursor) {
-      segs.push({ type: "text", text: src.slice(cursor, firstAt) });
-      cursor = firstAt;
-    }
-    segs.push({ type: "steps", steps: group });
+    if (!group) { group = { type: "tools", steps: [] }; segs.push(group); }
+    group.steps.push(st);
   }
-  if (cursor < src.length || !segs.length) segs.push({ type: "text", text: src.slice(cursor) });
+  if (cursor < t.length) {
+    const rest = t.slice(cursor);
+    if (rest.trim()) segs.push({ type: "text", text: rest });
+  }
   return segs;
 }
 
-/** One grey line for a group of steps, e.g. "Read a file, ran 6 commands \u00b7 1 failed". */
-export function groupSummary(steps) {
-  const list = Array.isArray(steps) ? steps : [];
-  if (!list.length) return "";
-  const order = [];
-  const counts = new Map();
-  const editPaths = new Set();
-  const bump = (key) => { if (!counts.has(key)) { counts.set(key, 0); order.push(key); } counts.set(key, counts.get(key) + 1); };
-  for (const s of list) {
-    const name = String(s?.name || "");
-    const kind = s?.kind || stepKindForTool(name);
-    if (name === "read_file") bump("read");
-    else if (["grep", "search_files", "web_search", "search_chats", "news_fetch", "web_consult"].includes(name)) bump("search");
-    else if (name === "edit_file" || name === "write_file" || name === "apply_patch") { bump("edit"); editPaths.add(String(s?.target || s?.args?.path || s?.id || editPaths.size)); }
-    else if (name === "run_command") bump("run");
-    else if (name === "list_dir" || name === "list_files" || name === "glob") bump("list");
-    else if (kind === "edit") bump("edit");
-    else if (kind === "read") bump("look");
-    else if (kind === "run") bump("run");
-    else bump(String(s?.verb || "Worked").toLowerCase());
-  }
-  const parts = order.map((key) => {
-    const n = counts.get(key);
-    if (key === "read") return `Read ${n === 1 ? "a file" : `${n} files`}`;
-    if (key === "search") return `Searched ${n} ${n === 1 ? "time" : "times"}`;
-    if (key === "edit") { const files = Math.max(editPaths.size, 1); return `edited ${files} ${files === 1 ? "file" : "files"}`; }
-    if (key === "run") return `ran ${n} ${n === 1 ? "command" : "commands"}`;
-    if (key === "list") return `listed ${n} ${n === 1 ? "folder" : "folders"}`;
-    if (key === "look") return `looked at ${n} ${n === 1 ? "item" : "items"}`;
-    return `${key} ${n} ${n === 1 ? "time" : "times"}`;
-  });
-  if (parts.length) parts[0] = parts[0][0].toUpperCase() + parts[0].slice(1);
-  const failed = list.filter((s) => s && s.failed).length;
-  let out = parts.join(", ");
-  if (failed) out = out ? `${out} \u00b7 ${failed} failed` : `${failed} failed`;
-  return out;
+/** What gets saved on the message instead of full tool records: no output, small. */
+export function compactProgressLog(tools) {
+  return stepsFromTools(tools).map((st) => ({
+    name: st.name,
+    kind: st.kind,
+    verb: st.verb,
+    target: st.target,
+    detail: st.detail,
+    at: st.at || 0,
+    ...(st.failed ? { failed: true } : {}),
+  }));
 }

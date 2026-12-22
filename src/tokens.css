@@ -5,29 +5,29 @@
 
 :root{
   /* Surfaces — a calm, near-black blue canvas with layered slate panels */
-  --bg-sidebar:#0d1117;      /* left rail: deepest slate */
-  --bg-main:#12161d;         /* main canvas */
-  --bg-card:#171d27;         /* raised cards, wells, hover base */
-  --bg-input:#0b0f15;        /* inputs, search, code wells */
-  --bg-modal:#171d27;        /* modal surface */
-  --bg-hover:#1e2632;        /* hover fill */
-  --bg-sunken:#0a0d12;       /* recessed wells (code blocks, terminal) */
+  --bg-sidebar:#141414;      /* left rail: deepest slate */
+  --bg-main:#181818;         /* main canvas */
+  --bg-card:#1e1e1e;         /* raised cards, wells, hover base */
+  --bg-input:#141414;        /* inputs, search, code wells */
+  --bg-modal:#1e1e1e;        /* modal surface */
+  --bg-hover:#262626;        /* hover fill */
+  --bg-sunken:#101010;       /* recessed wells (code blocks, terminal) */
 
   /* Hairlines */
-  --line:#222b38;            /* primary borders */
-  --line-soft:#1a212c;       /* inner dividers inside cards */
+  --line:#2a2a2a;            /* primary borders */
+  --line-soft:#222222;       /* inner dividers inside cards */
 
   /* Ink */
-  --text:#e8edf4;           /* primary text */
-  --text-dim:#9aa5b4;       /* secondary */
-  --text-faint:#66717f;     /* tertiary / hints */
+  --text:#ececec;           /* primary text */
+  --text-dim:#a3a3a3;       /* secondary */
+  --text-faint:#6f6f6f;     /* tertiary / hints */
 
-  /* Accent — one confident blue (#5b9bff, per the redesign spec; no orange) */
-  --blue:#5b9bff;           /* primary accent: send, focus, active, links */
-  --blue-press:#3f86f5;
-  --blue-soft:#8fbcff;
-  --accent-soft:rgba(91,155,255,.13);
-  --accent-glow:rgba(91,155,255,.35);
+  /* Accent — one confident blue (#6aa0f0, per the redesign spec; no orange) */
+  --blue:#6aa0f0;           /* primary accent: send, focus, active, links */
+  --blue-press:#5a8fe0;
+  --blue-soft:#9bbcf0;
+  --accent-soft:rgba(106,160,240,.10);
+  --accent-glow:rgba(106,160,240,.22);
 
   /* Semantic */
   --teal:#5fd39a;           /* success: done / verified / local */
