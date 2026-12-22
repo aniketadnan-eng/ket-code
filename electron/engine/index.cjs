@@ -1109,7 +1109,7 @@ async function runTurn(opts = {}) {
         contextTokens: contextTokensIn,
         maxSteps,
         skillsCatalog: localLean ? localSkillsCatalog : skillsCatalog,
-        skillsCatalogCap: localLean ? LOCAL_SKILLS_CATALOG_CHARS : 4000,
+        skillsCatalogCap: localLean ? LOCAL_SKILLS_CATALOG_CHARS : LOCAL_SKILLS_CATALOG_CHARS,
         skillBodies,
         profileBlock,
         summarizeOlder: summarizeWithLocal,

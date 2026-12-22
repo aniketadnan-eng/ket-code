@@ -25,8 +25,8 @@ describe("strategy.cjs", () => {
 
   it("exposes default 10 lean local tools and caps", () => {
     expect(LOCAL_TOOL_NAMES).toHaveLength(10);
-    expect(LOCAL_SKILLS_CATALOG_CHARS).toBe(4000);
-    expect(LOCAL_SKILLS_MAX_COUNT).toBe(30);
+    expect(LOCAL_SKILLS_CATALOG_CHARS).toBe(8000);
+    expect(LOCAL_SKILLS_MAX_COUNT).toBe(40);
     expect(resolveLocalToolNames({})).toEqual([...LOCAL_TOOL_NAMES]);
     expect(resolveLocalToolNames({ agent: { localTools: ["read_file", "grep"] } })).toEqual(["read_file", "grep"]);
   });

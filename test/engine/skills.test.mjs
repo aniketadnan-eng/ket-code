@@ -169,20 +169,20 @@ describe("Task 7a: skill loader", () => {
 });
 
 describe("Task 7b: catalog and load_skill tool", () => {
-  it("builds a name: description catalog capped at 30 entries and ~6000 chars with truncated descriptions", () => {
+  it("builds a name: description catalog capped at 40 entries and ~8000 chars with truncated descriptions", () => {
     expect(skillsMod.buildSkillCatalog([])).toBe("");
 
-    const many = Array.from({ length: 35 }, (_, i) => ({
+    const many = Array.from({ length: 45 }, (_, i) => ({
       name: `skill-${String(i + 1).padStart(2, "0")}`,
       description: `Does useful thing number ${i + 1}.`,
     }));
     const catalog = skillsMod.buildSkillCatalog(many);
     const lines = catalog.split("\n");
     const entryLines = lines.filter((l) => /^skill-\d+: /.test(l));
-    expect(entryLines).toHaveLength(30);
-    expect(catalog.length).toBeLessThanOrEqual(6000);
+    expect(entryLines).toHaveLength(40);
+    expect(catalog.length).toBeLessThanOrEqual(8000);
     expect(entryLines[0]).toBe("skill-01: Does useful thing number 1.");
-    expect(catalog).not.toContain("skill-31:");
+    expect(catalog).not.toContain("skill-41:");
 
     const longDesc = "word ".repeat(200).trim();
     const longCatalog = skillsMod.buildSkillCatalog([{ name: "long-skill", description: longDesc }]);
@@ -191,12 +191,12 @@ describe("Task 7b: catalog and load_skill tool", () => {
     expect(longLine.endsWith("…")).toBe(true);
     expect(longLine.slice("long-skill: ".length).length).toBeLessThanOrEqual(200);
 
-    const huge = Array.from({ length: 30 }, (_, i) => ({
+    const huge = Array.from({ length: 40 }, (_, i) => ({
       name: `huge-${String(i).padStart(2, "0")}`,
       description: `${i} ${longDesc}`,
     }));
     const hugeCatalog = skillsMod.buildSkillCatalog(huge);
-    expect(hugeCatalog.length).toBeLessThanOrEqual(6000);
+    expect(hugeCatalog.length).toBeLessThanOrEqual(8000);
   });
 
   it("injects the catalog into the system prompt and exposes load_skill with body cap, helper files, and unknown-name error", async () => {

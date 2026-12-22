@@ -293,7 +293,7 @@ async function runCoreLoop({
   contextTokens,
   images = [],
   skillsCatalog = "",
-  skillsCatalogCap = 4000,
+  skillsCatalogCap = 8000,
   skillBodies = [],
   profileBlock = "",
   // Optional local-model summarizer: async (text) => summary. Only used on long tool loops.

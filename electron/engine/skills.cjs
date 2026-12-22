@@ -18,8 +18,8 @@ const MAX_NAME_CHARS = 64;
 const MAX_DESCRIPTION_CHARS = 1024;
 const MAX_HELPER_FILES = 50;
 const MAX_BODY_CHARS = 16000;
-const MAX_CATALOG_SKILLS = 30;
-const MAX_CATALOG_CHARS = 6000;
+const MAX_CATALOG_SKILLS = 40;
+const MAX_CATALOG_CHARS = 8000;
 const MAX_CATALOG_DESC = 200;
 const VALID_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const DEFAULT_BUNDLED_SKILLS_DIR = path.join(__dirname, "..", "bundled-skills");
@@ -205,8 +205,13 @@ function scanCategory(dir, source, byName, warn, category, depth) {
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const d of entries) {
-    if (!d.isDirectory()) continue;
     const folder = path.join(dir, d.name);
+    // Follow symlinked / junctioned skill folders (for example ~/.claude/skills links).
+    let isDir = d.isDirectory();
+    if (!isDir && d.isSymbolicLink()) {
+      try { isDir = fs.statSync(folder).isDirectory(); } catch { isDir = false; }
+    }
+    if (!isDir) continue;
     const file = path.join(folder, SKILL_FILE);
     let raw;
     let readFailed = false;

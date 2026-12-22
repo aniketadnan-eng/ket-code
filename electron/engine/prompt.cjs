@@ -75,7 +75,7 @@ function buildSystemPrompt({
   fullAccess = false,
   homeDir = os.homedir(),
   skillsCatalog = "",
-  skillsCatalogCap = 4000,
+  skillsCatalogCap = 8000,
   profileBlock = "",
   extraPrompt = "",
   // Local-only: the user profile/memory and user-level persona files stay off cloud prompts.
@@ -95,7 +95,7 @@ function buildSystemPrompt({
   const parts = [renderBase({ mode, projectDir: "", fullAccess })];
 
   // Stable catalog right after static instructions.
-  const cap = Number.isFinite(Number(skillsCatalogCap)) && Number(skillsCatalogCap) > 0 ? Math.floor(Number(skillsCatalogCap)) : 4000;
+  const cap = Number.isFinite(Number(skillsCatalogCap)) && Number(skillsCatalogCap) > 0 ? Math.floor(Number(skillsCatalogCap)) : 8000;
   if (skillsCatalog) parts.push(String(skillsCatalog).trim().slice(0, cap));
 
   // Dynamic / per-project / per-turn blocks follow the static prefix.

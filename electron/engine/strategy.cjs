@@ -26,8 +26,8 @@ const LOCAL_TOOL_NAMES = Object.freeze([
 
 // Local workers get the same skill catalog as cloud workers: every installed skill's
 // name + description is listed so the model can pick one on its own (Claude Code style).
-const LOCAL_SKILLS_CATALOG_CHARS = 4000;
-const LOCAL_SKILLS_MAX_COUNT = 30;
+const LOCAL_SKILLS_CATALOG_CHARS = 8000;
+const LOCAL_SKILLS_MAX_COUNT = 40;
 
 function normalizeStrategy(value, fallback = "auto") {
   const s = String(value ?? "").trim().toLowerCase();
