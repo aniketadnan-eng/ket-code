@@ -92,8 +92,10 @@ Phase 5 (sessions + growth)
   - Typed memory records (`id`, `scope global|project`, `kind fact|preference|project`, `text`, `ts`, `hits`, `successes`, `tags`) in `electron/tools.cjs` + `electron/engine/memory.cjs`; global `<dataDir>/memory.json`, project `<project>/.ketcode/memory/records.json`; legacy format read compatibly.
   - Relevance-ranked top-k recall with `memory_read` query support; `memory_write` accepts kind/scope/tags; `memory_forget` tool added.
   - `skill_save` tool (YAML frontmatter SKILL.md), skill usage/success stats in `.usage.json` with match boosting.
-- Phase 3 done:
-  - OpenCode-style chat refresh in `src/app.css` (flat near-black canvas, hairline borders, mono tool cards, quiet chrome), empty-state suggestion cards + hint in `src/app.jsx`; Ket branding/classes preserved; renderer rebuilt.
+- Phase 3 done (ketcode-5.15.0-ui2 UI applied over this tree):
+  - `src/app.jsx` + `src/app.css` + `src/tokens.css` + `src/opencode.css` + `src/components/Activity.*` + `src/progress-steps.mjs` from ui2: one rounded chat bar (attach, model picker, mic, send), Plan/Ask/Auto + add/edit model + Loop behind the ... button, sidebar New chat -> 4 modes -> chats, centred chat title, tool steps folded into one quiet line, calm neutral palette.
+  - Tree backend kept: multi-account keys panel (`src/models.jsx` + acct CSS), growth promotion, responseModel/tierLabel line under the reply, step `at` offsets, newer self-check.
+  - `src/components/cat/cat.js`: window guard so Activity can render in node tests.
 - Phase 4 done:
   - Verified routing layer present (classifyIntent/pickWorker/routeRole; hybrid-routing tests pass).
   - Claude multi-account: Keystore `accounts[]` + `activeAccount`, encrypted extra keys, `listAccounts/addAccount/removeAccount/selectAccount`, IPC/preload `models:accounts*`, Models page Keys panel; `providers.completeWithFallback` rotates account on 429; `cloud-pool.dispatchWorkerTask` tries all account keys before next provider.
