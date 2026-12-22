@@ -1435,7 +1435,7 @@ class WebConsult {
     } catch { /* logging never breaks a send */ }
   }
 
-  async ask(question, { serviceId, timeoutMs = 120000, settings, visible = false, loginWaitMs = 240000, captchaWaitMs = 900000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 15000, overheadMs = 30000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 12000, attachUploadMs = 60000, autoFallback = false, resumeUrl = "", signal } = {}) {
+  async ask(question, { serviceId, timeoutMs = 10000, settings, visible = false, loginWaitMs = 12000, captchaWaitMs = 20000, maxChars = 6000, maxAnswerChars = 8000, editorWaitMs = 5000, overheadMs = 12000, onUserNotify = null, onChunk = null, attachments = [], wantMedia = false, attachConfirmMs = 8000, attachUploadMs = 15000, autoFallback = false, resumeUrl = "", signal } = {}) {
     if (signal?.aborted) return { ok: false, aborted: true, reason: "Consult aborted." };
     this.cancelled = false;
     const abortConsult = () => this.cancel();
@@ -1697,9 +1697,9 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
         if (sig && (sig.stop || sig.n > probeBase)) { this.sentWhy = `probe (stop=${sig.stop}, n=${sig.n}, base=${probeBase})`; return true; }
         return false;
       };
-      for (let i = 0; i < 10 && !sent; i += 1) {
+      for (let i = 0; i < 8 && !sent; i += 1) {
         if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; // V5.14.3 retest fix: a zombie stops touching the page
-        await sleep(600);
+        await sleep(500);
         // a CAPTCHA widget that popped on the send is NOT a failed send — let the poll
         // loop below show it (Z.ai's Aliyun slider pops exactly here)
         if (i % 4 === 3 && (await captchaVisibleNow())) { maybeCaptcha = true; break; }
@@ -1720,7 +1720,7 @@ this.ketLog("SETTLE n=" + settled.n + " ms=" + settled.ms + " stable=" + settled
         maybeCaptcha = maybeCaptcha || (await captchaVisibleNow());
         if (!maybeCaptcha) {
           const st = await this.sendState(wc, svc);
-          if (st.edLen >= qLen * 0.95 && st.url === beforeUrl) { for (let w = 0; w < 10 && !sent; w += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(1500); sent = await sentCheck(); } } // V5.14.8: a late send is not a failure
+          if (st.edLen >= qLen * 0.95 && st.url === beforeUrl) { for (let w = 0; w < 6 && !sent; w += 1) { if (stale()) return { ok: false, reason: "superseded by a newer consult", service: svc.name }; await sleep(1200); sent = await sentCheck(); } } // V5.14.8: a late send is not a failure
           if (!sent && st.edLen >= qLen * 0.95 && st.url === beforeUrl) {
             await this.debugSnapshot(wc, svc, { clicked, qLen, beforeUrl });
             return { ok: false, reason: `${svc.name}: the message stayed in the input box (send button did not fire).`, service: svc.name };

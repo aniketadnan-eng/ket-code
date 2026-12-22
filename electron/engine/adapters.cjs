@@ -615,7 +615,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         } else if (r) lastError = r.error || r.reason || "web consult failed";
       }
       if (ctx?.webPool && typeof ctx.webPool.askText === "function") {
-        const r = await ctx.webPool.askText(prompt, { timeoutMs: 120000, serviceId });
+        const r = await ctx.webPool.askText(prompt, { timeoutMs: 10000, serviceId });
         if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
           const answer = r.answer || r.text || "";
           if (!isQuestionEcho(answer, prompt)) return { ok: true, service: r.service || serviceId, answer };
@@ -623,7 +623,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         } else if (r) lastError = r.reason || r.error || "web pool returned no answer";
       }
       if (ctx?.webConsult && typeof ctx.webConsult.ask === "function") {
-        const r = await ctx.webConsult.ask(prompt, { serviceId, timeoutMs: 120000 });
+        const r = await ctx.webConsult.ask(prompt, { serviceId, timeoutMs: 10000 });
         if (r && r.ok !== false && String(r.answer || r.text || "").trim()) {
           const answer = r.answer || r.text || "";
           if (!isQuestionEcho(answer, prompt)) return { ok: true, service: r.service || serviceId, answer };
