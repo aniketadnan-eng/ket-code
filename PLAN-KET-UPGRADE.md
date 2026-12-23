@@ -116,3 +116,33 @@ Measured 2026-12-23 (Basalt v0.11.0, `swift-qwen4`, ctx 32768, RTX 5060 Laptop 8
 - `npx vitest run --reporter=dot`: 171 files passed, 1770 passed | 1 skipped (1771).
 - `npm run build:renderer`: OK.
 - `node --check` passed on edited `.cjs` files.
+
+## 2026-12-23 — Agent review, Qwen tool calls, vision, life-OS plan
+
+### What other agents do better for Qwen
+- **OpenCode**: typed tools with input/output schemas, per-model tool policy, durable tool-call ids, permissions and loop detection. Good general harness for Qwen4.
+- **Qwen Code**: built for Qwen. Parses Qwen XML tool calls, lazy tool loading, subagents with tool allowlists, auto-memory, skills. Its XML fallback is the main thing Ket Code lacked.
+- **Ket Code**: keep the current engine and safety stack. Copy model-specific tool lists (fewer tools for local Qwen) and the XML fallback.
+
+### Changes made
+- `electron/engine/parse.cjs`: parses Qwen4 XML tool calls (`<tool_call><function=name><parameter=k>v</parameter></function></tool_call>`) in text replies and in the stream filter. Text stays clean.
+- `src/models.jsx`: model dialog now has a **Vision — Can read images** switch, saved as `supportsVision`. Saved models show a Vision badge.
+- Runtime `models.json`: local `qwen` entry set to `supportsVision: false` because Basalt reports `input_modalities: ["text"]`.
+
+### Hardware / models / browser
+- Qwen4-35B-A3B NVFP4 is 34.4 GB on disk. With 8 GB VRAM and 32 GB RAM it spills experts to SSD when other apps are open. Close Zen/opencode/Hermes before local sessions.
+- Lower-bit option: 2-bit IQ2_XXS (~12 GB weights) fits RAM better but loses quality; keep NVFP4 if cloud does hard work.
+- Helium uses about 1.0 GB RAM vs Zen 1.9–3.0 GB. Use Helium on Windows for local-model sessions.
+- Linux dual boot does not add VRAM or RAM. Use it only for vLLM/training. CachyOS or Fedora (glibc 2.38+) if used; WSL2 is the middle path.
+
+### Ket life-OS direction (not built yet)
+- Keep one engine, add coach modes: Chess (board + puzzle queue + local Elo record), Quiz (interview / IQ / course + spaced repetition), Therapy talk (CBT-style, safety escalation, no diagnosis).
+- All personal talk stays local; cloud generates chess puzzles/course banks from a redacted brief only.
+- Store progress in local typed memory: `chess_elo`, `puzzle_history`, `course_topics`, `interview_drills`, `therapy_preferences`.
+- Tools: `chess_puzzle`, `elo_update`, `quiz_ask`, `quiz_grade`, `therapy_reflect`. The model calls tools; deterministic code keeps score.
+
+### Local-first talker + cloud worker vs current hybrid
+- User idea: local fast model talks and makes tool calls; cloud is a subagent. Best privacy and low latency.
+- Risk: small local models fail multi-step tool calls and need long context.
+- Current hybrid: local gate/chat, cloud for heavy work, local fallback. Better for hard coding now.
+- Best mix: local model is the only conversational face and privacy gate. It calls a `cloud_task` tool with a redacted brief. Deterministic tools keep state. Cloud only does heavy planning/code/puzzle generation.

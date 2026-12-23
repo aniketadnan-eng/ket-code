@@ -127,7 +127,8 @@ describe("PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)", ()
   }, 30000);
 
   it("(3b) the floor is overridable: copyBtnFloorMs 4000 -> the wait is 4000", async () => {
-    const { r, captured } = await run({ timeoutMs: 20000, inst: { copyBtnFloorMs: 4000 } });
+    // timeout - reserve = 2000, clearly below the 4000 floor (no timing dependence).
+    const { r, captured } = await run({ timeoutMs: 17000, inst: { copyBtnFloorMs: 4000 } });
     expect(r.ok).toBe(true);
     expect(captured[0].btnWaitMs).toBe(4000);
   }, 30000);

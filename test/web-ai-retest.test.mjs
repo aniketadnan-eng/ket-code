@@ -155,6 +155,7 @@ describe("webconsult retest — zombie consults + the window lifecycle", () => {
     expect(r1.ok).toBe(false);
     expect(r1.reason).toMatch(/whole consult timed out/i);
     expect(c.busy).toBe(false);                 // busy is FREE the moment the deadline hit
+    sc.lastKey = null;                          // ignore any key sent during r1 itself
     // the very next consult must win on the same instance (the site recovered)
     sc.sendButtons = ['button[aria-label="Send Message"]'];
     const r2 = await c.ask("what is the answer?", { serviceId: "zai", timeoutMs: 20000, editorWaitMs: 800 });

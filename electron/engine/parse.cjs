@@ -158,7 +158,7 @@ function parseToolArgs(rawArgs, schema) {
 const SPECIAL_TOKEN_RE = /<\|[^|>\n]{1,48}\|>/g;
 // A leaked <|im_start|> is often followed by the role word (or its tail "late").
 const IM_START_ROLE_RE = /<\|im_start\|>\s*(?:assistant|user|system|tool|late|ssistant)?/gi;
-const XML_TOOL_TAG_RE = /<\/?(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function=[^>\s]*)[^>]*>/gi;
+const XML_TOOL_TAG_RE = /<\/?(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function=[^>\s]*|parameter=[^>\s]*)[^>]*>/gi;
 
 /** Remove chat-template control tokens (and a role word glued to im_start) from text. */
 function stripSpecialTokens(text) {
@@ -258,6 +258,61 @@ function findBalancedJson(text, start) {
   return -1;
 }
 
+
+/** Decode the small set of XML entities Qwen XML tool calls may contain. */
+function decodeXmlEntities(s) {
+  return String(s ?? "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/** Qwen XML parameter value: keep scalars as strings (schema coercion happens later);
+ *  parse JSON objects/arrays so nested arguments reach the tool correctly. */
+function parseQwenParamValue(raw) {
+  const s = decodeXmlEntities(String(raw ?? "")).trim();
+  if (!s) return "";
+  if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[") && s.endsWith("]"))) {
+    try {
+      const v = JSON.parse(s);
+      if (v && typeof v === "object") return v;
+    } catch { /* try repair */ }
+    const rep = repairJson(s);
+    if (rep && typeof rep === "object") return rep;
+  }
+  return s;
+}
+
+/**
+ * Parse Qwen4 / Qwen3-Coder XML function blocks (same shape Qwen Code parses):
+ *   <function=name><parameter=arg>value</parameter>...</function>
+ * Returns [{ name, args }] for every function block whose name passes validNames.
+ */
+function parseQwenXmlFunctions(xml, validNames) {
+  const known = normalizeNameSet(validNames);
+  const out = [];
+  const headRe = /<function\s*=\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s*>/gi;
+  const heads = [];
+  let h;
+  while ((h = headRe.exec(xml))) heads.push({ name: h[1], start: h.index, bodyStart: headRe.lastIndex });
+  for (let i = 0; i < heads.length; i += 1) {
+    const { name, bodyStart } = heads[i];
+    const nextStart = i + 1 < heads.length ? heads[i + 1].start : xml.length;
+    let body = xml.slice(bodyStart, nextStart);
+    const close = body.search(/<\/function\s*>/i);
+    if (close >= 0) body = body.slice(0, close);
+    if (known && !known.has(name)) continue;
+    const args = {};
+    const pRe = /<parameter\s*=\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*>([\s\S]*?)<\/parameter>/gi;
+    let p;
+    while ((p = pRe.exec(body))) args[p[1]] = parseQwenParamValue(p[2]);
+    out.push({ name, args });
+  }
+  return out;
+}
+
 function callSig(name, args) {
   let a = "{}";
   try { a = JSON.stringify(args ?? {}); } catch { a = String(args); }
@@ -283,6 +338,24 @@ function extractToolCallsFromText(text, validNames) {
     calls.push({ id: `txt-${calls.length}-${tc.name}`, name: tc.name, args: tc.args ?? {} });
   };
   if (!s) return { text: "", toolCalls: [] };
+
+  // 0) Qwen4 / Qwen3-Coder XML tool calls:
+  //    <tool_call><function=name><parameter=arg>value</parameter></function></tool_call>
+  //    Basalt / vLLM usually turn this into native tool_calls, but when a model prints it
+  //    as text we parse it here (Qwen Code does the same) instead of stalling the loop.
+  s = s.replace(/<tool_call>\s*([\s\S]*?)<\/tool_call>/gi, (whole, inner) => {
+    if (!/<function\s*=/i.test(inner)) return whole; // JSON-style <tool_call> is handled below
+    parseQwenXmlFunctions(inner, known).forEach(add);
+    return "";
+  });
+
+  // Unwrapped <function=name> ... </function> (no <tool_call> wrapper).
+  s = s.replace(/<function\s*=\s*[A-Za-z_][A-Za-z0-9_.:-]{0,63}\s*>[\s\S]*?<\/function>/gi, (whole) => {
+    const fns = parseQwenXmlFunctions(whole, known);
+    if (!fns.length) return whole;
+    fns.forEach(add);
+    return "";
+  });
 
   // 1) <tool>{"name":...,"args":...}</tool> blocks.
   s = s.replace(/<tool>\s*([\s\S]*?)\s*<\/tool>/gi, (whole, inner) => {
@@ -510,8 +583,20 @@ class ToolCallStreamFilter {
         const open = /^<([a-zA-Z_]+)([^>]*)>/.exec(p);
         const tag = (open ? open[1] : "").toLowerCase();
         if (tag === "function") {
-          // <function=name> ... tag only: drop the tag itself, keep any body text.
-          this.pending = p.slice(open[0].length);
+          // Unwrapped Qwen XML call: <function=name>...</function>. Hide the whole
+          // block and collect the call instead of leaking parameter text to the UI.
+          const closeFn = /<\/function\s*>/i.exec(p);
+          if (!closeFn) {
+            if (!final && p.length < 40000) break;
+            const ex = extractToolCallsFromText(p, this.known);
+            ex.toolCalls.forEach((tc) => this._add(tc));
+            this.pending = "";
+            break;
+          }
+          const fnEnd = closeFn.index + closeFn[0].length;
+          const exFn = extractToolCallsFromText(p.slice(0, fnEnd), this.known);
+          exFn.toolCalls.forEach((tc) => this._add(tc));
+          this.pending = p.slice(fnEnd).replace(/^\r?\n/, "");
           continue;
         }
         const closeRe = new RegExp(`</${tag}\\s*>`, "i");
@@ -591,4 +676,5 @@ module.exports = {
   extractToolCallsFromText,
   ToolCallStreamFilter,
   findBalancedJson,
+  parseQwenXmlFunctions,
 };

@@ -27,6 +27,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   const [model, setModel] = useState(edit?.model ?? "");
   const [type, setType] = useState(edit?.type === "manual" ? "Manual (per role)" : "Single API");
   const [protocol, setProtocol] = useState(edit?.protocol ?? "openai");
+  const [vision, setVision] = useState(edit?.supportsVision === true);
   const [costTier, setCostTier] = useState(edit?.costTier ?? "unknown");
   const [showKey, setShowKey] = useState(false);
   const [st, setSt] = useState({ cls: "", text: "" });
@@ -64,7 +65,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   async function save() {
     if (!url) { setSt({ cls: "bad", text: "URL is required." }); return; }
     try {
-      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier });
+      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier, supportsVision: vision });
       onSaved();
       onClose();
     } catch (e) { setSt({ cls: "bad", text: e.message }); }
@@ -110,6 +111,13 @@ export function ModelDialog({ edit, onClose, onSaved }) {
               <select value={protocol} onChange={(e) => setProtocol(e.target.value)}>
                 <option>openai</option><option>anthropic</option><option>gemini</option>
               </select>
+            </div>
+            <div className="f"><label>Vision</label>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />
+                Can read images (vision)
+              </label>
+              <div className="hint">Turn on only for a vision model (Qwen-VL, Gemini, GPT-4o…). Images are still sent only when this chat allows cloud images. Local Qwen4 is text only.</div>
             </div>
           </details>
         </div>
@@ -359,6 +367,7 @@ export function ModelsPage({ models, onModels, toast }) {
               <span className="dragbtn" title="Drag to reorder the fallback list">⠿</span>
               <span className="nm">{m.name}</span>
               <span className={`mkind ${m.local ? "local" : "cloud"}`}>{m.local ? "Local" : "Cloud"}</span>
+              {m.supportsVision === true ? <span className="mkind local" title="This model can read images">Vision</span> : null}
               <span className="url">{m.url}{m.model ? ` · ${m.model}` : ""} · {m.protocol}</span>
               <div className="mrow-actions">
                 <button className="btn btn-sm2" onClick={() => move(m.id, -1)} title="Earlier in fallback">↑</button>

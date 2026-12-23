@@ -110,7 +110,7 @@ function fakeWindow(scenario) {
         if ((s.sendButtons ?? []).length && !s.captcha) { doSend(); return JSON.stringify("clicked"); }
         return JSON.stringify("no-button");
       }
-      if (S.includes('await (async () => document.body ? document.body.innerText : "")()')) return JSON.stringify(s.body ?? "");
+      if (S.includes("document.body ? document.body.innerText")) return JSON.stringify(s.body ?? "");
       return JSON.stringify(null);
     },
     insertText(text) { s.inserted.push(String(text).length); if (s.insertTextWorks !== false) s.editorText = String(text); },
@@ -154,7 +154,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 describe("Hermes: ChatGPT free-web 5s streaming", () => {
   it("the first chunk arrives in the UI well under 5s when the page answers promptly", async () => {
     const dir = tmp();
-    const c = makeConsult({ ...CHATGPT }, dir);
+    const c = makeConsult({ ...CHATGPT, responseEls: { '[data-markdown-text-style="assistant-message"]': { count: 0, lastText: "" } } }, dir);
     const chunks = [];
     const t0 = Date.now();
     let firstMs = null;
@@ -170,7 +170,7 @@ describe("Hermes: ChatGPT free-web 5s streaming", () => {
 
   it("a page that never answers fires the 5s watchdog and stays silent until the deadline", async () => {
     const dir = tmp();
-    const scenario = { ...CHATGPT, answer: "" }; // send happens, but the assistant element stays empty
+    const scenario = { ...CHATGPT, answer: "", responseEls: { '[data-markdown-text-style="assistant-message"]': { count: 0, lastText: "" } } }; // send happens, but the assistant element stays empty
     const c = makeConsult(scenario, dir);
     const chunks = [];
     const p = c.ask("what is a heap?", { serviceId: "chatgpt", timeoutMs: 6000, editorWaitMs: 2000, onChunk: (ch) => chunks.push(ch) });

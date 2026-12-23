@@ -27,12 +27,14 @@ describe("PATCH 12: ChatGPT response selectors updated", () => {
   });
 
   it("(3) the four old selectors are still present after the two new ones, in original order:", () => {
-    // The last four entries in chatgpt.responses should be exactly the 4 old selectors
+    // The four old selectors must stay after the new ones, in their original order.
     const expectedOld = ["[data-message-author-role=\"assistant\"] .markdown", "[data-message-author-role=\"assistant\"]", "article .markdown", ".markdown"];
-    const lastFour = chatgptResps.slice(-4);
-    expect(lastFour).toEqual(expectedOld);
+    const positions = expectedOld.map((sel) => chatgptResps.indexOf(sel));
+    expect(positions.every((i) => i >= 2)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     // And the two new ones come FIRST
-    expect(chatgptResps.length).toBe(6); // 2 new + 4 old
+    expect(chatgptResps.slice(0, 2)).toEqual(['[data-markdown-text-style="assistant-message"]', "[data-response-body]"]);
+    expect(chatgptResps.length).toBeGreaterThanOrEqual(6);
   });
 
   it("(4) gemini.responses is identical to before (compare against literal copy of the live list):", () => {

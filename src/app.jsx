@@ -11,7 +11,6 @@ import { RoutineDash } from "./routine.jsx";
 import { SettingsPanel } from "./settings.jsx";
 import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
-import { StudyDash, Blackboard, AhaBoard } from "./study.jsx";
 import { KetCat, KetCatHead } from "./components/cat/KetCat.jsx";
 import { Activity } from "./components/Activity.jsx";
 import { stepsFromTools, compactProgressLog } from "./progress-steps.mjs";
@@ -251,17 +250,12 @@ export function App() {
   }, [models, modelPick]);
 
   const routine = mode === 3;
-  const study = mode === 1;
-  const [boardOn, setBoardOn] = useState(false);   // V5.14.3: the chalk Board view (Ket Study)
-  const [boardKind, setBoardKind] = useState("chalk"); // V5.14.5: "chalk" | "aha" — two ways to study on a board
   const showSystem = routine && !cur && !chatTab;
-  const showStudy = study && !cur && !chatTab && !boardOn;
-  const showBoard = study && !boardOn ? false : boardOn;
 
   function syncStatusFor(id, text = "") {
     setStatus(streamsRef.current[id] ? "Thinking…" : (text || "Ready"));
   }
-  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setBoardOn(false); setBoardKind("chalk"); setAllowCloudImages(false); setStatus("Ready"); refreshSessions(i); }
+  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); refreshSessions(i); }
   function newSession() { setCur(null); setChatTab(true); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); boxRef.current?.focus(); }
   async function openSession(id) {
     const live = liveRef.current.get(id);
@@ -841,27 +835,10 @@ export function App() {
                 {projectDir ? `📁 ${projectDir.split(/[\\/]/).pop()}` : "📁 Pick project"}
               </button>
             )}
-            <div className="seg" id="seg" style={{ display: routine || study ? "flex" : "none" }}>
-              {study ? (
-                <>
-                  <button className={!showStudy && !showBoard ? "" : "on"} onClick={() => { setChatTab(false); setBoardOn(false); }}>Study</button>
-                  <button className={!showStudy && !showBoard ? "on" : ""} onClick={() => { setChatTab(true); setBoardOn(false); }}>Chat</button>
-                </>
-              ) : (
-                <>
-                  <button className={!showSystem ? "" : "on"} onClick={() => setChatTab(false)}>System</button>
-                  <button className={showSystem ? "" : "on"} onClick={() => setChatTab(true)}>Chat</button>
-                </>
-              )}
+            <div className="seg" id="seg" style={{ display: routine ? "flex" : "none" }}>
+              <button className={!showSystem ? "" : "on"} onClick={() => setChatTab(false)}>System</button>
+              <button className={showSystem ? "" : "on"} onClick={() => setChatTab(true)}>Chat</button>
             </div>
-            {study ? (
-              <>
-                <button id="ahaBtn" className={`bb-toggle${showBoard && boardKind === "aha" ? " on" : ""}`} title="The Aha tutor — learn a topic part by part, prep an exam from your notes, or get homework hints ONE at a time (it never just gives the answer)"
-                  onClick={() => { if (showBoard && boardKind === "aha") { setBoardOn(false); } else { setBoardKind("aha"); setBoardOn(true); } }}>Aha tutor</button>
-                <button id="boardBtn" className={`bb-toggle${showBoard && boardKind === "chalk" ? " on" : ""}`} title="The chalk board — drop a PDF or picture, paste, ask, and the answer gets written in chalk"
-                  onClick={() => { if (showBoard && boardKind === "chalk") { setBoardOn(false); } else { setBoardKind("chalk"); setBoardOn(true); } }}>{showBoard && boardKind === "chalk" ? "Chat view" : "Board"}</button>
-              </>
-            ) : null}
           </header>
 
           {showSettings ? (
@@ -887,25 +864,11 @@ export function App() {
                 </div>
               </div>
 
-              <div className={`view${showStudy ? " on" : ""}`} id="v-study">
-                <StudyDash
-                  onToast={pushToast}
-                  onBoard={() => setBoardOn(true)}
-                  onAsk={(t) => { setBoardOn(false); setChatTab(true); setCur(null); setTimeout(() => send(t), 30); }}
-                />
-              </div>
-
-              <div className={`view${showBoard ? " on" : ""}`} id="v-board" style={{ overflow: "hidden" }}>
-                {boardKind === "aha"
-                  ? <AhaBoard onToast={pushToast} permMode={permMode} routeMode={routeMode} />
-                  : <Blackboard onToast={pushToast} permMode={permMode} routeMode={routeMode} />}
-              </div>
-
               <div className={`view${showSystem ? " on" : ""}`} id="v-system">
                 <RoutineDash onToast={pushToast} />
               </div>
 
-              <div className="composer-wrap" id="composerWrap" style={{ display: showSystem || showBoard ? "none" : "flex" }}
+              <div className="composer-wrap" id="composerWrap" style={{ display: showSystem ? "none" : "flex" }}
                 onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("dropzone"); }}
                 onDragLeave={(e) => e.currentTarget.classList.remove("dropzone")}
                 onDrop={(e) => { e.preventDefault(); e.currentTarget.classList.remove("dropzone"); addFiles([...(e.dataTransfer?.files ?? [])]); }}
@@ -1132,36 +1095,12 @@ function runSmokeAssertions() {
       if (dash) {
         for (const t of ["level", "system", "ai proposal"]) need(dash.innerText.toLowerCase().includes(t), `dashboard "${t}"`);
       } else need(false, "#dash");
-      // V5.14.3 Phase 2: the KeT Study dashboard + the chalk Board
+      // Ket Study is a normal chat mode now: no dashboard, no boards.
       document.querySelector('.mode[data-i="1"]')?.click();
       await new Promise((r) => setTimeout(r, 500));
-      need(document.querySelector("#v-study.on"), "study opens the Study dashboard");
-      const sdash = document.getElementById("dash-study");
-      if (sdash) {
-        for (const t of ["focus session", "knowledge hub", "progress", "streak"]) need(sdash.innerText.toLowerCase().includes(t), `study dashboard "${t}"`);
-      } else need(false, "#dash-study");
-      need(document.getElementById("boardToggle"), "#boardToggle (Open the Board)");
-      document.getElementById("boardBtn")?.click();
-      await new Promise((r) => setTimeout(r, 350));
-      need(document.querySelector("#v-board.on"), "Board opens in place of chat");
-      need(document.getElementById("blackboard"), "#blackboard renders");
-      need(document.getElementById("boardBox") && document.getElementById("boardSend"), "board composer");
-      document.getElementById("boardBtn")?.click();
-      await new Promise((r) => setTimeout(r, 250));
-      need(document.querySelector("#v-study.on"), "Board closes back to the Study dashboard");
-      // V5.14.5: the Aha tutor board (topic / exam prep / homework) + the attach button
-      need(document.getElementById("ahaBtn"), "#ahaBtn (Aha tutor)");
-      document.getElementById("ahaBtn")?.click();
-      await new Promise((r) => setTimeout(r, 350));
-      need(document.querySelector("#v-board.on"), "Aha board opens");
-      need(document.getElementById("ahaboard"), "#ahaboard renders");
-      need(document.querySelectorAll(".aha-mode").length === 3, "3 aha modes (topic / exam / homework)");
-      document.querySelector(".aha-mode")?.click();               // pick a mode -> the tutor bar appears
-      await new Promise((r) => setTimeout(r, 250));
-      need(Boolean(document.getElementById("ahaTopicInput")), "#ahaTopicInput (after picking a mode)");
-      document.getElementById("ahaBtn")?.click();
-      await new Promise((r) => setTimeout(r, 250));
-      need(document.querySelector("#v-study.on"), "Aha board closes back to the Study dashboard");
+      need(document.querySelector("#v-chat.on"), "Ket Study opens the normal chat view");
+      need(Boolean(document.getElementById("box")), "Ket Study shows the normal chat composer");
+      need(!document.getElementById("v-study") && !document.getElementById("v-board"), "old study dashboard and boards are gone");
       need(document.getElementById("attachBtn"), "#attachBtn (attach a picture or PDF)");
       need(document.getElementById("attachInput"), "#attachInput (the hidden file picker)");
       // V5.14.3 Phase 3: the one-click Rollback to Safe Version button
