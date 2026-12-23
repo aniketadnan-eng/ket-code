@@ -782,7 +782,7 @@ async function runSmoke() {
   let modelId = null;
   try {
     if (!stores.keystore.list().length) {
-      const seeded = stores.keystore.save({ name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "qwen4-35b-a3b-gsq-rco-iq3_xxs", apiKey: "", local: true });
+      const seeded = stores.keystore.save({ name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "swift-qwen4", apiKey: "", local: true });
       modelId = seeded && seeded.id;
     } else {
       modelId = stores.keystore.first() && stores.keystore.first().id;

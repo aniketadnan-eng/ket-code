@@ -11,15 +11,30 @@
 
 const { ENGINE_TOOL_DEFS } = require("./tools.cjs");
 
-/** Flatten an advertised JSON schema into the compact shape the validator uses. */
+/**
+ * Compact a JSON schema for the validator, recursively preserving nested object
+ * properties/required and array item schemas (enum, nested objects, etc.).
+ */
+function cloneSpec(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out = {};
+  if (typeof v.type === "string") out.type = v.type;
+  if (Array.isArray(v.enum)) out.enum = v.enum.slice();
+  if (v.properties && typeof v.properties === "object") {
+    out.properties = {};
+    for (const [k, sub] of Object.entries(v.properties)) out.properties[k] = cloneSpec(sub);
+  }
+  if (Array.isArray(v.required)) out.required = v.required.slice();
+  if (v.items && typeof v.items === "object") out.items = cloneSpec(v.items);
+  if (Array.isArray(v.anyOf)) out.anyOf = v.anyOf.map(cloneSpec);
+  if (Array.isArray(v.oneOf)) out.oneOf = v.oneOf.map(cloneSpec);
+  return out;
+}
+
 function fromInputSchema(inputSchema = {}) {
   const properties = {};
   for (const [k, v] of Object.entries(inputSchema?.properties || {})) {
-    const spec = {};
-    if (typeof v?.type === "string") spec.type = v.type;
-    if (Array.isArray(v?.enum)) spec.enum = v.enum.slice();
-    if (v?.items && typeof v.items === "object") spec.items = v.items;
-    properties[k] = spec;
+    properties[k] = cloneSpec(v);
   }
   return { required: [...(inputSchema?.required || [])], properties };
 }
@@ -114,55 +129,54 @@ function gotType(val) {
 }
 
 function formatError(path, toolName, spec, val) {
-  const lower = Array.isArray(val) ? "array" : typeof val;
-  const expected = spec.type ? `${spec.type}` : "value";
+  const expected = spec.type ? spec.type : "a valid value";
   let msg = `Argument '${path}' for ${toolName} must be ${expected}, got ${gotType(val)}`;
   if (Array.isArray(spec.enum)) {
-    msg = `Argument '${path}' for ${toolName} must be one of: ${spec.enum.join(", ")} (got ${JSON.stringify(val)})`;
+    msg = `Argument '${path}' for ${toolName} must be one of: ${spec.enum.join(", ")} (got ${JSON.stringify(val)}). Pick one of the listed values.`;
   } else if (spec.type && !matchesType(val, spec.type)) {
     // include a compact hint for common model mistakes (e.g. "7" instead of 7)
-    msg += ` - provide an actual ${spec.type} (${lower} is not accepted)`;
+    msg += ` - provide an actual ${spec.type} value (received ${gotType(val)}); do not wrap it in a string`;
   }
   return msg;
 }
 
 /**
- * Validate a nested value against a schema spec.
+ * Validate a nested value against a schema spec (objects, arrays, enums).
  * Returns { ok: true } or { ok: false, error }.
  */
 function validateValue(value, spec, pathLabel, toolName, { allowEmptyString = false } = {}) {
   if (!spec) return { ok: true };
-  if (spec.type && !matchesType(value, spec.type)) {
-    return { ok: false, error: formatError(pathLabel, toolName, spec, value) };
-  }
   if (Array.isArray(spec.enum) && !spec.enum.includes(value)) {
     return { ok: false, error: formatError(pathLabel, toolName, spec, value) };
   }
+  if (spec.type && !matchesType(value, spec.type)) {
+    return { ok: false, error: formatError(pathLabel, toolName, spec, value) };
+  }
+  if (Array.isArray(spec.anyOf) && spec.anyOf.length) {
+    const okAny = spec.anyOf.some((alt) => validateValue(value, alt, pathLabel, toolName, { allowEmptyString }).ok);
+    if (!okAny) return { ok: false, error: formatError(pathLabel, toolName, spec, value) };
+  }
   if (spec.type === "array" && spec.items) {
+    if (!Array.isArray(value)) return { ok: false, error: formatError(pathLabel, toolName, { type: "array" }, value) };
     for (let i = 0; i < value.length; i += 1) {
-      const item = value[i];
-      const itemPath = `${pathLabel}[${i}]`;
-      if (spec.items.type && !matchesType(item, spec.items.type)) {
-        return { ok: false, error: formatError(itemPath, toolName, spec.items, item) };
+      const sub = validateValue(value[i], spec.items, `${pathLabel}[${i}]`, toolName, { allowEmptyString });
+      if (!sub.ok) return sub;
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && (spec.type === "object" || spec.properties || spec.required)) {
+    for (const req of spec.required || []) {
+      const v = value[req];
+      if (v === undefined || v === null || (!allowEmptyString && v === "")) {
+        return {
+          ok: false,
+          error: `Missing required argument '${pathLabel}.${req}' for ${toolName}. Provide an object with: ${(spec.required || []).join(", ")}`,
+        };
       }
-      if (spec.items.type === "object" || spec.items.properties) {
-        if (!matchesType(item, "object")) {
-          return { ok: false, error: formatError(itemPath, toolName, { type: "object" }, item) };
-        }
-        for (const req of spec.items.required || []) {
-          if (item[req] === undefined || item[req] === null || item[req] === "") {
-            return {
-              ok: false,
-              error: `Missing required argument '${itemPath}.${req}' for ${toolName}. Provide an object with: ${(spec.items.required || []).join(", ")}`,
-            };
-          }
-        }
-        for (const [k, subSpec] of Object.entries(spec.items.properties || {})) {
-          if (item[k] === undefined || item[k] === null) continue;
-          const sub = validateValue(item[k], subSpec, `${itemPath}.${k}`, toolName, { allowEmptyString });
-          if (!sub.ok) return sub;
-        }
-      }
+    }
+    for (const [k, subSpec] of Object.entries(spec.properties || {})) {
+      if (value[k] === undefined || value[k] === null) continue;
+      const sub = validateValue(value[k], subSpec, `${pathLabel}.${k}`, toolName, { allowEmptyString });
+      if (!sub.ok) return sub;
     }
   }
   return { ok: true };
@@ -174,7 +188,7 @@ function validateToolArgs(toolName, args) {
     return { ok: true }; // Unknown/custom tools pass through
   }
   if (!args || typeof args !== "object" || Array.isArray(args)) {
-    return { ok: false, error: `Arguments for ${toolName} must be an object` };
+    return { ok: false, error: `Arguments for ${toolName} must be an object with named fields` };
   }
 
   const ALLOW_EMPTY_STRING = new Set(["new_string", "content"]);
@@ -190,6 +204,7 @@ function validateToolArgs(toolName, args) {
   for (const [key, spec] of Object.entries(schema.properties || {})) {
     if (args[key] === undefined || args[key] === null) continue;
     if (!spec) continue;
+    // Enum errors on top-level values should mention the allowed list clearly.
     const res = validateValue(args[key], spec, key, toolName, { allowEmptyString: ALLOW_EMPTY_STRING.has(key) });
     if (!res.ok) return res;
   }

@@ -48,7 +48,8 @@ function isOmniRouteEndpoint(url) {
 // covers localhost/127.0.0.1 hosts bound to a different port). Cloud URLs are NEVER PolyStrata
 // targets: OmniRoute (127.0.0.1:20128) is a LOCAL host but a cloud PROXY that 400s on 'top_k',
 // and every external cloud URL rejects the llama.cpp-style keys too - both lose the four keys.
-const POLYSTRATA_MODEL_RE = /qwen4|polystrata/i;
+const DEFAULT_LOCAL_MODEL = "swift-qwen4";
+const POLYSTRATA_MODEL_RE = /swift-qwen4|qwen4|polystrata/i;
 function isPolyStrataTarget({ url, model } = {}) {
   return isLocalEndpoint(String(url ?? "")) && (isPolyStrata(url) || POLYSTRATA_MODEL_RE.test(String(model ?? "")));
 }
@@ -269,37 +270,34 @@ function requestBody(cfg) {
   // Omitted protocol means OpenAI-compatible (same default as endpoint() and the body dispatch below);
   // keep that consistent so local requests still get cache_prompt when the caller leaves protocol unset.
   const protocol = cfg.protocol || "openai";
+  // Default local requests to the Swift Qwen4 model when the caller did not pick one.
+  if (!cfg.model && isLocalEndpoint(cfg.url) && !isOmniRouteEndpoint(cfg.url)) cfg = { ...cfg, model: DEFAULT_LOCAL_MODEL };
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
   // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
   // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
   let sampling = cfg.sampling;
   const polyStrataTarget = isPolyStrataTarget({ url: cfg.url, model: cfg.model });
   if (polyStrataTarget) {
-    const hasTools = Array.isArray(cfg.tools) && cfg.tools.length > 0;
     const requestedEffort = String(sampling?.reasoning_effort ?? "").toLowerCase();
-    // For quick chat, explicitly disabling reasoning must also disable Qwen's template
-    // thinking mode; otherwise it silently burns the chat token budget on hidden thoughts.
-    const effortDisablesThinking = requestedEffort === "off" || requestedEffort === "none";
-    // Thinking is opt-in: tools default to light reasoning ("low") when the caller did not pick
-    // an effort; explicit "off"/"none" or chat_template_kwargs.enable_thinking:false disables it.
     const explicitCtk = sampling?.chat_template_kwargs && typeof sampling.chat_template_kwargs === "object"
       ? sampling.chat_template_kwargs
       : null;
+    const effortDisablesThinking = requestedEffort === "off" || requestedEffort === "none";
     const explicitThinkingOff = explicitCtk && explicitCtk.enable_thinking === false && !requestedEffort;
+    const explicitThinkingOn = explicitCtk && explicitCtk.enable_thinking === true;
+    // Thinking is opt-in: local tool/chat steps default to reasoning_effort "none" +
+    // enable_thinking false; explicit low/medium/high/xhigh (or enable_thinking:true) turns it on.
     const effectiveEffort = effortDisablesThinking || explicitThinkingOff
-      ? (requestedEffort || "off")
-      : (requestedEffort || (hasTools ? "low" : "off"));
-    const enableThinking = effortDisablesThinking || explicitThinkingOff
-      ? false
-      : (Boolean(effectiveEffort) && effectiveEffort !== "off" && effectiveEffort !== "none") ||
-        sampling?.chat_template_kwargs?.enable_thinking === true;
-    const baseSampling = hasTools || sampling?.reasoning_effort != null || explicitThinkingOff
-      ? {
-          ...(sampling || {}),
-          chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: enableThinking },
-          reasoning_effort: effectiveEffort,
-        }
-      : sampling;
+      ? "none"
+      : requestedEffort || (explicitThinkingOn ? "low" : "none");
+    const enableThinking = explicitThinkingOn
+      ? !effortDisablesThinking
+      : !effortDisablesThinking && !explicitThinkingOff && effectiveEffort !== "off" && effectiveEffort !== "none";
+    const baseSampling = {
+      ...(sampling || {}),
+      chat_template_kwargs: { ...(sampling?.chat_template_kwargs || {}), enable_thinking: enableThinking },
+      reasoning_effort: effectiveEffort,
+    };
     sampling = { ...polyStrataSampling(baseSampling), cache_prompt: true };
     if (protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; delete sampling.cache_prompt; }
   } else {
@@ -320,8 +318,8 @@ function requestBody(cfg) {
   const tools = Array.isArray(cfg.tools) && cfg.tools.length > 1
     ? [...cfg.tools].sort((a, b) => String(a?.name ?? "").localeCompare(String(b?.name ?? "")))
     : cfg.tools;
-  const thinkingActive = polyStrataTarget && sampling?.chat_template_kwargs?.enable_thinking === true;
-  const maxTokens = thinkingActive && (!cfg.maxTokens || cfg.maxTokens < 4096) ? 4096 : cfg.maxTokens;
+  // Never silently inflate max_tokens for thinking: respect the caller's budget.
+  const maxTokens = cfg.maxTokens;
   const c = (sampling === cfg.sampling && tools === cfg.tools && maxTokens === cfg.maxTokens) ? cfg : { ...cfg, sampling, tools, maxTokens };
   if (protocol === "anthropic") return anthropicBody(c);
   if (protocol === "gemini") return geminiBody(c);
@@ -683,18 +681,87 @@ async function completeWithFallback(cfg, onEvent, { signal, timeoutMs, maxRetrie
 }
 function emitError(onEvent, e) { try { onEvent?.({ error: e.message }); } catch { /* ignore */ } }
 
-/** Fetch model ids for the "Fetch models" link. */
+const _modelsCache = new Map(); // url|auth -> { models, at, ttlMs } | { error, at, ttlMs }
+const MODELS_CACHE_TTL_MS = 60 * 1000;
+const MODELS_FAIL_TTL_MS = 10 * 1000;
+
+/** Fetch model ids for the "Fetch models" link. Results are cached per endpoint. */
 async function fetchModels(cfg) {
   if (!cfg.url) throw new Error("Enter a URL first.");
   const { url, headers } = endpoint(cfg, "models");
+  const cacheKey = `${url}|${headers?.authorization || ""}`;
+  const now = Date.now();
+  const hit = _modelsCache.get(cacheKey);
+  if (hit && now - hit.at < hit.ttlMs) {
+    if (hit.error) throw hit.error;
+    return { models: hit.models.slice() };
+  }
   let res;
   const timeoutMs = 15000;
-  try { res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) }); }
-  catch (e) { mapAbort(e, timeoutMs); }
-  if (!res.ok) throw httpError(res.status, await res.text());
-  const data = await res.json();
-  const models = (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
-  return { models };
+  try {
+    try { res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) }); }
+    catch (e) { mapAbort(e, timeoutMs); }
+    if (!res.ok) throw httpError(res.status, await res.text());
+    const data = await res.json();
+    const models = (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
+    if (_modelsCache.size >= 64) _modelsCache.clear();
+    _modelsCache.set(cacheKey, { models, at: Date.now(), ttlMs: MODELS_CACHE_TTL_MS });
+    return { models: models.slice() };
+  } catch (e) {
+    if (_modelsCache.size >= 64) _modelsCache.clear();
+    _modelsCache.set(cacheKey, { error: e, at: Date.now(), ttlMs: MODELS_FAIL_TTL_MS });
+    throw e;
+  }
+}
+
+/**
+ * Resolve the model id for a local endpoint. Missing/generic/default ("swift-qwen4")
+ * values probe /v1/models (cached by fetchModels) and prefer a matching Swift Qwen4 id.
+ * Falls back to the requested value or DEFAULT_LOCAL_MODEL when the probe fails.
+ */
+async function resolveLocalModel({ url, model, protocol = "openai", apiKey = "", fetchImpl } = {}) {
+  const requested = String(model ?? "").trim();
+  if (!isLocalEndpoint(url)) return requested;
+  const needsProbe = !requested || requested === "qwen" || requested === "auto" || requested === DEFAULT_LOCAL_MODEL;
+  if (!needsProbe) return requested;
+  const probeCfg = { url, protocol, apiKey };
+  if (typeof fetchImpl === "function") {
+    // Test/injected fetch: bypass the module cache by reading the models endpoint directly.
+    try {
+      const { url: ep, headers } = endpoint(probeCfg, "models");
+      const res = await fetchImpl(ep, { headers });
+      if (res && res.ok) {
+        const data = await res.json();
+        const list = (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean).map(String);
+        if (list.length) {
+          if (requested && list.includes(requested)) return requested;
+          if (requested) {
+            const partial = list.find((m) => m.toLowerCase().includes(requested.toLowerCase()));
+            if (partial) return partial;
+          }
+          const qwen = list.find((m) => /swift-qwen4|qwen4|qwen/i.test(m));
+          if (qwen) return qwen;
+          if (!requested) return list[0];
+        }
+      }
+    } catch { /* fall through to default */ }
+    return requested || DEFAULT_LOCAL_MODEL;
+  }
+  try {
+    const { models } = await fetchModels(probeCfg);
+    const list = (models || []).map(String).filter(Boolean);
+    if (list.length) {
+      if (requested && list.includes(requested)) return requested;
+      if (requested) {
+        const partial = list.find((m) => m.toLowerCase().includes(requested.toLowerCase()));
+        if (partial) return partial;
+      }
+      const qwen = list.find((m) => /swift-qwen4|qwen4|qwen/i.test(m));
+      if (qwen) return qwen;
+      if (!requested) return list[0];
+    }
+  } catch { /* local probe is optional */ }
+  return requested || DEFAULT_LOCAL_MODEL;
 }
 
 /** Test: send "hi", return the real reply or the real error. */
@@ -723,4 +790,4 @@ async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
   return data.text ?? "";
 }
 
-module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, sanitizeCloudRequest, isPersonalSafeEndpoint, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };
+module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, resolveLocalModel, DEFAULT_LOCAL_MODEL, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, sanitizeCloudRequest, isPersonalSafeEndpoint, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };

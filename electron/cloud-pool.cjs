@@ -13,7 +13,7 @@ const lib = require("./providers.cjs");
 
 const LOCAL_ENTRY = Object.freeze({
   id: "local-qwen4", name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1",
-  protocol: "openai", model: "qwen4-35b-a3b-gsq-rco-iq3_xxs", apiKey: "",
+  protocol: "openai", model: "swift-qwen4", apiKey: "",
 });
 
 const DEFAULTS = {

@@ -23,7 +23,7 @@ const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
 const { loadLearnings, capture: captureLearning, lessonForGuard } = require("../learnings.cjs");
 
 const MAX_STEPS = 10;
-const DEFAULT_MAX_TOKENS = 8192;
+const DEFAULT_MAX_TOKENS = 2048;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
 const PARALLEL_READ_TOOLS = new Set(["read_file", "list_dir", "grep", "glob", "search_files", "list_files"]);
 // Warn the model this many steps before the limit so it can wrap up.
@@ -289,7 +289,7 @@ async function runCoreLoop({
   maxSteps = MAX_STEPS,
   depth = 0,
   maxTokens = DEFAULT_MAX_TOKENS,
-  reasoningEffort = "low",
+  reasoningEffort = "none",
   contextTokens,
   images = [],
   skillsCatalog = "",

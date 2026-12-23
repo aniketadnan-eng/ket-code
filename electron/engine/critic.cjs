@@ -63,9 +63,9 @@ async function reviewEdits({
 
   const diffLines = diff ? diff.split("\n").length : 0;
   const isSmallVerifiedDiff = isVerified && editedFiles.length <= 3 && diffLines <= 120;
-  // Skip the extra local-LLM review on single-file edits or when syntax already
-  // passes and the diff is small; it stalls the single local serial slot.
-  const skipLlmReview = isVerified && (editedFiles.length <= 1 || (issues.length === 0 && diffLines <= 80));
+  // Skip the extra local-LLM review on clean single-file edits, verified/small diffs,
+  // or whenever syntax checks already pass with a short diff: it stalls the single local slot.
+  const skipLlmReview = issues.length === 0 && (editedFiles.length <= 1 || isVerified || diffLines <= 80);
 
   if (issues.length === 0 && !isSmallVerifiedDiff && !skipLlmReview && typeof callLocal === "function" && diff.trim()) {
     try {

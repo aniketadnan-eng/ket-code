@@ -56,15 +56,15 @@ function goodCallModel() {
 }
 
 describe("Task 3b.1: max_tokens and finish_reason length", () => {
-  it("main loop sends default max_tokens 8192 and lets callers configure it", async () => {
-    expect(DEFAULT_MAX_TOKENS).toBe(8192);
-    expect(LOOP_DEFAULT_MAX_TOKENS).toBe(8192);
+  it("main loop sends default max_tokens 2048 and lets callers configure it", async () => {
+    expect(DEFAULT_MAX_TOKENS).toBe(2048);
+    expect(LOOP_DEFAULT_MAX_TOKENS).toBe(2048);
 
     const spy = vi.spyOn(providers, "completeWithFallback").mockResolvedValue({ text: "ok", toolCalls: [] });
     try {
       const adapters = createLiveAdapters({ entries: [LOCAL_ENTRY, CLOUD_ENTRY], settings: {} });
       await adapters.callModel({ messages: [{ role: "user", content: "hi" }] });
-      expect(spy.mock.calls[0][0].maxTokens).toBe(8192);
+      expect(spy.mock.calls[0][0].maxTokens).toBe(2048);
       await adapters.callModel({ messages: [{ role: "user", content: "hi" }], maxTokens: 6000 });
       expect(spy.mock.calls[1][0].maxTokens).toBe(6000);
     } finally {
@@ -100,7 +100,7 @@ describe("Task 3b.1: max_tokens and finish_reason length", () => {
         return { text: "done", toolCalls: [] };
       });
       await runCoreLoop({ userText: "say done please", projectDir: dir, gateway, callModel });
-      expect(seen[0]).toBe(8192);
+      expect(seen[0]).toBe(2048);
       await runCoreLoop({ userText: "say done please", projectDir: dir, gateway, callModel, maxTokens: 6000 });
       expect(seen[1]).toBe(6000);
 

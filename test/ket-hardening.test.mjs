@@ -15,7 +15,7 @@ const br = req("breakers.cjs");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "ket-hard-"));
 
 const POLY_URL = "http://127.0.0.1:8080/v1";
-const POLY_MODEL = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
+const POLY_MODEL = "swift-qwen4";
 const body = (url, model, sampling) => providers.requestBody({ url, model, protocol: "openai", messages: [{ role: "user", text: "hi" }], sampling });
 
 async function drive({ history = [], userText, stub, rounds = 1, ctxExtra = {}, onEvent }) {
@@ -341,17 +341,27 @@ describe("anti-fabrication & think-loop guards", () => {
     expect(d.pipeline.subagents.max).toBe(1);
   });
 
-  it("providers.requestBody enables thinking + low effort when tools are attached on local PolyStrata", () => {
+  it("providers.requestBody keeps thinking off and effort none by default on local PolyStrata, even with tools", () => {
     const { requestBody } = require("../electron/providers.cjs");
     const withTools = requestBody({
       url: "http://127.0.0.1:8080/v1",
-      model: "qwen4",
+      model: "swift-qwen4",
       protocol: "openai",
       messages: [{ role: "user", content: "hi" }],
       tools: [{ name: "read_file", description: "read", inputSchema: { type: "object" } }],
     });
-    expect(withTools.chat_template_kwargs?.enable_thinking).toBe(true);
-    expect(withTools.reasoning_effort).toBe("low");
+    expect(withTools.chat_template_kwargs?.enable_thinking).toBe(false);
+    expect(withTools.reasoning_effort).toBe("none");
+
+    const explicit = requestBody({
+      url: "http://127.0.0.1:8080/v1",
+      model: "swift-qwen4",
+      protocol: "openai",
+      messages: [{ role: "user", content: "hi" }],
+      sampling: { reasoning_effort: "high" },
+    });
+    expect(explicit.chat_template_kwargs?.enable_thinking).toBe(true);
+    expect(explicit.reasoning_effort).toBe("high");
 
     const noTools = requestBody({
       url: "http://127.0.0.1:8080/v1",
@@ -361,6 +371,7 @@ describe("anti-fabrication & think-loop guards", () => {
       tools: [],
     });
     expect(noTools.chat_template_kwargs?.enable_thinking).toBe(false);
+    expect(noTools.reasoning_effort).toBe("none");
   });
 
   it("breakers.checkAntiFabrication catches raw <function_calls> XML leaks when tools are enabled", () => {
@@ -504,18 +515,32 @@ describe("reliability fixes: subagent XML-leak failover, zero-tool fabrication g
     expect(casual).toBeNull();
   });
 
-  it("providers.cjs sets max_tokens >= 4096 when enable_thinking is true without injecting temperature/top_p on local PolyStrata", () => {
+  it("providers.cjs never inflates max_tokens for thinking; the caller budget is preserved and effort low enables thinking", () => {
     const { requestBody } = require("../electron/providers.cjs");
     const body = requestBody({
       url: "http://127.0.0.1:8080/v1/chat/completions",
       protocol: "openai",
-      model: "qwen4",
+      model: "swift-qwen4",
       messages: [{ role: "user", text: "hi" }],
       tools: [{ name: "read_file", description: "read", inputSchema: { type: "object", properties: {} } }],
+      maxTokens: 512,
+      sampling: { reasoning_effort: "low" },
+    });
+    expect(body.max_tokens).toBe(512);
+    expect(body.chat_template_kwargs.enable_thinking).toBe(true);
+    expect(body.tool_choice).toBe("auto");
+
+    const thinking = requestBody({
+      url: "http://127.0.0.1:8080/v1/chat/completions",
+      protocol: "openai",
+      model: "qwen4",
+      messages: [{ role: "user", text: "hi" }],
+      maxTokens: 700,
       sampling: { chat_template_kwargs: { enable_thinking: true } },
     });
-    expect(body.max_tokens).toBeGreaterThanOrEqual(4096);
-    expect(body.tool_choice).toBe("auto");
+    expect(thinking.max_tokens).toBe(700);
+    expect(thinking.chat_template_kwargs.enable_thinking).toBe(true);
+    expect(thinking.reasoning_effort).toBe("low");
   });
 });
 

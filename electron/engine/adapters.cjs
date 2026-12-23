@@ -22,7 +22,7 @@ const {
  *   result:   { text, toolCalls: [{ id, name, args }], usage?, error? }
  */
 const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
-const DEFAULT_MAX_TOKENS = 8192;
+const DEFAULT_MAX_TOKENS = 2048;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
 
 /** True when a base URL points to localhost, loopback, a private LAN IP, link-local, or *.local. */
@@ -256,7 +256,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   // default pool (composer pick + fallback order); `makeCaller([entry])` lets the
   // engine call one role model (Chat, Planner, Coder/Subagent, Local).
   function makeCaller(poolEntries) {
-  return async function callModelWithPool({ messages, systemPrompt, systemPromptCloud, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, reasoningEffort = "low", onEvent: callEvent } = {}) {
+  return async function callModelWithPool({ messages, systemPrompt, systemPromptCloud, tools, signal: turnSignal, onTextDelta, timeoutMs, maxTokens = DEFAULT_MAX_TOKENS, reasoningEffort = "none", onEvent: callEvent } = {}) {
     const providers = require("../providers.cjs");
     const sig = turnSignal || signal;
     // Personal profile/memory/persona blocks go to LOCAL models only. A cloud entry gets the
@@ -277,7 +277,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
       );
     }
 
-    const configuredPool = (Array.isArray(poolEntries) ? poolEntries : []).filter((e) => e && e.url && e.model);
+    const configuredPool = (Array.isArray(poolEntries) ? poolEntries : []).filter((e) => e && e.url && (e.model || isLocalEntry(e)));
     if (configuredPool.length === 0) {
       return { text: "Error: No model is configured — add one under the model picker.", toolCalls: [], error: true };
     }
@@ -306,7 +306,19 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
         err.aborted = true;
         throw err;
       }
-      const entry = pool[i];
+      const rawEntry = pool[i];
+      let entryModel = rawEntry?.model;
+      // Local entries may omit the model (or use a generic alias): resolve it from the
+      // cached /v1/models probe, defaulting to "swift-qwen4" when the probe is unavailable.
+      if (isLocalEntry(rawEntry) && (!entryModel || entryModel === "qwen" || entryModel === "auto" || entryModel === "swift-qwen4")) {
+        entryModel = await providers.resolveLocalModel({
+          url: rawEntry.url,
+          protocol: rawEntry.protocol || "openai",
+          model: entryModel,
+          apiKey: rawEntry.apiKey || "",
+        });
+      }
+      const entry = entryModel && entryModel !== rawEntry.model ? { ...rawEntry, model: entryModel } : rawEntry;
       const provider = providerName(entry, i);
       const tier = tierForEntry(entry);
       const nextEntry = pool[i + 1] || null;
@@ -355,7 +367,7 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
               system: entrySystem,
               tools: toolDefs,
               maxTokens,
-              sampling: { reasoning_effort: reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" } },
+              sampling: { reasoning_effort: reasoningEffort === "off" ? "none" : reasoningEffort, chat_template_kwargs: { enable_thinking: reasoningEffort !== "off" && reasoningEffort !== "none" } },
             },
             streamCb,
             { signal: sig, timeoutMs: timeoutMs ?? 90000, maxRetries: 0 }
@@ -549,10 +561,11 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   async function callLocal({ prompt, timeoutMs = 2500 } = {}) {
     const localUrl = s?.local?.url || "http://127.0.0.1:8080/v1/chat/completions";
     const body = JSON.stringify({
-      model: s?.local?.model || "qwen",
+      model: (!s?.local?.model || s.local.model === "qwen" ? "swift-qwen4" : s.local.model),
       messages: [{ role: "user", content: String(prompt || "") }],
       temperature: 0.1,
       max_tokens: 256,
+      cache_prompt: true,
     });
 
     return new Promise((resolve) => {

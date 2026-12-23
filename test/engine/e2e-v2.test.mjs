@@ -56,7 +56,8 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ket-fc-"));
     execSync("git init", { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "a.js"), "const x = 1;\n", "utf8");
-    execSync('git add a.js && git -c user.name="KetCode Test" -c user.email="ketcode-test@example.invalid" commit -m init', { cwd: tmp, stdio: "pipe" });
+    fs.writeFileSync(path.join(tmp, "big.js"), "// seed\n", "utf8");
+    execSync('git add a.js big.js && git -c user.name="KetCode Test" -c user.email="ketcode-test@example.invalid" commit -m init', { cwd: tmp, stdio: "pipe" });
     fs.writeFileSync(path.join(tmp, "a.js"), "const x = 2;\n", "utf8");
 
     const callLocal = vi.fn(async () => ({ text: "OK" }));
@@ -71,10 +72,23 @@ describe("Phase 6: E2E Engine v2 & Fast-Paths", () => {
       expect(verifiedRes.ok).toBe(true);
       expect(callLocal).not.toHaveBeenCalled();
 
-      const unverifiedRes = await reviewEdits({
+      // Clean single-file edits now auto-skip the local LLM reviewer even when unverified.
+      const unverifiedSingle = await reviewEdits({
         userText: "update x",
         projectDir: tmp,
         editedFiles: ["a.js"],
+        isVerified: false,
+        callLocal,
+      });
+      expect(unverifiedSingle.ok).toBe(true);
+      expect(callLocal).not.toHaveBeenCalled();
+
+      // A large multi-file unverified diff still gets the local reviewer.
+      fs.writeFileSync(path.join(tmp, "big.js"), Array.from({ length: 120 }, (_, i) => `const line${i} = ${i};`).join("\n") + "\n", "utf8");
+      const unverifiedRes = await reviewEdits({
+        userText: "update a and big",
+        projectDir: tmp,
+        editedFiles: ["a.js", "big.js"],
         isVerified: false,
         callLocal,
       });

@@ -281,7 +281,17 @@ const ENGINE_TOOL_DEFS = [
       properties: {
         agents: {
           type: "array",
-          description: "List of { title, prompt, tier?: 'coder'|'planner' }",
+          description: "List of { title, prompt, tier?: 'coder'|'planner', agent? }",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Short task title" },
+              prompt: { type: "string", description: "Self-contained task instructions for the child agent" },
+              tier: { type: "string", enum: ["coder", "planner"], description: "coder (default) or planner" },
+              agent: { type: "string", description: "Optional sub-agent role name" },
+            },
+            required: ["prompt"],
+          },
         },
       },
       required: ["agents"],
