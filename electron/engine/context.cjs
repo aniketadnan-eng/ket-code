@@ -13,7 +13,9 @@ const CHARS_PER_TOKEN = 4;
 const BUDGET_RATIO = 0.75; // reserve room for the reply, system prompt and tool schemas
 // Local models stay fast only with a lean prompt: cap the working context so old tool
 // results are compacted instead of re-read after every prompt-cache miss (Hermes-style).
-const LOCAL_PROMPT_BUDGET_TOKENS = 16384;
+// 20480 matches the Basalt server default --max-context 32768 --kv-resident 20480,
+// leaving ~8K tokens for the reply so a coding turn still fits the 32K window.
+const LOCAL_PROMPT_BUDGET_TOKENS = 20480;
 
 /** Per-provider context window in tokens: entry.contextTokens wins, else local 131072 / cloud conservative default. */
 function contextTokensFor(entry) {

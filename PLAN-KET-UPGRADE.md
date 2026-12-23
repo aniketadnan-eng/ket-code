@@ -138,3 +138,20 @@ Decision: keep `spawn_subagent` singular alias — it is wired in engine/index.c
 - Auto-skill promotion writes to project `.ketcode/skills` (or global if no project) and could create low-value skills from noisy repeated chats; throttled + ledger-guarded, disable by not calling growth hook if unwanted.
 - Multi-account rotation stores extra keys in same encrypted `models.json`; providers using non-fallback direct `complete` rely on cloud-pool rotation only.
 - UI refresh is CSS override layer; full component redesign not done.
+## Hardware + Basalt live review (2026-12-23, Basalt v0.11.0, swift-qwen4, ctx 32768)
+
+Live checks on the current machine (RTX 5060 Laptop 8 GB, Ryzen 9 8940HX, 32 GB RAM):
+
+- GPU under load: 1912-2422 MHz core (max 3090), 11001 MHz memory (idle 9001), 22-28 W of 95 W limit, 49-52 C. No power or thermal limit. Offsets are not the bottleneck.
+- nvidia-smi reports `display_active: Enabled` on the RTX. If the internal panel is not fully on the iGPU, check Legion Toolkit dGPU mode; that costs VRAM.
+- Basalt load: weights cuda0=5.0 GiB, ram=13.9 GiB, kv=0.3 GiB, vram_free=821 MiB. Load log warned: 612 experts on SSD (1.0 GiB) because free RAM was ~1-2 GB (browser, opencode, Freebuff, Hermes open). Closing apps before a local session reduces this spill.
+- Prose, thinking off: 47 tok/s cold -> 70-79 tok/s warm (58-71 tokens).
+- Tool call JSON, thinking off: 20 tok/s cold -> 72-128 tok/s warm; thinking low: 27 -> 101-136 tok/s warm. Both returned a correct `read_file` call once warm.
+- Prefill: 8255 tokens cold in 3.86 s (2141 tok/s); same prefix next turn hit cache 8250/8279 tokens in 0.43 s (prefix KV cache works).
+- One cold tool call with thinking off answered in prose instead of calling the tool. Keep `reasoning_effort: low` for coding/tool turns; keep `off` for simple chat.
+
+Coding-session alignment applied:
+- `electron/engine/context.cjs`: `LOCAL_PROMPT_BUDGET_TOKENS` 16384 -> 20480 to match Basalt `--max-context 32768 --kv-resident 20480` (leaves ~8K for the reply).
+- `KetCode/models.json` local entry: model alias `swift-qwen4-35b-a3b-gsq-rco-iq3_xxs` -> `swift-qwen4`; explicit `contextTokens: 32768`.
+- `C:\Basalt\basalt-v0.11.0-windows-x64\run-swift-basalt.bat`: `--kv-resident 16384` -> `20480` (runtime was already reporting 20480).
+- Startup shortcut `Basalt Swift-Qwen4.lnk` exists (target = run-swift-basalt.bat, minimized). Basalt was not running at check time; it was started manually and is now warm.
