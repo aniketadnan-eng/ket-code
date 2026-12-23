@@ -266,6 +266,9 @@ function sanitizeCloudRequest(cfg) {
 const LOCAL_ONLY_KEYS = ["top_k", "min_p", "repetition_penalty", "reasoning_budget_tokens", "chat_template_kwargs", "cache_prompt"];
 function requestBody(cfg) {
   cfg = sanitizeCloudRequest(cfg);
+  // Omitted protocol means OpenAI-compatible (same default as endpoint() and the body dispatch below);
+  // keep that consistent so local requests still get cache_prompt when the caller leaves protocol unset.
+  const protocol = cfg.protocol || "openai";
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
   // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
   // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
@@ -298,7 +301,7 @@ function requestBody(cfg) {
         }
       : sampling;
     sampling = { ...polyStrataSampling(baseSampling), cache_prompt: true };
-    if (cfg.protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; delete sampling.cache_prompt; }
+    if (protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; delete sampling.cache_prompt; }
   } else {
     const localEndpoint = isLocalEndpoint(cfg.url);
     const localInferenceEndpoint = localEndpoint && !isOmniRouteEndpoint(cfg.url);
@@ -310,7 +313,7 @@ function requestBody(cfg) {
       for (const k of LOCAL_ONLY_KEYS) delete sampling[k];
       if (!localInferenceEndpoint) delete sampling.reasoning_effort;
     }
-    if (localInferenceEndpoint && cfg.protocol === "openai") {
+    if (localInferenceEndpoint && protocol === "openai") {
       sampling = { ...(sampling || {}), cache_prompt: true };
     }
   }
@@ -320,8 +323,8 @@ function requestBody(cfg) {
   const thinkingActive = polyStrataTarget && sampling?.chat_template_kwargs?.enable_thinking === true;
   const maxTokens = thinkingActive && (!cfg.maxTokens || cfg.maxTokens < 4096) ? 4096 : cfg.maxTokens;
   const c = (sampling === cfg.sampling && tools === cfg.tools && maxTokens === cfg.maxTokens) ? cfg : { ...cfg, sampling, tools, maxTokens };
-  if (cfg.protocol === "anthropic") return anthropicBody(c);
-  if (cfg.protocol === "gemini") return geminiBody(c);
+  if (protocol === "anthropic") return anthropicBody(c);
+  if (protocol === "gemini") return geminiBody(c);
   return openaiBody(c);
 }
 

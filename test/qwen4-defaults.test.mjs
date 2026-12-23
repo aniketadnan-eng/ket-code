@@ -133,6 +133,14 @@ describe("Hermes: Qwen4 PolyStrata sampling defaults", () => {
     expect(body.reasoning_budget_tokens).toBeUndefined();
   });
 
+  it("omitted protocol defaults to openai so local requests keep cache_prompt", () => {
+    const { protocol, ...noProto } = QWEN_CFG;
+    expect(requestBody({ ...noProto }).cache_prompt).toBe(true);
+    expect(requestBody({ ...noProto, url: "http://127.0.0.1:1234/v1", model: "other" }).cache_prompt).toBe(true);
+    expect(requestBody({ ...QWEN_CFG, protocol: "anthropic" }).cache_prompt).toBeUndefined();
+    expect(requestBody({ ...QWEN_CFG, url: "https://api.example.com/v1" }).cache_prompt).toBeUndefined();
+  });
+
   it("a single oversized tool result is truncated within the 12,000-char cap on every protocol", () => {
     const big = { role: "tool", toolCallId: "t1", toolName: "read_file", text: "x".repeat(15000) };
     const openai = requestBody({ ...QWEN_CFG, messages: [big] });
