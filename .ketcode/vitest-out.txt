@@ -1,243 +1,276 @@
 
-[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/Aniket/ketcode/ket-zed/tree[39m
+ RUN  v2.1.9 /home/user/ket-code
 
- [32m✓[39m test/patch-v8.test.mjs [2m([22m[2m26 tests[22m[2m)[22m[90m 38[2mms[22m[39m
- [32m✓[39m test/tool-args-reliability.test.mjs [2m([22m[2m10 tests[22m[2m)[22m[90m 99[2mms[22m[39m
- [32m✓[39m test/v6-cloud-pool.test.mjs [2m([22m[2m13 tests[22m[2m)[22m[90m 81[2mms[22m[39m
- [32m✓[39m test/patch-v11.test.mjs [2m([22m[2m23 tests[22m[2m)[22m[90m 174[2mms[22m[39m
- [32m✓[39m test/engine/task3b.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 174[2mms[22m[39m
- [32m✓[39m test/patch-v13.test.mjs [2m([22m[2m12 tests[22m[2m)[22m[90m 188[2mms[22m[39m
- [32m✓[39m test/local-perf-upgrades.test.mjs [2m([22m[2m18 tests[22m[2m)[22m[90m 190[2mms[22m[39m
- [32m✓[39m test/cleaner.test.mjs [2m([22m[2m17 tests[22m[2m)[22m[90m 273[2mms[22m[39m
- [32m✓[39m test/orchestrator.test.mjs [2m([22m[2m15 tests[22m[2m)[22m[33m 311[2mms[22m[39m
- [32m✓[39m test/routine-claims.test.mjs [2m([22m[2m15 tests[22m[2m)[22m[33m 322[2mms[22m[39m
- [32m✓[39m test/ket-hardening.test.mjs [2m([22m[2m64 tests[22m[2m)[22m[33m 442[2mms[22m[39m
- [32m✓[39m test/engine/event-log.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 516[2mms[22m[39m
- [32m✓[39m test/engine/skills.test.mjs [2m([22m[2m16 tests[22m[2m)[22m[33m 576[2mms[22m[39m
- [32m✓[39m test/engine/night-compat.test.mjs [2m([22m[2m18 tests[22m[2m)[22m[33m 630[2mms[22m[39m
- [32m✓[39m test/engine/history-tools.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[33m 728[2mms[22m[39m
- [32m✓[39m test/engine/doctor.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 22[2mms[22m[39m
- [32m✓[39m test/engine/context-limit.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 42[2mms[22m[39m
- [32m✓[39m test/engine/eventlog.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[33m 934[2mms[22m[39m
-   [33m[2m✓[22m[39m Task 3: event log to events.log[2m > [22mlogs tier + returned model, tool calls with args summary, errors, and maxSteps pause [33m419[2mms[22m[39m
-   [33m[2m✓[22m[39m Task 3: event log to events.log[2m > [22mlogs escalation accept and reject reasons [33m380[2mms[22m[39m
- [32m✓[39m test/patch10.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 91[2mms[22m[39m
- [32m✓[39m test/web.test.mjs [2m([22m[2m32 tests[22m[2m)[22m[33m 1079[2mms[22m[39m
-   [33m[2m✓[22m[39m webpool: pacing and parallelism[2m > [22mtwo jobs on ONE service run serially with the minimum gap [33m402[2mms[22m[39m
- [32m✓[39m test/engine/skills-system.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[33m 442[2mms[22m[39m
-   [33m[2m✓[22m[39m Skill system: Hermes-style packs in Engine v2[2m > [22mseeds bundled skills once and never overwrites a user skill [33m323[2mms[22m[39m
- [32m✓[39m test/engine/step-limit.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 139[2mms[22m[39m
- [32m✓[39m test/engine/phase3-4.test.mjs [2m([22m[2m11 tests[22m[2m)[22m[33m 1182[2mms[22m[39m
-   [33m[2m✓[22m[39m Phase 4: router.cjs, critic.cjs, and 3-tier escalation[2m > [22mindex.cjs escalates to Frontier Web AI when critic rejects Tier 1 edits plus another stall signal [33m715[2mms[22m[39m
- [32m✓[39m test/engine/loop-detection.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 112[2mms[22m[39m
- [32m✓[39m test/engine/engine-v2.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 58[2mms[22m[39m
-warning: in the working copy of 'a.js', LF will be replaced by CRLF the next time Git touches it
- [32m✓[39m test/v6-autonomous.test.mjs [2m([22m[2m13 tests[22m[2m)[22m[33m 1409[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 5 — autonomous plan -> act -> verify loop + headless CLI[2m > [22mdefault act/verify is the deterministic node --check gate — no tools, no cloud [33m638[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 5 — autonomous plan -> act -> verify loop + headless CLI[2m > [22mCLI: --help exits 0, missing goal / unknown option exit 2 [33m362[2mms[22m[39m
-[90mstdout[2m | test/routine-ranks.test.mjs[2m > [22m[2mroutine rank/level system (Patch D2)[2m > [22m[2m4) rank test fail stays locked with a reason; rank test pass moves to D at Lv 0
-[22m[39m[routine] Rank up: E -> D
+ ✓ test/ket-hardening.test.mjs (64 tests) 238ms
+ ✓ test/v5-14-5.test.mjs (26 tests) 19570ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > uploads a PDF through the composer's file input, VERIFIES the chip, then asks — the result reports it attached 1515ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > a chat with NO file input falls back to drag-and-drop — the zip uploads via drop 1488ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > a screenshot on a chat with no input and no drop lands via the PASTE route 1486ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > a chat that refuses EVERY route is NOT an error — the ask continues and reports attachFailed honestly 1486ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > a slow upload ("uploading…" state) is waited out PATIENTLY — the chip deadline extends, never an error 4489ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > an upload that never confirms stays BOUNDED: both routes are tried, then the ask continues — busy freed, no hang 4494ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > oversized/empty attachments are rejected up front (never enter the page) and reported in attachFailed 1525ms
+   ✓ V5.14.5 webconsult — REAL file uploads into the web chats > wantMedia: the images/files the web AI sent BACK are captured in result.media (and only when asked) 2976ms
+ ✓ test/unit.test.mjs (44 tests) 229ms
+ ✓ test/engine/skills.test.mjs (17 tests) 159ms
+ ✓ test/webconsult.test.mjs (40 tests) 28719ms
+   ✓ webconsult driver (z.ai modelled from the live site) > captures the answer through the NEW .chat-assistant.markdown-prose selector 1510ms
+   ✓ webconsult driver (z.ai modelled from the live site) > an Aliyun slider AFTER the send pops the window, waits for the user and completes 5818ms
+   ✓ webconsult driver (z.ai modelled from the live site) > a post-send CAPTCHA without visible mode is reported as a captcha, not a timeout 1427ms
+   ✓ webconsult driver (z.ai modelled from the live site) > the editor is POLLED for (slow SPA boot) instead of a fixed 1.2 s sleep 4047ms
+   ✓ webconsult driver (z.ai modelled from the live site) > reports 'could not find the input box' when the editor never appears (recipe changed) 4065ms
+   ✓ webconsult driver (z.ai modelled from the live site) > typing falls back to execCommand when insertText does not land 1839ms
+   ✓ webconsult driver (z.ai modelled from the live site) > the send is VERIFIED: a click that does nothing is reported, not timed out 6028ms
+   ✓ webconsult: echoed answer fails and retries once > treats a captured answer that is mostly the question as a failed consult and retries once 2313ms
+   ✓ webconsult: echoed answer fails and retries once > never returns an echoed answer as advice when both attempts echo the question 1648ms
+ ✓ test/phase1-5.test.mjs (25 tests) 11371ms
+   ✓ V5.14.3 Phase 4: human-paced typing + the CAPTCHA contract > humanInsert: a short ask is one insert; a long prompt arrives in 3-5 human-paced chunks 1062ms
+   ✓ V5.14.3 Phase 4: human-paced typing + the CAPTCHA contract > the CAPTCHA message contract: exact wording, surfaced through onUserNotify, patient wait 10000ms
+ ✓ test/engine/night-compat.test.mjs (18 tests) 226ms
+ ✓ test/copyread.test.mjs (19 tests) 38141ms
+   ✓ COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods) > method order: a fails, c (debugger + focus emulation) succeeds, d never runs 806ms
+   ✓ COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods) > button missing -> loud failure before the clipboard is touched 10731ms
+   ✓ COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods) > baseline guard: the old response is still the only one -> error, never the old text 10722ms
+   ✓ COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods) > clipboard never changes -> loud error after all four methods, clipboard + focus restored 1311ms
+   ✓ COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods) > PATCH 6: log contains tried, head, and tail fields 805ms
+   ✓ COPY-READ through ask(): exact text, no cleanAnswer, no truncation > the Gemini answer is the clipboard text VERBATIM (chrome lines survive, no truncation) 1514ms
+   ✓ COPY-READ through ask(): exact text, no cleanAnswer, no truncation > a COPY-READ failure is LOUD: ok:false with 'Web AI failed: …', not a scraped answer 12208ms
+ ✓ test/web.test.mjs (32 tests) 695ms
+   ✓ webpool: pacing and parallelism > two jobs on ONE service run serially with the minimum gap 382ms
+ ✓ test/patch-v11.test.mjs (29 tests) 68ms
+ ✓ test/selfreview.test.mjs (23 tests) 3678ms
+   ✓ selfreview: the review round trip (patient with the slow reply) > WAITS OUT a slow reply (3.5 s) and completes — a slow web AI is never an error 3520ms
+ ✓ test/fix-5-14-2.test.mjs (23 tests) 20115ms
+   ✓ V5.14.2: the silent-stop fix > a stall is a RETRYABLE error, never a user-abort (no .aborted leak) 1003ms
+   ✓ V5.14.2: the silent-stop fix > a stalled model is retried once on the same model, then the walk moves on 2403ms
+   ✓ V5.14.2: webconsult can never hang forever (the busy-flag freeze) > a hung page load times out and busy CLEARS — the next consult is not blocked 921ms
+   ✓ V5.14.2: runTurn end to end — Web Help answers, Self never touches the web AI > WEB mode: every local model is DOWN, the web AI answered first — its reply is delivered, never silence 7441ms
+   ✓ V5.14.2: runTurn end to end — Web Help answers, Self never touches the web AI > SELF mode: the web AI is NEVER contacted; the exact model error is thrown verbatim (visible, with Retry) 8211ms
+ ✓ test/web-ai-retest.test.mjs (15 tests) 38123ms
+   ✓ webconsult retest — zombie consults + the window lifecycle > a consult that blows the whole-consult deadline frees busy at once; the zombie NEVER interferes with the next ask 5409ms
+   ✓ webconsult retest — zombie consults + the window lifecycle > a window the user CLOSED is re-created — consults recover without an app restart 2975ms
+   ✓ webconsult retest — zombie consults + the window lifecycle > a page that always fails to load returns a clean reason and frees the consult for the next try 1488ms
+   ✓ webconsult retest — CAPTCHA + login walls in ONE visible consult > a pre-send CAPTCHA solved on the FIRST probe resumes immediately (no dead waiting) 3492ms
+   ✓ webconsult retest — CAPTCHA + login walls in ONE visible consult > a CAPTCHA the user never solves stays BOUNDED: a clear reason, no hang, busy freed 8904ms
+   ✓ webconsult retest — CAPTCHA + login walls in ONE visible consult > a login wall AND a post-send CAPTCHA in ONE visible consult: the patient budget covers BOTH human waits 14321ms
+   ✓ webconsult retest — answer cap + deadline arithmetic > a huge answer is capped at maxAnswerChars before it reaches the caller 1491ms
+ ✓ test/engine/history-tools.test.mjs (8 tests) 119ms
+ ✓ test/engine/live-wire.test.mjs (6 tests) 409ms
+ ✓ test/local-perf-upgrades.test.mjs (18 tests) 71ms
+ ✓ test/patch-v8.test.mjs (27 tests) 23ms
+ ✓ test/engine/event-log.test.mjs (6 tests) 232ms
+ ✓ test/engine/task3b.test.mjs (7 tests) 45ms
+ ✓ test/cleaner.test.mjs (17 tests) 60ms
+ ✓ test/stream34.test.mjs (6 tests) 3259ms
+   ✓ PATCH 34 Job A: real ask() streaming (ChatGPT, fake window) > emits a chunk on a changed tick with { full, service } and a final flush 1724ms
+   ✓ PATCH 34 Job A: real ask() streaming (ChatGPT, fake window) > a non-ChatGPT service emits no chunks even with onChunk passed 1490ms
+ ✓ test/patch-v13.test.mjs (12 tests) 56ms
+ ✓ test/v6-autonomous.test.mjs (13 tests) 441ms
+ ✓ test/engine/eventlog.test.mjs (5 tests) 135ms
+ ✓ test/engine/phase3-4.test.mjs (11 tests) 258ms
+ ✓ test/v6-subagents.test.mjs (12 tests) 1612ms
+   ✓ PATCH 3 — scout & critic bounded cloud workers > parallel scouts survive one slow/failing worker: failover to the healthy one, batch stays ok 454ms
+   ✓ PATCH 3 — scout & critic bounded cloud workers > all cloud workers dead -> deterministic LOCAL fallback report, batch still ok (fallback guarantee) 972ms
+ ✓ test/tool-args-reliability.test.mjs (10 tests) 41ms
+ ✓ test/v6-cloud-pool.test.mjs (13 tests) 65ms
+ ✓ test/engine/e2e-v2.test.mjs (9 tests) 316ms
+ ✓ test/orchestrator.test.mjs (15 tests) 95ms
+ ✓ test/phase1-speed-tools.test.mjs (9 tests) 106ms
+ ✓ test/engine/harness-tools.test.mjs (18 tests) 3595ms
+   ✓ run_command > timeout kills the command and reports timedOut 1006ms
+   ✓ run_command > Stop (AbortSignal) kills a running command promptly 303ms
+   ✓ run_command > kills grandchildren, not only the shell 405ms
+   ✓ core loop: Stop reaches the running command > aborting mid run_command ends the turn quickly with aborted:true 409ms
+   ✓ core loop: Stop reaches the running command > a long command with timeout_ms is not cut by the old 120s guard and reports timedOut 1211ms
+ ✓ test/routine-claims.test.mjs (15 tests) 34ms
+ ✓ test/sampling-strip-retry.test.mjs (9 tests) 1679ms
+   ✓ ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bounded retry > completeWithFallback exhausts transient 502 retries and then throws - bounded, no hang 850ms
+   ✓ ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bounded retry > a 401 that surfaces as 'Connection failed: 401 Unauthorized' is transient-classified: bounded retries then a throw - not a silent empty result 811ms
+ ✓ test/engine/escalation-fixes.test.mjs (6 tests) 272ms
+ ✓ test/v6-checkpoint.test.mjs (10 tests) 145ms
+ ✓ test/webstream5s.test.mjs (2 tests) 8286ms
+   ✓ Hermes: ChatGPT free-web 5s streaming > the first chunk arrives in the UI well under 5s when the page answers promptly 1500ms
+   ✓ Hermes: ChatGPT free-web 5s streaming > a page that never answers fires the 5s watchdog and stays silent until the deadline 6784ms
+ ✓ test/engine/skills-system.test.mjs (5 tests) 64ms
+ ✓ test/engine/doctor.test.mjs (8 tests) 16ms
+ ✓ test/patch9.test.mjs (4 tests) 37044ms
+   ✓ PATCH 9: COPY-READ remembers the last working method > (1) fresh instance: first ask tries a,b,c IN ORDER and the ask succeeds 5523ms
+   ✓ PATCH 9: COPY-READ remembers the last working method > (2) second ask on the SAME instance: the remembered method c is attempted FIRST 6991ms
+   ✓ PATCH 9: COPY-READ remembers the last working method > (3) the remembered method failing later falls back a,b,d and still succeeds loudly-or-ok 13525ms
+   ✓ PATCH 9: COPY-READ remembers the last working method > (4) a fresh instance always starts with a,b,c order (no memory leaks across instances) 11004ms
+ ✓ test/engine/loop-detection.test.mjs (9 tests) 388ms
+ ✓ test/patch11.test.mjs (6 tests) 12961ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (1) generous deadline -> the wait is the 180000 max 1505ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (2) tight deadline -> the wait fits in the time left minus the reserve, never below the floor 1487ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (3) deadline already almost used -> the wait is the floor (copyBtnFloorMs) 1491ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (3b) the floor is overridable: copyBtnFloorMs 4000 -> the wait is 4000 1488ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (4) c.copyBtnWaitMs override still wins 1486ms
+   ✓ PATCH 11: Gemini Copy-button wait = min(max, time left - reserve) > (5) the REAL copyReadAnswer path still works (no stub) with copyBtnWaitMs set 5503ms
+ ✓ test/qwen4-defaults.test.mjs (15 tests) 29ms
+ ✓ test/patch10.test.mjs (6 tests) 43ms
+ ✓ test/engine/context-limit.test.mjs (9 tests) 23ms
+ ✓ test/engine/step-limit.test.mjs (5 tests) 45ms
+ ✓ test/patch-v6.test.mjs (10 tests) 11944ms
+   ✓ Task 2: web_consult falls back to the page text when there is no Copy button > returns the last answer's rendered text instead of failing 2208ms
+   ✓ Task 2: web_consult falls back to the page text when there is no Copy button > still fails loudly when the page has no new answer either 9720ms
+ ✓ test/engine/engine-v2.test.mjs (9 tests) 53ms
+ ✓ test/mcp.test.mjs (7 tests) 2225ms
+   ✓ McpClient > times out a hung tool call with a clear error 1932ms
+stdout | test/routine-ranks.test.mjs > routine rank/level system (Patch D2) > 4) rank test fail stays locked with a reason; rank test pass moves to D at Lv 0
+[routine] Rank up: E -> D
 
- [32m✓[39m test/routine-ranks.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 178[2mms[22m[39m
- [32m✓[39m test/v6-checkpoint.test.mjs [2m([22m[2m10 tests[22m[2m)[22m[33m 872[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 4 — atomic snapshot checkpoints & instant rollback[2m > [22mauto-prune keeps only the most recent 20 snapshots (disk stays tiny) [33m611[2mms[22m[39m
- [32m✓[39m test/qwen4-defaults.test.mjs [2m([22m[2m14 tests[22m[2m)[22m[90m 40[2mms[22m[39m
-warning: in the working copy of 'a.js', LF will be replaced by CRLF the next time Git touches it
- [32m✓[39m test/engine/context-fixes.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 54[2mms[22m[39m
- [32m✓[39m test/sampling-strip-retry.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[33m 1791[2mms[22m[39m
-   [33m[2m✓[22m[39m ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bounded retry[2m > [22mcompleteWithFallback exhausts transient 502 retries and then throws - bounded, no hang [33m898[2mms[22m[39m
-   [33m[2m✓[22m[39m ket-unified FIX 1/FIX 2: OmniRoute strip + Qwen 4 anti-loop dials + bounded retry[2m > [22ma 401 that surfaces as 'Connection failed: 401 Unauthorized' is transient-classified: bounded retries then a throw - not a silent empty result [33m855[2mms[22m[39m
- [32m✓[39m test/v6-repomap.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[33m 302[2mms[22m[39m
- [32m✓[39m test/routine-demerits.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 133[2mms[22m[39m
- [32m✓[39m test/engine/memory-safety.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 61[2mms[22m[39m
-warning: in the working copy of 'app.js', LF will be replaced by CRLF the next time Git touches it
- [32m✓[39m test/ui-session-isolation.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 9[2mms[22m[39m
- [32m✓[39m test/engine/local-cloud-fallback.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 348[2mms[22m[39m
- [32m✓[39m test/subagents-normal.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 162[2mms[22m[39m
- [32m✓[39m test/v6-subagents.test.mjs [2m([22m[2m12 tests[22m[2m)[22m[33m 2109[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 3 — scout & critic bounded cloud workers[2m > [22mparallel scouts survive one slow/failing worker: failover to the healthy one, batch stays ok [33m480[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 3 — scout & critic bounded cloud workers[2m > [22mall cloud workers dead -> deterministic LOCAL fallback report, batch still ok (fallback guarantee) [33m1072[2mms[22m[39m
- [32m✓[39m test/routine-restart.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 108[2mms[22m[39m
- [32m✓[39m test/engine/vision-policy.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 21[2mms[22m[39m
- [32m✓[39m test/engine/memory-profile.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 211[2mms[22m[39m
-[90mstdout[2m | test/routine-ranks2.test.mjs[2m > [22m[2mroutine rank/level system (Patch D2b)[2m > [22m[2m3) rank-up never fires while not locked, and pass moves E to D at Lv 0
-[22m[39m[routine] Rank up: E -> D
+ ✓ test/routine-ranks.test.mjs (7 tests) 29ms
+ ✓ test/patch8.test.mjs (5 tests) 22228ms
+   ✓ PATCH 8: Gemini fails loud when it never starts answering > A. no element and no stop for the whole threshold -> ok:false, exact reason, GEMINI-FAIL logged 4151ms
+   ✓ PATCH 8: Gemini fails loud when it never starts answering > B. a new element shows up before the threshold -> no early fail, the answer is returned 1708ms
+   ✓ PATCH 8: Gemini fails loud when it never starts answering > C. a visible stop button with no element until AFTER the threshold -> no early fail 2589ms
+   ✓ PATCH 8: Gemini fails loud when it never starts answering > D. an element appears once then disappears -> still no early fail (ends at the normal timeout) 9645ms
+   ✓ PATCH 8: Gemini fails loud when it never starts answering > E. an OLD answer already on the page does not count as activity -> still fails loud 4133ms
+ ✓ test/v6-repomap.test.mjs (8 tests) 23ms
+ ✓ test/orchestrator-v2.test.mjs (15 tests) 1019ms
+   ✓ ORCH-07: a timeout aborts the per-call child signal > aborts the child controller when the timeout fires 1003ms
+ ✓ test/engine/routing-matrix.test.mjs (136 tests) 405ms
+ ✓ test/engine/context-fixes.test.mjs (4 tests) 46ms
+ ✓ test/engine/gateway-adversarial.test.mjs (5 tests) 1141ms
+   ✓ command timeout and output bounds > times out a silent command and caps huge output 1109ms
+ ✓ test/engine/local-cloud-fallback.test.mjs (6 tests) 68ms
+ ✓ test/engine/followup-fixes.test.mjs (5 tests) 309ms
+ ✓ test/routine-demerits.test.mjs (9 tests) 22ms
+ ✓ test/engine/memory-safety.test.mjs (5 tests) 38ms
+ ✓ test/ui-progress-pipeline.test.mjs (9 tests) 77ms
+ ✓ test/engine/qwen-xml-tools.test.mjs (10 tests) 15ms
+ ✓ test/subagents-normal.test.mjs (3 tests) 51ms
+ ✓ test/ui-session-isolation.test.mjs (6 tests) 6ms
+ ✓ test/engine/local-classifier-contract.test.mjs (16 tests) 11ms
+ ✓ test/engine/memory-profile.test.mjs (5 tests) 65ms
+ ✓ test/ddg-search.test.mjs (8 tests) 2514ms
+   ✓ DuckDuckGo search > is exposed as a built-in model tool and uses the bounded DDG adapter 2502ms
+ ✓ test/routine-restart.test.mjs (6 tests) 15ms
+ ✓ test/engine/vision-policy.test.mjs (9 tests) 12ms
+ ✓ test/engine/local-override-critic.test.mjs (3 tests) 262ms
+ ✓ test/engine/eval-hard-validate.test.mjs (245 tests) 83501ms
+   ✓ eval hard tasks validation > T12 untouched fixture fails 25065ms
+   ✓ eval hard tasks validation > T12 reference solution passes 25102ms
+   ✓ eval hard tasks validation > T12 lazy attempt fails 25070ms
+ ✓ test/agent-finalsummary.test.mjs (7 tests) 482ms
+   ✓ E1: final tool-free summary when round budget runs out > (3) summary call throws -> digest plus 'Could not write a summary' line, no extra retry 406ms
+stdout | test/routine-ranks2.test.mjs > routine rank/level system (Patch D2b) > 3) rank-up never fires while not locked, and pass moves E to D at Lv 0
+[routine] Rank up: E -> D
 
- [32m✓[39m test/routine-ranks2.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 86[2mms[22m[39m
- [32m✓[39m test/engine/memory-nudge.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 61[2mms[22m[39m
- [32m✓[39m test/patch27-upload.test.mjs [2m([22m[2m16 tests[22m[2m)[22m[90m 8[2mms[22m[39m
- [32m✓[39m test/patch21-summary.test.mjs [2m([22m[2m13 tests[22m[2m)[22m[90m 13[2mms[22m[39m
- [32m✓[39m test/orchestrator-v2.test.mjs [2m([22m[2m15 tests[22m[2m)[22m[33m 1024[2mms[22m[39m
-   [33m[2m✓[22m[39m ORCH-07: a timeout aborts the per-call child signal[2m > [22maborts the child controller when the timeout fires [33m1003[2mms[22m[39m
- [32m✓[39m test/engine/live-wire.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 2648[2mms[22m[39m
-   [33m[2m✓[22m[39m Live wire: coding turn in a temp git repo with checkpoint + rollback[2m > [22mreads, edits via real tool-call parsing, runs node --check, emits tier/tool/diff, and undo restores the file [33m2181[2mms[22m[39m
-warning: in the working copy of 'app.js', LF will be replaced by CRLF the next time Git touches it
- [32m✓[39m test/unit.test.mjs [2m([22m[2m44 tests[22m[2m)[22m[33m 2675[2mms[22m[39m
-   [33m[2m✓[22m[39m checkpoints: make/undo round-trip[2m > [22mcommits pending changes and undo restores the base state [33m1965[2mms[22m[39m
- [32m✓[39m test/news-fetch.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 19[2mms[22m[39m
- [32m✓[39m test/engine/grep-fixes.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 89[2mms[22m[39m
- [32m✓[39m test/patch25-math.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 8[2mms[22m[39m
- [32m✓[39m test/engine/adapters.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[33m 322[2mms[22m[39m
-   [33m[2m✓[22m[39m Phase 5: Live Adapters & Streaming Events[2m > [22memits { textDelta } and { diff } events during a file-editing turn [33m301[2mms[22m[39m
- [32m✓[39m test/engine/tier-fixes.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 178[2mms[22m[39m
- [32m✓[39m test/agent-finalsummary.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[33m 505[2mms[22m[39m
-   [33m[2m✓[22m[39m E1: final tool-free summary when round budget runs out[2m > [22m(3) summary call throws -> digest plus 'Could not write a summary' line, no extra retry [33m419[2mms[22m[39m
- [32m✓[39m test/engine/tier-routing-integration.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[33m 309[2mms[22m[39m
- [32m✓[39m test/patch24-namedask.test.mjs [2m([22m[2m22 tests[22m[2m)[22m[90m 13[2mms[22m[39m
- [32m✓[39m test/engine/e2e-v2.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[33m 2230[2mms[22m[39m
-   [33m[2m✓[22m[39m Phase 6: E2E Engine v2 & Fast-Paths[2m > [22mfast-critic skips callLocal on small verified diffs, and runs on unverified diffs [33m949[2mms[22m[39m
-   [33m[2m✓[22m[39m Phase 6: E2E Engine v2 & Fast-Paths[2m > [22mexecutes end-to-end edit_file in a temp git workspace and emits tool and diff events [33m1033[2mms[22m[39m
- [32m✓[39m test/routine-snapshot.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 85[2mms[22m[39m
- [32m✓[39m test/engine/followup-fixes.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[33m 1327[2mms[22m[39m
-   [33m[2m✓[22m[39m Follow-up B: critic rejection alone does not escalate[2m > [22m2 consecutive critic rejections do escalate [33m914[2mms[22m[39m
- [32m✓[39m test/selfreview-nightly.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 127[2mms[22m[39m
- [32m✓[39m test/engine/memory-archive.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 48[2mms[22m[39m
- [32m✓[39m test/engine/memory-summary.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 32[2mms[22m[39m
- [32m✓[39m test/patch-v9.test.mjs [2m([22m[2m11 tests[22m[2m)[22m[90m 19[2mms[22m[39m
- [32m✓[39m test/patch35-memory-context.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 75[2mms[22m[39m
- [32m✓[39m test/patch26-webhelp.test.mjs [2m([22m[2m13 tests[22m[2m)[22m[90m 11[2mms[22m[39m
- [32m✓[39m test/engine/separator-fixes.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 27[2mms[22m[39m
- [32m✓[39m test/patch7.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 24[2mms[22m[39m
- [32m✓[39m test/model-pick-persist.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 44[2mms[22m[39m
- [32m✓[39m test/engine/task3-readcap.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 60[2mms[22m[39m
- [32m✓[39m test/cron.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 39[2mms[22m[39m
- [32m✓[39m test/guardian-classactive.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 8[2mms[22m[39m
- [32m✓[39m test/named-fast.test.mjs [2m([22m[2m19 tests[22m[2m)[22m[90m 11[2mms[22m[39m
- [32m✓[39m test/patch15.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/patch22-webconsult.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 39[2mms[22m[39m
- [32m✓[39m test/stale-answer.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/engine/turn-abort.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 253[2mms[22m[39m
- [32m✓[39m test/computer-use.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 10[2mms[22m[39m
- [32m✓[39m test/named-fast-gemini.test.mjs [2m([22m[2m15 tests[22m[2m)[22m[90m 10[2mms[22m[39m
- [32m✓[39m test/xml-leak-v2.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 11[2mms[22m[39m
- [32m✓[39m test/engine/image-prompt.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 66[2mms[22m[39m
- [32m✓[39m test/selfedit-v2.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[33m 350[2mms[22m[39m
- [32m✓[39m test/patch17.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 11[2mms[22m[39m
- [32m✓[39m test/patch13.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 8[2mms[22m[39m
- [32m✓[39m test/patch16.test.mjs [2m([22m[2m8 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/engine/hi-empty.test.mjs [2m([22m[2m1 test[22m[2m)[22m[90m 89[2mms[22m[39m
- [32m✓[39m test/patch22-sessions.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 17[2mms[22m[39m
- [32m✓[39m test/patch20.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 9[2mms[22m[39m
- [32m✓[39m test/engine/task1-fixes.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 28[2mms[22m[39m
- [32m✓[39m test/patch22-chaturl.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/patch21b-toolnote.test.mjs [2m([22m[2m9 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/mcp.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[33m 3033[2mms[22m[39m
-   [33m[2m✓[22m[39m McpClient[2m > [22mtimes out a hung tool call with a clear error [33m2332[2mms[22m[39m
- [32m✓[39m test/patch18.test.mjs [2m([22m[2m10 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/engine/role-routing.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/engine/escalation-fixes.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 3722[2mms[22m[39m
-   [33m[2m✓[22m[39m Fix 1: escalation context, validation, and stall signals[2m > [22mescalates on real tool failures with full context, tags advice, and caps at 2 per turn [33m3273[2mms[22m[39m
-   [33m[2m✓[22m[39m Fix 1: escalation context, validation, and stall signals[2m > [22mrejects meta/no-context advice, logs it, and injects nothing into Tier 1 [33m367[2mms[22m[39m
- [32m✓[39m test/selfreview.test.mjs [2m([22m[2m23 tests[22m[2m)[22m[33m 4427[2mms[22m[39m
-   [33m[2m✓[22m[39m selfreview: the review round trip (patient with the slow reply)[2m > [22mWAITS OUT a slow reply (3.5 s) and completes — a slow web AI is never an error [33m3617[2mms[22m[39m
- [32m✓[39m test/echo-answer.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/agent-no-patch37.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 73[2mms[22m[39m
- [32m✓[39m test/patch12.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/crash-safe-history-and-safemode.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 227[2mms[22m[39m
- [32m✓[39m test/patch21-sessions.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 16[2mms[22m[39m
- [32m✓[39m test/patch-v4.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 19[2mms[22m[39m
- [32m✓[39m test/routine-claims-wiring.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/settings-v2.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 110[2mms[22m[39m
- [32m✓[39m test/plugin-conversion.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 23[2mms[22m[39m
- [32m✓[39m test/engine/malformed-toolcalls.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 11[2mms[22m[39m
- [32m✓[39m test/patch22-webpool.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/namedfail.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/self-edit-gate.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/engine/context-pairs.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 4[2mms[22m[39m
- [32m✓[39m test/patch23-prompt.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/named-escalate.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/ui-stream-batcher.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 82[2mms[22m[39m
- [32m✓[39m test/engine/performance.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/named-nocall.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/patch-v3.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[90m 17[2mms[22m[39m
- [32m✓[39m test/patch22c-settle.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 6[2mms[22m[39m
- [32m✓[39m test/engine/prompt-hermes.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/sessions-delete.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 7[2mms[22m[39m
- [32m✓[39m test/health-fallback.test.mjs [2m([22m[2m3 tests[22m[2m)[22m[90m 10[2mms[22m[39m
- [32m✓[39m test/permissions-invariants.test.mjs [2m([22m[2m10 tests[22m[2m)[22m[90m 12[2mms[22m[39m
- [32m✓[39m test/settings-rounds.test.mjs [2m([22m[2m1 test[22m[2m)[22m[90m 16[2mms[22m[39m
- [32m✓[39m test/engine/study-repo.test.mjs [2m([22m[2m1 test[22m[2m)[22m[90m 10[2mms[22m[39m
- [32m✓[39m test/engine/contract.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 45[2mms[22m[39m
- [32m✓[39m test/engine/webconsult-cancel-wiring.test.mjs [2m([22m[2m1 test[22m[2m)[22m[90m 5[2mms[22m[39m
- [32m✓[39m test/patch-v5.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 4[2mms[22m[39m
- [32m✓[39m test/session-flush.test.mjs [2m([22m[2m1 test[22m[2m)[22m[90m 9[2mms[22m[39m
- [32m✓[39m test/ui-message-queue.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[90m 3[2mms[22m[39m
- [32m✓[39m test/ddg-search.test.mjs [2m([22m[2m7 tests[22m[2m)[22m[33m 2525[2mms[22m[39m
-   [33m[2m✓[22m[39m DuckDuckGo search[2m > [22mis exposed as a built-in model tool and uses the bounded DDG adapter [33m2508[2mms[22m[39m
- [32m✓[39m test/stream34.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 7808[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 34 Job A: real ask() streaming (ChatGPT, fake window)[2m > [22memits a chunk on a changed tick with { full, service } and a final flush [33m4032[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 34 Job A: real ask() streaming (ChatGPT, fake window)[2m > [22ma non-ChatGPT service emits no chunks even with onChunk passed [33m3752[2mms[22m[39m
- [32m✓[39m test/webstream5s.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[33m 11473[2mms[22m[39m
-   [33m[2m✓[22m[39m Hermes: ChatGPT free-web 5s streaming[2m > [22mthe first chunk arrives in the UI well under 5s when the page answers promptly [33m3787[2mms[22m[39m
-   [33m[2m✓[22m[39m Hermes: ChatGPT free-web 5s streaming[2m > [22ma page that never answers fires the 5s watchdog and stays silent until the deadline [33m7684[2mms[22m[39m
- [32m✓[39m test/patch-v6.test.mjs [2m([22m[2m10 tests[22m[2m)[22m[33m 12136[2mms[22m[39m
-   [33m[2m✓[22m[39m Task 2: web_consult falls back to the page text when there is no Copy button[2m > [22mreturns the last answer's rendered text instead of failing [33m2251[2mms[22m[39m
-   [33m[2m✓[22m[39m Task 2: web_consult falls back to the page text when there is no Copy button[2m > [22mstill fails loudly when the page has no new answer either [33m9830[2mms[22m[39m
- [32m✓[39m test/phase1-5.test.mjs [2m([22m[2m25 tests[22m[2m)[22m[33m 14041[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.3 Phase 4: human-paced typing + the CAPTCHA contract[2m > [22mhumanInsert: a short ask is one insert; a long prompt arrives in 3-5 human-paced chunks [33m1144[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.3 Phase 4: human-paced typing + the CAPTCHA contract[2m > [22mthe CAPTCHA message contract: exact wording, surfaced through onUserNotify, patient wait [33m12306[2mms[22m[39m
- [32m✓[39m test/fix-5-14-2.test.mjs [2m([22m[2m23 tests[22m[2m)[22m[33m 20310[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.2: the silent-stop fix[2m > [22ma stall is a RETRYABLE error, never a user-abort (no .aborted leak) [33m1013[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.2: the silent-stop fix[2m > [22ma stalled model is retried once on the same model, then the walk moves on [33m2427[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.2: webconsult can never hang forever (the busy-flag freeze)[2m > [22ma hung page load times out and busy CLEARS — the next consult is not blocked [33m944[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.2: runTurn end to end — Web Help answers, Self never touches the web AI[2m > [22mWEB mode: every local model is DOWN, the web AI answered first — its reply is delivered, never silence [33m7487[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.2: runTurn end to end — Web Help answers, Self never touches the web AI[2m > [22mSELF mode: the web AI is NEVER contacted; the exact model error is thrown verbatim (visible, with Retry) [33m8243[2mms[22m[39m
- [32m✓[39m test/patch11.test.mjs [2m([22m[2m6 tests[22m[2m)[22m[33m 26616[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(1) generous deadline -> the wait is the 180000 max [33m3774[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(2) tight deadline -> the wait fits in the time left minus the reserve, never below the floor [33m3712[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(3) deadline already almost used -> the wait is the floor (copyBtnFloorMs) [33m3740[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(3b) the floor is overridable: copyBtnFloorMs 4000 -> the wait is 4000 [33m3745[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(4) c.copyBtnWaitMs override still wins [33m3746[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 11: Gemini Copy-button wait = min(max, time left - reserve)[2m > [22m(5) the REAL copyReadAnswer path still works (no stub) with copyBtnWaitMs set [33m7897[2mms[22m[39m
- [32m✓[39m test/patch8.test.mjs [2m([22m[2m5 tests[22m[2m)[22m[33m 29455[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 8: Gemini fails loud when it never starts answering[2m > [22mA. no element and no stop for the whole threshold -> ok:false, exact reason, GEMINI-FAIL logged [33m5174[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 8: Gemini fails loud when it never starts answering[2m > [22mB. a new element shows up before the threshold -> no early fail, the answer is returned [33m3960[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 8: Gemini fails loud when it never starts answering[2m > [22mC. a visible stop button with no element until AFTER the threshold -> no early fail [33m4915[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 8: Gemini fails loud when it never starts answering[2m > [22mD. an element appears once then disappears -> still no early fail (ends at the normal timeout) [33m10486[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 8: Gemini fails loud when it never starts answering[2m > [22mE. an OLD answer already on the page does not count as activity -> still fails loud [33m4919[2mms[22m[39m
- [32m✓[39m test/v5-14-5.test.mjs [2m([22m[2m26 tests[22m[2m)[22m[33m 40006[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22muploads a PDF through the composer's file input, VERIFIES the chip, then asks — the result reports it attached [33m3798[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22ma chat with NO file input falls back to drag-and-drop — the zip uploads via drop [33m3754[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22ma screenshot on a chat with no input and no drop lands via the PASTE route [33m3728[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22ma chat that refuses EVERY route is NOT an error — the ask continues and reports attachFailed honestly [33m3776[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22ma slow upload ("uploading…" state) is waited out PATIENTLY — the chip deadline extends, never an error [33m6762[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22man upload that never confirms stays BOUNDED: both routes are tried, then the ask continues — busy freed, no hang [33m6792[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22moversized/empty attachments are rejected up front (never enter the page) and reported in attachFailed [33m3796[2mms[22m[39m
-   [33m[2m✓[22m[39m V5.14.5 webconsult — REAL file uploads into the web chats[2m > [22mwantMedia: the images/files the web AI sent BACK are captured in result.media (and only when asked) [33m7516[2mms[22m[39m
- [32m✓[39m test/copyread.test.mjs [2m([22m[2m19 tests[22m[2m)[22m[33m 43320[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods)[2m > [22mmethod order: a fails, c (debugger + focus emulation) succeeds, d never runs [33m877[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods)[2m > [22mbutton missing -> loud failure before the clipboard is touched [33m10861[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods)[2m > [22mbaseline guard: the old response is still the only one -> error, never the old text [33m10832[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods)[2m > [22mclipboard never changes -> loud error after all four methods, clipboard + focus restored [33m1418[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ: copyReadAnswer (clipboard borrow/restore, click methods)[2m > [22mPATCH 6: log contains tried, head, and tail fields [33m876[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ through ask(): exact text, no cleanAnswer, no truncation[2m > [22mthe Gemini answer is the clipboard text VERBATIM (chrome lines survive, no truncation) [33m3783[2mms[22m[39m
-   [33m[2m✓[22m[39m COPY-READ through ask(): exact text, no cleanAnswer, no truncation[2m > [22ma COPY-READ failure is LOUD: ok:false with 'Web AI failed: …', not a scraped answer [33m14609[2mms[22m[39m
- [32m✓[39m test/patch9.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[33m 53641[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 9: COPY-READ remembers the last working method[2m > [22m(1) fresh instance: first ask tries a,b,c IN ORDER and the ask succeeds [33m7928[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 9: COPY-READ remembers the last working method[2m > [22m(2) second ask on the SAME instance: the remembered method c is attempted FIRST [33m11632[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 9: COPY-READ remembers the last working method[2m > [22m(3) the remembered method failing later falls back a,b,d and still succeeds loudly-or-ok [33m18280[2mms[22m[39m
-   [33m[2m✓[22m[39m PATCH 9: COPY-READ remembers the last working method[2m > [22m(4) a fresh instance always starts with a,b,c order (no memory leaks across instances) [33m15800[2mms[22m[39m
- [32m✓[39m test/web-ai-retest.test.mjs [2m([22m[2m15 tests[22m[2m)[22m[33m 55280[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — zombie consults + the window lifecycle[2m > [22ma consult that blows the whole-consult deadline frees busy at once; the zombie NEVER interferes with the next ask [33m7705[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — zombie consults + the window lifecycle[2m > [22ma window the user CLOSED is re-created — consults recover without an app restart [33m7521[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — zombie consults + the window lifecycle[2m > [22ma page that always fails to load returns a clean reason and frees the consult for the next try [33m3761[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — CAPTCHA + login walls in ONE visible consult[2m > [22ma pre-send CAPTCHA solved on the FIRST probe resumes immediately (no dead waiting) [33m5761[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — CAPTCHA + login walls in ONE visible consult[2m > [22ma CAPTCHA the user never solves stays BOUNDED: a clear reason, no hang, busy freed [33m8914[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — CAPTCHA + login walls in ONE visible consult[2m > [22ma login wall AND a post-send CAPTCHA in ONE visible consult: the patient budget covers BOTH human waits [33m17851[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult retest — answer cap + deadline arithmetic[2m > [22ma huge answer is capped at maxAnswerChars before it reaches the caller [33m3742[2mms[22m[39m
- [32m✓[39m test/webconsult.test.mjs [2m([22m[2m40 tests[22m[2m)[22m[33m 66142[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22mcaptures the answer through the NEW .chat-assistant.markdown-prose selector [33m3794[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22man Aliyun slider AFTER the send pops the window, waits for the user and completes [33m9332[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22ma post-send CAPTCHA without visible mode is reported as a captcha, not a timeout [33m3466[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22mthe editor is POLLED for (slow SPA boot) instead of a fixed 1.2 s sleep [33m6309[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22mreports 'could not find the input box' when the editor never appears (recipe changed) [33m4277[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22mtyping falls back to execCommand when insertText does not land [33m4119[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult driver (z.ai modelled from the live site)[2m > [22mthe send is VERIFIED: a click that does nothing is reported, not timed out [33m26109[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult: echoed answer fails and retries once[2m > [22mtreats a captured answer that is mostly the question as a failed consult and retries once [33m5399[2mms[22m[39m
-   [33m[2m✓[22m[39m webconsult: echoed answer fails and retries once[2m > [22mnever returns an echoed answer as advice when both attempts echo the question [33m3311[2mms[22m[39m
+ ✓ test/routine-ranks2.test.mjs (3 tests) 28ms
+ ✓ test/engine/plugin-adversarial.test.mjs (5 tests) 225ms
+ ✓ test/engine/memory-nudge.test.mjs (7 tests) 68ms
+ ✓ test/engine/hybrid-routing.test.mjs (29 tests) 39ms
+ ✓ test/engine/routine-tool.test.mjs (7 tests) 20ms
+ ✓ test/engine/adapter-reliability.test.mjs (4 tests) 118ms
+ ✓ test/engine/adapters.test.mjs (4 tests) 142ms
+ ✓ test/patch27-upload.test.mjs (16 tests) 7ms
+ ✓ test/patch21-summary.test.mjs (13 tests) 11ms
+ ✓ test/engine/tier-fixes.test.mjs (5 tests) 171ms
+ ✓ test/engine/grep-fixes.test.mjs (5 tests) 24ms
+ ✓ test/news-fetch.test.mjs (7 tests) 15ms
+ ✓ test/engine/tier-routing-integration.test.mjs (5 tests) 73ms
+ ✓ test/patch25-math.test.mjs (7 tests) 10ms
+ ✓ test/patch24-namedask.test.mjs (22 tests) 15ms
+ ✓ test/routine-snapshot.test.mjs (7 tests) 24ms
+ ✓ test/selfreview-nightly.test.mjs (4 tests) 44ms
+ ✓ test/hashline.test.mjs (12 tests) 17ms
+ ✓ test/engine/memory-archive.test.mjs (3 tests) 42ms
+ ✓ test/engine/memory-summary.test.mjs (4 tests) 33ms
+ ✓ test/patch35-memory-context.test.mjs (7 tests) 60ms
+ ✓ test/patch-v9.test.mjs (11 tests) 16ms
+ ✓ test/patch26-webhelp.test.mjs (13 tests) 10ms
+ ✓ test/engine/handoff.test.mjs (6 tests) 25ms
+ ✓ test/engine/separator-fixes.test.mjs (3 tests) 22ms
+ ✓ test/memory-skills-upgrade.test.mjs (3 tests) 18ms
+ ✓ test/model-pick-persist.test.mjs (8 tests) 14ms
+ ✓ test/engine/task3-readcap.test.mjs (4 tests) 39ms
+ ✓ test/growth-sessions.test.mjs (3 tests) 13ms
+ ✓ test/patch7.test.mjs (7 tests) 17ms
+ ✓ test/cron.test.mjs (6 tests) 10ms
+ ✓ test/engine/turn-abort.test.mjs (2 tests) 68ms
+ ✓ test/selfedit-v2.test.mjs (7 tests) 114ms
+ ✓ test/guardian-classactive.test.mjs (8 tests) 5ms
+ ✓ test/named-fast.test.mjs (19 tests) 11ms
+ ✓ test/engine/summarize-local-model.test.mjs (4 tests) 8ms
+ ✓ test/patch22-webconsult.test.mjs (8 tests) 18ms
+ ✓ test/engine/tool-history-next-turn.test.mjs (1 test) 16ms
+ ✓ test/patch15.test.mjs (8 tests) 4ms
+ ✓ test/stale-answer.test.mjs (8 tests) 5ms
+ ✓ test/engine/image-prompt.test.mjs (3 tests) 27ms
+ ✓ test/computer-use.test.mjs (5 tests) 9ms
+ ✓ test/keystore-accounts.test.mjs (2 tests) 13ms
+ ✓ test/engine/plugin-allowlist.test.mjs (3 tests) 52ms
+ ✓ test/engine/strategy.test.mjs (4 tests) 8ms
+ ✓ test/engine/learnings-safety.test.mjs (3 tests) 13ms
+ ✓ test/named-fast-gemini.test.mjs (15 tests) 9ms
+ ✓ test/engine/cloud-reliability.test.mjs (5 tests) 7ms
+ ✓ test/xml-leak-v2.test.mjs (7 tests) 6ms
+ ✓ test/patch17.test.mjs (8 tests) 13ms
+ ✓ test/engine/tool-history-persist.test.mjs (2 tests) 21ms
+ ✓ test/engine/hi-empty.test.mjs (1 test) 58ms
+ ✓ test/patch13.test.mjs (5 tests) 4ms
+ ✓ test/patch16.test.mjs (8 tests) 9ms
+ ✓ test/orchestrator-role-models.test.mjs (5 tests) 6ms
+ ✓ test/patch22-sessions.test.mjs (6 tests) 11ms
+ ✓ test/patch20.test.mjs (9 tests) 7ms
+ ✓ test/ui-stress.test.mjs (3 tests) 11ms
+ ✓ test/engine/critic-git.test.mjs (2 tests) 127ms
+ ✓ test/engine/task1-fixes.test.mjs (2 tests) 20ms
+ ✓ test/patch22-chaturl.test.mjs (3 tests) 5ms
+ ✓ test/engine/learnings-loop.test.mjs (1 test) 23ms
+ ✓ test/crash-safe-history-and-safemode.test.mjs (2 tests) 29ms
+ ✓ test/patch21b-toolnote.test.mjs (9 tests) 5ms
+ ✓ test/settings-ai-layer.test.mjs (4 tests) 10ms
+ ✓ test/patch18.test.mjs (10 tests) 6ms
+ ✓ test/engine/role-routing.test.mjs (6 tests) 7ms
+ ✓ test/patch12.test.mjs (4 tests) 6ms
+ ✓ test/agent-no-patch37.test.mjs (3 tests) 41ms
+ ✓ test/echo-answer.test.mjs (2 tests) 5ms
+ ✓ test/settings-v2.test.mjs (5 tests) 30ms
+ ✓ test/engine/prompt-cache.test.mjs (2 tests) 8ms
+ ✓ test/engine/performance.test.mjs (6 tests) 5ms
+ ✓ test/patch-v4.test.mjs (2 tests) 5ms
+ ✓ test/engine/length-continuation.test.mjs (2 tests) 19ms
+ ✓ test/patch21-sessions.test.mjs (5 tests) 8ms
+ ✓ test/routine-claims-wiring.test.mjs (3 tests) 9ms
+ ✓ test/plugin-conversion.test.mjs (2 tests) 9ms
+ ✓ test/engine/malformed-toolcalls.test.mjs (5 tests) 10ms
+ ✓ test/namedfail.test.mjs (6 tests) 8ms
+ ✓ test/patch22-webpool.test.mjs (3 tests) 6ms
+ ✓ test/command-result.test.mjs (3 tests) 30ms
+ ✓ test/self-edit-gate.test.mjs (2 tests) 4ms
+ ✓ test/ui-activity-leftovers.test.mjs (2 tests) 9ms
+ ✓ test/ui-stream-batcher.test.mjs (3 tests) 66ms
+ ✓ test/patch23-prompt.test.mjs (5 tests) 5ms
+ ✓ test/engine/context-pairs.test.mjs (2 tests) 5ms
+ ✓ test/named-escalate.test.mjs (7 tests) 5ms
+ ✓ test/engine/browser-bridge.test.mjs (4 tests) 7ms
+ ✓ test/patch-v3.test.mjs (4 tests) 20ms
+ ✓ test/health-fallback.test.mjs (3 tests) 10ms
+ ✓ test/named-nocall.test.mjs (7 tests) 7ms
+ ✓ test/patch22c-settle.test.mjs (5 tests) 5ms
+ ✓ test/engine/prompt-hermes.test.mjs (5 tests) 4ms
+ ✓ test/engine/post-edit-check.test.mjs (1 test) 82ms
+ ✓ test/sessions-delete.test.mjs (2 tests) 5ms
+ ✓ test/permissions-invariants.test.mjs (10 tests) 8ms
+ ✓ test/agent-run-guards.test.mjs (3 tests) 5ms
+ ✓ test/settings-rounds.test.mjs (1 test) 7ms
+ ✓ test/engine/eval-harness.test.mjs (2 tests) 3471ms
+   ✓ eval harness smoke test > runs all 20 fixture tasks cleanly in --mock mode 1676ms
+   ✓ eval harness smoke test > counts token usage from model replies in --mock mode 1793ms
+ ✓ test/engine/verify-state.test.mjs (2 tests) 4ms
+ ✓ test/engine/study-repo.test.mjs (1 test) 7ms
+ ✓ test/engine/contract.test.mjs (2 tests) 19ms
+ ✓ test/patch-v5.test.mjs (2 tests) 5ms
+ ✓ test/engine/webconsult-cancel-wiring.test.mjs (1 test) 5ms
+ ✓ test/engine/local-model-classification.test.mjs (5 tests) 4ms
+ ✓ test/session-flush.test.mjs (1 test) 5ms
+ ✓ test/ui-message-queue.test.mjs (2 tests) 4ms
 
-[2m Test Files [22m [1m[32m140 passed[39m[22m[90m (140)[39m
-[2m      Tests [22m [1m[32m1241 passed[39m[22m[90m (1241)[39m
-[2m   Start at [22m 12:02:27
-[2m   Duration [22m 67.11s[2m (transform 3.06s, setup 11.95s, collect 10.96s, tests 424.43s, environment 39ms, prepare 22.88s)[22m
+ Test Files  180 passed (180)
+      Tests  1839 passed (1839)
+   Start at  10:00:19
+   Duration  410.79s (transform 1.25s, setup 521ms, collect 4.75s, tests 365.98s, environment 40ms, prepare 12.36s)
 
+EXIT=0
