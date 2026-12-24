@@ -5,6 +5,8 @@
   "main": "electron/main.cjs",
   "scripts": {
     "build:renderer": "node scripts/build-renderer.cjs",
+    "preview:ui": "node scripts/build-renderer.cjs && node scripts/make-preview-page.cjs",
+    "verify": "npm run lint && npm run build:renderer && node scripts/verify-harness-modules.cjs && vitest run --reporter=dot",
     "test": "vitest run --reporter=dot",
     "lint": "eslint .",
     "selftest": "electron . --selftest",
