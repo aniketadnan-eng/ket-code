@@ -916,6 +916,14 @@ const BUILTIN_TOOLS = [
     },
   },
   {
+    name: "browser_read", approval: "write", group: "web",
+    description: "Open a web page in the user's light browser (Stedding/Helium) through its DevTools port, read the visible text, and close the tab again. Use this instead of web_fetch when a page needs JavaScript, a login, or renders text that plain fetch misses (docs, dashboards, search results pages).",
+    inputSchema: { type: "object", properties: { url: { type: "string", description: "Full http(s) URL to open and read" } }, required: ["url"] },
+    async run({ url }) {
+      return require("./browser-bridge.cjs").gather(url);
+    },
+  },
+  {
     name: "web_download", approval: "write", group: "web", stage: "Downloading",
     description: "Download a file from any URL straight to disk (no domain restrictions). Give an absolute Windows path or a name; defaults to the user's Downloads folder.",
     inputSchema: { type: "object", properties: { url: { type: "string" }, path: { type: "string", description: "Absolute path or file name (default: Downloads)" } }, required: ["url"] },
@@ -1010,15 +1018,23 @@ const BUILTIN_TOOLS = [
 async function openTarget(target, { args = [], projectDir, shellImpl = null, execImpl = null } = {}) {
   const t = String(target ?? "").trim();
   if (!t) return { ok: false, error: "target is required" };
-  // 1) URL -> the user's default browser
+  // 1) URL -> the user's default browser. Validate with WHATWG URL first so shell
+  // metacharacters can never reach a command string, even via the fallback path.
   if (/^https?:\/\//i.test(t)) {
+    let parsed = null;
+    try { parsed = new URL(t); } catch { return { ok: false, error: `invalid url: ${t}` }; }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, error: `unsupported url protocol: ${parsed.protocol}` };
+    }
     try {
       const shell = shellImpl ?? (await import("electron")).shell;
-      await shell.openExternal(t);
-      return { ok: true, opened: t, mode: "url" };
+      await shell.openExternal(parsed.href);
+      return { ok: true, opened: parsed.href, mode: "url" };
     } catch { /* fall through to the platform fallback */ }
-    const cmd = process.platform === "win32" ? `start "" "${t}"` : process.platform === "darwin" ? `open "${t}"` : `xdg-open "${t}"`;
-    return execOpen(cmd, t, "url", execImpl);
+    // Fallback: spawn with an argument array — no shell string interpolation.
+    const q = JSON.stringify(parsed.href);
+    const cmd = process.platform === "win32" ? `start "" ${q}` : process.platform === "darwin" ? `open ${q}` : `xdg-open ${q}`;
+    return execOpen(cmd, parsed.href, "url", execImpl);
   }
   // 2) existing file/folder -> its default app
   const abs = path.isAbsolute(t) ? path.normalize(t) : path.resolve(projectDir ?? process.cwd(), t);

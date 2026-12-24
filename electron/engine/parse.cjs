@@ -158,7 +158,16 @@ function parseToolArgs(rawArgs, schema) {
 const SPECIAL_TOKEN_RE = /<\|[^|>\n]{1,48}\|>/g;
 // A leaked <|im_start|> is often followed by the role word (or its tail "late").
 const IM_START_ROLE_RE = /<\|im_start\|>\s*(?:assistant|user|system|tool|late|ssistant)?/gi;
-const XML_TOOL_TAG_RE = /<\/?(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function=[^>\s]*|parameter=[^>\s]*)[^>]*>/gi;
+const XML_TOOL_TAG_SRC = "<(?:antml:)?\\/?(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function|parameter)(?=[\\s=>])[^>]*>";
+const XML_TOOL_TAG_RE = new RegExp(XML_TOOL_TAG_SRC, "gi");
+// Qwen XML tool-call fallback ported from Qwen Code (Apache-2.0):
+// https://github.com/QwenLM/qwen-code packages/core/src/core/xml-tool-call-fallback.ts
+// Two dialects are recognised:
+//   <function=name><parameter=arg>value</parameter></function>
+//   <invoke name="name"><parameter name="arg">value</parameter></invoke>
+const QWEN_CALL_RE = /<(?:antml:)?invoke\s+name\s*=\s*["']([^"']+)["']\s*>([\s\S]*?)<\/(?:antml:)?invoke>|<(?:antml:)?function\s*=\s*["']?([^\s<>"']+)["']?\s*>([\s\S]*?)<\/(?:antml:)?function>/gi;
+const QWEN_CALL_OPEN_RE = /<(?:antml:)?(?:function\s*=|invoke\s+name\s*=)/i;
+const QWEN_PARAM_RE = /<(?:antml:)?parameter(?:\s+name\s*=\s*["']([^"']+)["']|\s*=\s*["']?([^\s<>"']+)["']?)\s*>([\s\S]*?)<\/(?:antml:)?parameter>/gi;
 
 /** Remove chat-template control tokens (and a role word glued to im_start) from text. */
 function stripSpecialTokens(text) {
@@ -259,58 +268,230 @@ function findBalancedJson(text, start) {
 }
 
 
-/** Decode the small set of XML entities Qwen XML tool calls may contain. */
+/** Decode the five XML entities Qwen XML tool calls may contain. */
 function decodeXmlEntities(s) {
-  return String(s ?? "")
+  const v = String(s ?? "");
+  if (v.indexOf("&") === -1) return v;
+  return v
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
+}
+
+/** Strip one delimiting newline after the open tag and before the close tag
+ *  (Qwen XML dialect). Other whitespace stays: edit/write content needs its indent. */
+function stripDelimitingNewlines(value) {
+  let s = String(value ?? "");
+  if (s.startsWith("\r\n")) s = s.slice(2);
+  else if (s.startsWith("\n")) s = s.slice(1);
+  if (s.endsWith("\r\n")) s = s.slice(0, -2);
+  else if (s.endsWith("\n")) s = s.slice(0, -1);
+  return s;
 }
 
 /** Qwen XML parameter value: keep scalars as strings (schema coercion happens later);
  *  parse JSON objects/arrays so nested arguments reach the tool correctly. */
 function parseQwenParamValue(raw) {
-  const s = decodeXmlEntities(String(raw ?? "")).trim();
+  const s = decodeXmlEntities(stripDelimitingNewlines(raw));
   if (!s) return "";
-  if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[") && s.endsWith("]"))) {
+  const t = s.trim();
+  if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
     try {
-      const v = JSON.parse(s);
+      const v = JSON.parse(t);
       if (v && typeof v === "object") return v;
     } catch { /* try repair */ }
-    const rep = repairJson(s);
+    const rep = repairJson(t);
     if (rep && typeof rep === "object") return rep;
   }
   return s;
 }
 
+function mergeSpans(spans) {
+  const sorted = spans.slice().sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const sp of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && sp[0] <= last[1]) last[1] = Math.max(last[1], sp[1]);
+    else merged.push([sp[0], sp[1]]);
+  }
+  return merged;
+}
+
+function spanContains(spans, index) {
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const sp = spans[mid];
+    if (index < sp[0]) high = mid - 1;
+    else if (index >= sp[1]) low = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** Closed parameter value spans: documentation markers inside file content are data. */
+function collectQwenValueSpans(text) {
+  const spans = [];
+  const re = new RegExp(QWEN_PARAM_RE.source, "gi");
+  let m;
+  while ((m = re.exec(text))) spans.push([m.index, m.index + m[0].length]);
+  return mergeSpans(spans);
+}
+
+/** Documentation regions where XML call syntax is shown, not emitted:
+ *  fenced code blocks, indented code blocks, HTML comments at line start, <example>.
+ *  Ported from Qwen Code's fence / documentation / example guards. */
+function computeQwenDocSpans(text, dataSpans) {
+  const spans = [];
+  const lines = String(text ?? "").split("\n");
+  let off = 0;
+  let lastEnd = 0;
+  let fence = null;
+  let indentedStart = -1;
+  let exampleDepth = 0;
+  let exampleStart = -1;
+  let prevBlank = true;
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    const ls = off;
+    const le = off + line.length;
+    off = le + 1;
+    lastEnd = le;
+    const blank = line.trim() === "";
+    if (dataSpans.length && spanContains(dataSpans, ls)) { prevBlank = false; continue; }
+    const fm = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (fm && fm[1][0] === fence.ch && fm[1].length >= fence.len && line.slice(fm[0].length).trim() === "") {
+        spans.push([fence.start, le]);
+        fence = null;
+      }
+      prevBlank = false;
+      continue;
+    }
+    if (indentedStart >= 0) {
+      if (/^(?: {4,}|\t)\S/.test(line) || blank) { prevBlank = blank; continue; }
+      spans.push([indentedStart, lastEnd]);
+      indentedStart = -1;
+    }
+    if (fm) { fence = { ch: fm[1][0], len: fm[1].length, start: ls }; prevBlank = false; continue; }
+    if (/^(?: {4,}|\t)\S/.test(line) && prevBlank) { indentedStart = ls; prevBlank = false; continue; }
+    const cm = /^ {0,3}<!--/.exec(line);
+    if (cm) {
+      const cs = ls + cm[0].length - 4;
+      const close = text.indexOf("-->", cs + 4);
+      spans.push([cs, close === -1 ? text.length : close + 3]);
+      prevBlank = false;
+      continue;
+    }
+    const exRe = /<(\/?)example(?=[\s/>])[^>]*>/gi;
+    let em;
+    while ((em = exRe.exec(line))) {
+      const pos = ls + em.index;
+      if (spanContains(dataSpans, pos)) continue;
+      if (em[1]) {
+        if (exampleDepth > 0) {
+          exampleDepth -= 1;
+          if (exampleDepth === 0) spans.push([exampleStart, pos + em[0].length]);
+        }
+      } else if (!/\/\s*>$/.test(em[0])) {
+        if (exampleDepth === 0) exampleStart = pos;
+        exampleDepth += 1;
+      }
+    }
+    prevBlank = blank;
+  }
+  if (fence) spans.push([fence.start, text.length]);
+  if (indentedStart >= 0) spans.push([indentedStart, lastEnd]);
+  if (exampleDepth > 0) spans.push([exampleStart, text.length]);
+  return mergeSpans(spans);
+}
+
 /**
- * Parse Qwen4 / Qwen3-Coder XML function blocks (same shape Qwen Code parses):
+ * Parse Qwen4 / Qwen3-Coder XML function blocks (same shapes Qwen Code parses):
  *   <function=name><parameter=arg>value</parameter>...</function>
- * Returns [{ name, args }] for every function block whose name passes validNames.
+ *   <invoke name="name"><parameter name="arg">value</parameter>...</invoke>
+ * Returns [{ name, args }] for every block whose name passes validNames.
+ * Blocks inside documentation (fences, <example>, comments, indented code), with
+ * duplicate parameter names, with no parameters, or with stray call markup are dropped.
  */
-function parseQwenXmlFunctions(xml, validNames) {
+function parseQwenXmlFunctions(xml, validNames, options) {
+  if (options && options.xml === false) return [];
   const known = normalizeNameSet(validNames);
+  const src = String(xml ?? "");
   const out = [];
-  const headRe = /<function\s*=\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s*>/gi;
-  const heads = [];
-  let h;
-  while ((h = headRe.exec(xml))) heads.push({ name: h[1], start: h.index, bodyStart: headRe.lastIndex });
-  for (let i = 0; i < heads.length; i += 1) {
-    const { name, bodyStart } = heads[i];
-    const nextStart = i + 1 < heads.length ? heads[i + 1].start : xml.length;
-    let body = xml.slice(bodyStart, nextStart);
-    const close = body.search(/<\/function\s*>/i);
-    if (close >= 0) body = body.slice(0, close);
-    if (known && !known.has(name)) continue;
+  if (!src) return out;
+  const dataSpans = collectQwenValueSpans(src);
+  const docSpans = computeQwenDocSpans(src, dataSpans);
+  const re = new RegExp(QWEN_CALL_RE.source, "gi");
+  let m;
+  while ((m = re.exec(src))) {
+    if (spanContains(docSpans, m.index)) continue;
+    const name = String(m[1] ?? m[3] ?? "").trim();
+    const body = m[2] ?? m[4] ?? "";
+    if (!name || (known && !known.has(name))) continue;
     const args = {};
-    const pRe = /<parameter\s*=\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*>([\s\S]*?)<\/parameter>/gi;
+    let dup = false;
+    const pRe = new RegExp(QWEN_PARAM_RE.source, "gi");
     let p;
-    while ((p = pRe.exec(body))) args[p[1]] = parseQwenParamValue(p[2]);
+    while ((p = pRe.exec(body))) {
+      const pname = String(p[1] ?? p[2] ?? "").trim();
+      if (!pname || Object.prototype.hasOwnProperty.call(args, pname)) { dup = true; break; }
+      args[pname] = parseQwenParamValue(p[3]);
+    }
+    if (dup || Object.keys(args).length === 0) continue;
+    const leftover = body.replace(new RegExp(QWEN_PARAM_RE.source, "gi"), "");
+    if (/<(?:antml:)?\/?(?:function|invoke|parameter)(?=[\s=>])/i.test(leftover)) continue;
+    if (/^ {0,3}(?:`{3,}|~{3,})/m.test(leftover)) continue;
     out.push({ name, args });
   }
   return out;
+}
+
+/** Remove XML call blocks that sit outside documentation regions and collect them. */
+function consumeQwenXmlCalls(text, known, add) {
+  const src = String(text ?? "");
+  if (!QWEN_CALL_OPEN_RE.test(src)) return src;
+  const dataSpans = collectQwenValueSpans(src);
+  const docSpans = computeQwenDocSpans(src, dataSpans);
+  const re = new RegExp(QWEN_CALL_RE.source, "gi");
+  let out = "";
+  let cursor = 0;
+  let m;
+  while ((m = re.exec(src))) {
+    if (spanContains(docSpans, m.index)) continue;
+    out += src.slice(cursor, m.index);
+    parseQwenXmlFunctions(m[0], known).forEach(add);
+    cursor = m.index + m[0].length;
+    if (src[cursor] === "\r" && src[cursor + 1] === "\n") cursor += 2;
+    else if (src[cursor] === "\n") cursor += 1;
+  }
+  if (cursor === 0) return src;
+  out += src.slice(cursor);
+  return out;
+}
+
+/** Strip leftover XML tool markup outside documentation regions (examples stay visible). */
+function stripXmlToolMarkup(text) {
+  const s = String(text ?? "");
+  if (!/<(?:antml:)?\/?(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function|parameter)(?=[\s=>])/i.test(s)) return s;
+  const docSpans = computeQwenDocSpans(s, collectQwenValueSpans(s));
+  const re = new RegExp(XML_TOOL_TAG_SRC, "gi");
+  let out = "";
+  let cursor = 0;
+  let changed = false;
+  let m;
+  while ((m = re.exec(s))) {
+    if (spanContains(docSpans, m.index)) continue;
+    out += s.slice(cursor, m.index);
+    cursor = m.index + m[0].length;
+    changed = true;
+  }
+  if (!changed) return s;
+  out += s.slice(cursor);
+  return out.replace(/[ \t]*\r?\n(?:[ \t]*\r?\n){2,}/g, "\n\n").trim();
 }
 
 function callSig(name, args) {
@@ -325,7 +506,7 @@ function callSig(name, args) {
  * tool calls. Known tool names reject false positives; without them, an arguments key is
  * required.
  */
-function extractToolCallsFromText(text, validNames) {
+function extractToolCallsFromText(text, validNames, options) {
   const known = normalizeNameSet(validNames);
   let s = stripSpecialTokens(String(text ?? ""));
   const calls = [];
@@ -341,21 +522,20 @@ function extractToolCallsFromText(text, validNames) {
 
   // 0) Qwen4 / Qwen3-Coder XML tool calls:
   //    <tool_call><function=name><parameter=arg>value</parameter></function></tool_call>
+  //    <invoke name="name"><parameter name="arg">value</parameter></invoke>
   //    Basalt / vLLM usually turn this into native tool_calls, but when a model prints it
-  //    as text we parse it here (Qwen Code does the same) instead of stalling the loop.
-  s = s.replace(/<tool_call>\s*([\s\S]*?)<\/tool_call>/gi, (whole, inner) => {
-    if (!/<function\s*=/i.test(inner)) return whole; // JSON-style <tool_call> is handled below
-    parseQwenXmlFunctions(inner, known).forEach(add);
-    return "";
-  });
-
-  // Unwrapped <function=name> ... </function> (no <tool_call> wrapper).
-  s = s.replace(/<function\s*=\s*[A-Za-z_][A-Za-z0-9_.:-]{0,63}\s*>[\s\S]*?<\/function>/gi, (whole) => {
-    const fns = parseQwenXmlFunctions(whole, known);
-    if (!fns.length) return whole;
-    fns.forEach(add);
-    return "";
-  });
+  //    as text we parse it here (ported from Qwen Code) instead of stalling the loop.
+  if (options?.xml !== false && (QWEN_CALL_OPEN_RE.test(s) || /<tool_call>/i.test(s))) {
+    const sDocs = computeQwenDocSpans(s, collectQwenValueSpans(s));
+    s = s.replace(/<tool_call>\s*([\s\S]*?)<\/tool_call>/gi, (whole, inner, offset) => {
+      if (spanContains(sDocs, offset)) return whole;
+      if (!/<(?:antml:)?function\s*=/i.test(inner)) return whole; // JSON-style <tool_call> is handled below
+      parseQwenXmlFunctions(inner, known).forEach(add);
+      return "";
+    });
+    // Unwrapped <function=name> / <invoke name=...> blocks (no <tool_call> wrapper).
+    s = consumeQwenXmlCalls(s, known, add);
+  }
 
   // 1) <tool>{"name":...,"args":...}</tool> blocks.
   s = s.replace(/<tool>\s*([\s\S]*?)\s*<\/tool>/gi, (whole, inner) => {
@@ -415,11 +595,8 @@ function extractToolCallsFromText(text, validNames) {
       .replace(/\n{3,}/g, "\n\n")
       .trim();
   }
-  // Strip leftover XML tool markup (with or without parsed calls).
-  if (XML_TOOL_TAG_RE.test(out)) {
-    XML_TOOL_TAG_RE.lastIndex = 0;
-    out = out.replace(XML_TOOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n").trim();
-  }
+  // Strip leftover XML tool markup (with or without parsed calls); docs stay readable.
+  out = stripXmlToolMarkup(out);
   return { text: out, toolCalls: calls };
 }
 
@@ -540,7 +717,7 @@ class ToolCallStreamFilter {
         }
       }
 
-      const xmlM = /<(?:tool|tool_call|tool_calls|function_calls|function_results|invoke|function=)[^>]*>/i.exec(p);
+      const xmlM = /<(?:antml:)?(?:tool_call|tool_calls|tool|function_calls|function_results|example|invoke|function)(?=[\s=>])[^>]*>/i.exec(p);
       const fenceM = /(?:^|\n)[ \t]*(```)/.exec(p);
       const jsonM = /(?:^|\n)[ \t]*(\{)/.exec(p);
       const idxOf = (m, offset) => (m ? m.index + offset : -1);
@@ -580,20 +757,36 @@ class ToolCallStreamFilter {
 
       // Candidate starts at position 0.
       if (xmlStart === 0) {
-        const open = /^<([a-zA-Z_]+)([^>]*)>/.exec(p);
-        const tag = (open ? open[1] : "").toLowerCase();
-        if (tag === "function") {
-          // Unwrapped Qwen XML call: <function=name>...</function>. Hide the whole
-          // block and collect the call instead of leaking parameter text to the UI.
-          const closeFn = /<\/function\s*>/i.exec(p);
-          if (!closeFn) {
+        const open = /^<((?:antml:)?[a-zA-Z_]+)([^>]*)>/.exec(p);
+        const tag = (open ? open[1] : "").toLowerCase().replace(/^antml:/, "");
+        if (tag === "example") {
+          // Documentation wrapper: show it as text and never dispatch inside it.
+          const closeEx = /<\/(?:antml:)?example\s*>/i.exec(p);
+          if (!closeEx) {
+            if (!final) break;
+            out += p;
+            this.pending = "";
+            break;
+          }
+          const exEnd = closeEx.index + closeEx[0].length;
+          out += p.slice(0, exEnd);
+          this.pending = p.slice(exEnd);
+          continue;
+        }
+        if (tag === "function" || tag === "invoke") {
+          // Unwrapped Qwen XML call: <function=name>...</function> or
+          // <invoke name="name">...</invoke>. Hide the whole block and collect the call
+          // instead of leaking parameter text to the UI.
+          const closeRe = new RegExp(`</(?:antml:)?${tag}\\s*>`, "i");
+          const closeM = closeRe.exec(p);
+          if (!closeM) {
             if (!final && p.length < 40000) break;
             const ex = extractToolCallsFromText(p, this.known);
             ex.toolCalls.forEach((tc) => this._add(tc));
             this.pending = "";
             break;
           }
-          const fnEnd = closeFn.index + closeFn[0].length;
+          const fnEnd = closeM.index + closeM[0].length;
           const exFn = extractToolCallsFromText(p.slice(0, fnEnd), this.known);
           exFn.toolCalls.forEach((tc) => this._add(tc));
           this.pending = p.slice(fnEnd).replace(/^\r?\n/, "");
@@ -629,7 +822,8 @@ class ToolCallStreamFilter {
         const end = afterOpen + 3;
         const block = p.slice(0, end);
         const inner = block.replace(/^```[a-zA-Z0-9_-]*\s*/, "").replace(/```\s*$/, "");
-        const ex = extractToolCallsFromText(inner, this.known);
+        // XML inside a fenced block is documentation, not a call (same rule as Qwen Code).
+        const ex = extractToolCallsFromText(inner, this.known, { xml: false });
         if (ex.toolCalls.length) {
           ex.toolCalls.forEach((tc) => this._add(tc));
         } else if (looksLikeToolCallFence(inner, this.known)) {

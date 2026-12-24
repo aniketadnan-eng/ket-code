@@ -29,6 +29,7 @@ const {
 } = require("./tiers.cjs");
 const { appendEvent } = require("../eventlog.cjs");
 const { createEventLog } = require("./event-log.cjs");
+const { decideHandoff, applyWorker, buildTurnLog } = require("./handoff.cjs");
 const {
   loadSkills,
   resolveSkillsDir,
@@ -240,6 +241,8 @@ async function runTurn(opts = {}) {
     return block;
   })();
   const turnStartedAt = Date.now();
+  let handoff = null;
+  let turnModel = modelLabel;
   newLog("turn_start", { mode, model: modelLabel });
   const loadedSkillNames = [];
   const finishTurn = (result) => {
@@ -249,6 +252,17 @@ async function runTurn(opts = {}) {
         for (const nm of loadedSkillNames) recordSkillUse(nm, { homeDir: statsHome, use: false, success: true });
       }
     } catch { /* skill stats are best-effort */ }
+    try {
+      const turnLog = buildTurnLog({
+        model: turnModel,
+        tools: result?.toolResults || [],
+        durationMs: Date.now() - turnStartedAt,
+        handoff,
+      });
+      if (result && typeof result === "object") result.turnLog = turnLog;
+      newLog("turn_log", turnLog);
+      logEvent({ kind: "turnLog", ...turnLog });
+    } catch { /* logging must never break a turn */ }
     try {
       const fields = {
         ok: result?.ok !== false,
@@ -476,6 +490,14 @@ async function runTurn(opts = {}) {
   const { parseModelOverride } = require("./router.cjs");
   const override = parseModelOverride(userText);
   const allowLocal = !override.noLocalFallback;
+  // Fixed handoff: code picks the lane before the model runs. A typed /coder or /local wins.
+  handoff = decideHandoff(effectiveUserText, { files: opts.files || opts.attachments || [] });
+  if (handoff.ask) {
+    // Routine date is missing: ask a short question now. Saving comes in a later batch.
+    emit({ token: handoff.ask, textDelta: handoff.ask });
+    emit({ done: true });
+    return finishTurn({ ok: true, text: handoff.ask, toolResults: [], toolHistory: [], stopped: false, tier: "local" });
+  }
 
   // Local summary model (serialized: one local call at a time). Used to compress older
   // tool output on long cloud tasks; skipped when local is off or "use coder" is set.
@@ -920,6 +942,7 @@ async function runTurn(opts = {}) {
     postEditTsc: Boolean(s?.agent?.postEditCheck),
     preToolHook,
     postToolHook,
+    dataDir: opts.dataDir || ctx?.dataDir || dataDir || null,
   });
 
   // Tier 0: Role Routing
@@ -943,6 +966,14 @@ async function runTurn(opts = {}) {
     webConsultAvailable: !useTiers && typeof askWebFnForRole === "function",
   });
 
+  if (handoff && !override.force && (handoff.worker === "local" || handoff.worker === "cloud")) {
+    const canLocal = allowLocal && typeof callLocal === "function";
+    const canCloud = typeof callModel === "function";
+    if (handoff.worker === "local" ? canLocal : canCloud) {
+      roleDecision.role = handoff.worker === "local" ? "local" : "coder";
+      roleDecision.reason = handoff.reason;
+    }
+  }
   let activeTier = roleDecision.role === "cloud" ? "cloud" : "local";
   let fallbackFrom;
   let workerCall = null; // the caller the turn actually used (handed to a Frontier rescue pass)
@@ -1000,6 +1031,7 @@ async function runTurn(opts = {}) {
       extraTools: extraToolDefs,
       homeDir,
       weakModel,
+      requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
     });
   } catch (err) {
     if (activeTier === "cloud" && allowLocal && typeof callLocal === "function") {
@@ -1038,6 +1070,7 @@ async function runTurn(opts = {}) {
         toolAllowlist: localTools,
         homeDir,
         weakModel,
+        requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
       });
       if (partialResults.length) {
         tier1 = { ...tier1, toolResults: [...partialResults, ...(tier1.toolResults || [])], toolHistory: [...partialHistory, ...(tier1.toolHistory || [])] };
@@ -1088,6 +1121,7 @@ async function runTurn(opts = {}) {
       extraTools: extraToolDefs,
       homeDir,
       weakModel,
+      requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
     });
   }
   } else {
@@ -1122,6 +1156,7 @@ async function runTurn(opts = {}) {
         toolAllowlist: localLean ? localTools : null,
         homeDir,
         weakModel,
+        requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
       });
     const emptyResult = (r) =>
       !r || r.ok === false || Boolean(r.error) || (!String(r.text || "").trim() && !(Array.isArray(r.toolResults) && r.toolResults.length > 0));
@@ -1197,7 +1232,7 @@ async function runTurn(opts = {}) {
     const cloudReady = Boolean(cloudCandidateEntry || ((coderEntry || chatEntry) && !isLocalEntry(coderEntry || chatEntry)));
     const localReady = Boolean(localLoopCall || (localEntry && isLocalEntry(localEntry)));
     const cloudHealthy = !cloudHealth.isOpen();
-    const decision = pickWorker({
+    const decision = applyWorker(pickWorker({
       strategy,
       intent: route.intent,
       uncertain: Boolean(route.uncertain),
@@ -1209,7 +1244,7 @@ async function runTurn(opts = {}) {
       cloudReady,
       localReady,
       cloudHealthy,
-    });
+    }), handoff);
     if (decision.reason === "cloud-unavailable-circuit-open") {
       emit({ stage: "Cloud unavailable, using Local", note: "Cloud circuit breaker open — using Local" });
     }
@@ -1217,6 +1252,7 @@ async function runTurn(opts = {}) {
       ? (coderEntry && !isLocalEntry(coderEntry) ? coderEntry : chatEntry && !isLocalEntry(chatEntry) ? chatEntry : cloudCandidateEntry || entries?.[0])
       : (localEntry || chatEntry || entries?.[0]);
     const pickedLocal = decision.worker === "local";
+    turnModel = wantedEntry?.model || modelLabel;
     const primaryFn = pickedLocal
       ? (localLoopCall || coderCall || chatCall)
       : (coderEntry && !isLocalEntry(coderEntry)
@@ -1361,6 +1397,7 @@ async function runTurn(opts = {}) {
             extraTools: extraToolDefs,
             homeDir,
             weakModel,
+            requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
           });
         } catch (err) {
           if (err?.aborted || signal?.aborted || err?.name === "AbortError") throw err;
@@ -1572,6 +1609,7 @@ async function runTurn(opts = {}) {
       extraTools: extraToolDefs,
       homeDir,
       weakModel,
+      requiresNamedSource: Boolean(handoff && handoff.needsNamedSource),
     });
     if (rescueTurn.aborted) {
       return finishTurn({

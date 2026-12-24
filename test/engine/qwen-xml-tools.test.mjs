@@ -53,6 +53,66 @@ describe("Qwen XML tool calls", () => {
     expect(ex.text).not.toContain("<parameter");
   });
 
+  it("parses the invoke/parameter-name dialect (Qwen Code port)", () => {
+    const raw = `Reading now.
+<invoke name="read_file">
+<parameter name="path">src/app.jsx</parameter>
+<parameter name="limit">25</parameter>
+</invoke>`;
+    const ex = extractToolCallsFromText(raw, new Set(["read_file"]));
+    expect(ex.toolCalls).toHaveLength(1);
+    expect(ex.toolCalls[0].name).toBe("read_file");
+    expect(ex.toolCalls[0].args).toEqual({ path: "src/app.jsx", limit: "25" });
+    expect(ex.text).toBe("Reading now.");
+  });
+
+  it("keeps indentation inside values (strips only one delimiting newline)", () => {
+    const raw = `<tool_call><function=edit_file><parameter=path>a.js</parameter><parameter=old_string>\n    if (x) {\n        y();\n    }\n</parameter></function></tool_call>`;
+    const ex = extractToolCallsFromText(raw, new Set(["edit_file"]));
+    expect(ex.toolCalls).toHaveLength(1);
+    expect(ex.toolCalls[0].args.old_string).toBe("    if (x) {\n        y();\n    }");
+  });
+
+  it("does not dispatch XML calls inside a fenced code block, example, or comment", () => {
+    const fence = "Here is the format:\n\n```xml\n<function=read_file>\n<parameter=path>a.js</parameter>\n</function>\n```";
+    const ex1 = extractToolCallsFromText(fence, new Set(["read_file"]));
+    expect(ex1.toolCalls).toHaveLength(0);
+    expect(ex1.text).toContain("<function=read_file>");
+
+    const example = "Example:\n<example>\n<function=read_file><parameter=path>a.js</parameter></function>\n</example>";
+    const ex2 = extractToolCallsFromText(example, new Set(["read_file"]));
+    expect(ex2.toolCalls).toHaveLength(0);
+    expect(ex2.text).toContain("<example>");
+
+    const comment = "<!-- <function=read_file><parameter=path>a.js</parameter></function> -->";
+    const ex3 = extractToolCallsFromText(comment, new Set(["read_file"]));
+    expect(ex3.toolCalls).toHaveLength(0);
+  });
+
+  it("rejects a block with a duplicate parameter name", () => {
+    const raw = `<tool_call><function=read_file><parameter=path>a.js</parameter><parameter=path>b.js</parameter></function></tool_call>`;
+    const ex = extractToolCallsFromText(raw, new Set(["read_file"]));
+    expect(ex.toolCalls).toHaveLength(0);
+  });
+
+  it("stream filter streams <example> as text and does not dispatch XML in a fence", () => {
+    const f = new ToolCallStreamFilter({ validNames: new Set(["read_file"]) });
+    let shown = "";
+    for (const c of ["Docs:\n<example>\n<function=read_file><parameter=path>a.js</parameter></function>\n</exa", "mple>\nEnd"]) shown += f.feed(c);
+    shown += f.flush();
+    expect(f.calls).toHaveLength(0);
+    expect(shown).toContain("<example>");
+    expect(shown).toContain("End");
+
+    const g = new ToolCallStreamFilter({ validNames: new Set(["read_file"]) });
+    let shown2 = "";
+    for (const c of ["```xml\n<function=read_file><parameter=path>a.js</parameter></function>\n```\n"])
+      shown2 += g.feed(c);
+    shown2 += g.flush();
+    expect(g.calls).toHaveLength(0);
+    expect(shown2).toContain("<function=read_file>");
+  });
+
   it("stream filter hides split Qwen XML and collects the call", () => {
     const f = new ToolCallStreamFilter({ validNames: new Set(["read_file"]) });
     const chunks = [

@@ -18,6 +18,7 @@ const {
 } = require("./context.cjs");
 const { isContextLengthError } = require("../compaction.cjs");
 const { normalizeToolHistory } = require("./history.cjs");
+const { hasNamedIslamicSource, ISLAMIC_BLOCK, ISLAMIC_SOURCE_RULE } = require("./handoff.cjs");
 const { stripSpecialTokens, extractToolCallsFromText } = require("./parse.cjs");
 const { checkAntiFabrication, checkPostToolTruth } = require("../breakers.cjs");
 const { loadLearnings, capture: captureLearning, lessonForGuard } = require("../learnings.cjs");
@@ -305,6 +306,7 @@ async function runCoreLoop({
   systemPromptExtra = "",
   weakModel = false,
   modelLabel = "",
+  requiresNamedSource = false,
   homeDir,
 }) {
   const emit = typeof onEvent === "function" ? onEvent : () => {};
@@ -334,6 +336,9 @@ async function runCoreLoop({
   }
   if (weakModel) {
     extraPrompt += "\n\n# Small-model mode\nYou are a compact model. Verify every factual claim with a real tool result before stating it. Break multi-step work into <=3-step chunks via task_plan. Prefer running a command to confirm an outcome over assuming it. If unsure, read or search first — never guess.";
+  }
+  if (requiresNamedSource) {
+    extraPrompt += "\nn# Islamic ruling rule\n" + ISLAMIC_SOURCE_RULE;
   }
   const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, skillsCatalogCap, profileBlock, extraPrompt, tierLabel: "local", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
   // Cloud models never receive personal profile/memory/persona blocks — local models only.
@@ -406,6 +411,29 @@ async function runCoreLoop({
   // Bounded grounding guard: at most ONE truth-correction nudge per turn, so it can
   // never become a correction loop. When it fires, the model must actually run the tool.
   let groundingSteerUsed = false;
+  // Islamic source gate: hold the answer until it names a source.
+  let sourceHeldText = "";
+  let sourceNamed = !requiresNamedSource;
+  const emitPlainDelta = (delta) => {
+    if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") emit({ token: "\n\n", textDelta: "\n\n" });
+    streamedThisStep = true;
+    turnEmittedText = true;
+    lastTurnChar = String(delta).slice(-1);
+    emit({ token: delta, textDelta: delta });
+  };
+  const emitDelta = (delta) => {
+    if (!delta) return;
+    if (!sourceNamed) {
+      sourceHeldText += delta;
+      if (!hasNamedIslamicSource(sourceHeldText)) return;
+      sourceNamed = true;
+      const held = sourceHeldText;
+      sourceHeldText = "";
+      emitPlainDelta(held);
+      return;
+    }
+    emitPlainDelta(delta);
+  };
   const callMessages = (force = false) => compactMessagesForBudget(messages, {
     contextTokens: force ? Math.max(1, Math.floor(effectiveContextTokens * 0.75)) : effectiveContextTokens,
     maxTokens,
@@ -490,16 +518,7 @@ async function runCoreLoop({
     await maybeSummarizeOlder();
     const callStartedAt = Date.now();
     let reply;
-    const onTextDelta = (delta) => {
-      if (!delta) return;
-      if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
-        emit({ token: "\n\n", textDelta: "\n\n" });
-      }
-      streamedThisStep = true;
-      turnEmittedText = true;
-      lastTurnChar = String(delta).slice(-1);
-      emit({ token: delta, textDelta: delta });
-    };
+    const onTextDelta = emitDelta;
     const callOnce = (force = false) => callModel({
       messages: callMessages(force),
       systemPrompt,
@@ -599,9 +618,16 @@ async function runCoreLoop({
       const notice = "Response cut off at the output token limit (finish_reason=length); no further safe continuation was available.";
       lastError = notice;
       const visible = `[${notice}]`;
-      finalText = text.trim() ? `${text}\n\n${visible}` : visible;
-      if (streamedThisStep) emit({ token: `\n\n${visible}`, textDelta: `\n\n${visible}` });
-      else emit({ token: finalText, textDelta: finalText });
+      if (!sourceNamed && !hasNamedIslamicSource(text)) {
+        finalText = ISLAMIC_BLOCK;
+        emit({ token: ISLAMIC_BLOCK, textDelta: ISLAMIC_BLOCK });
+        streamedThisStep = true;
+        turnEmittedText = true;
+      } else {
+        finalText = text.trim() ? text + "\n\n" + visible : visible;
+        if (streamedThisStep) emit({ token: "\n\n" + visible, textDelta: "\n\n" + visible });
+        else emit({ token: finalText, textDelta: finalText });
+      }
       emit({ stage: "Truncated", note: notice });
       emit({ error: notice });
       truncated = true;
@@ -664,6 +690,15 @@ async function runCoreLoop({
         emit({ stage: "Verify", note: `Auto-nudge: ${nudge.reason}` });
         finished = false;
         continue;
+      }
+      if (!sourceNamed && !hasNamedIslamicSource(text)) {
+        // No named source: replace the answer and do not stream it.
+        finalText = ISLAMIC_BLOCK;
+        if (turnEmittedText && lastTurnChar !== "\n") emit({ token: "\n\n", textDelta: "\n\n" });
+        emit({ token: ISLAMIC_BLOCK, textDelta: ISLAMIC_BLOCK });
+        turnEmittedText = true;
+        lastTurnChar = ISLAMIC_BLOCK.slice(-1);
+        break;
       }
       if (!streamedThisStep && text.trim()) {
         if (turnEmittedText && lastTurnChar !== "\n") {
@@ -781,16 +816,7 @@ async function runCoreLoop({
         maxTokens,
         reasoningEffort,
         onEvent: emit,
-        onTextDelta: (delta) => {
-          if (!delta) return;
-          if (turnEmittedText && !streamedThisStep && lastTurnChar !== "\n") {
-            emit({ token: "\n\n", textDelta: "\n\n" });
-          }
-          streamedThisStep = true;
-          turnEmittedText = true;
-          lastTurnChar = String(delta).slice(-1);
-          emit({ token: delta, textDelta: delta });
-        },
+        onTextDelta: emitDelta,
       });
       logModelCall(eventLog, summaryReply, { maxTokens, durationMs: Date.now() - callStartedAt });
     } catch (err) {
@@ -806,7 +832,7 @@ async function runCoreLoop({
     const summaryText = summaryReply && !summaryReply.error ? String(summaryReply.text || "").trim() : "";
     let shown;
     if (summaryText) {
-      shown = summaryText;
+      shown = requiresNamedSource && !hasNamedIslamicSource(summaryText) ? ISLAMIC_BLOCK : summaryText;
       if (!streamedThisStep) {
         if (turnEmittedText && lastTurnChar !== "\n") {
           emit({ token: "\n\n", textDelta: "\n\n" });

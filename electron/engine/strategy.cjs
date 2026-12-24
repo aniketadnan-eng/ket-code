@@ -22,6 +22,7 @@ const LOCAL_TOOL_NAMES = Object.freeze([
   "task_plan",
   "load_skill",
   "web_search",
+  "routine",
 ]);
 
 // Local workers get the same skill catalog as cloud workers: every installed skill's

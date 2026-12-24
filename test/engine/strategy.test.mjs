@@ -23,8 +23,9 @@ describe("strategy.cjs", () => {
     expect(normalizeStrategy("", "auto")).toBe("auto");
   });
 
-  it("exposes default 10 lean local tools and caps", () => {
-    expect(LOCAL_TOOL_NAMES).toHaveLength(10);
+  it("exposes default 11 lean local tools and caps", () => {
+    expect(LOCAL_TOOL_NAMES).toHaveLength(11);
+    expect(LOCAL_TOOL_NAMES).toContain("routine");
     expect(LOCAL_SKILLS_CATALOG_CHARS).toBe(8000);
     expect(LOCAL_SKILLS_MAX_COUNT).toBe(40);
     expect(resolveLocalToolNames({})).toEqual([...LOCAL_TOOL_NAMES]);

@@ -9,7 +9,7 @@
  */
 
 const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "grep", "glob", "search_files", "list_files", "task_plan", "plan_task", "load_skill", "search_chats", "memory_read", "web_consult", "news_fetch", "web_search", "spawn_subagents", "spawn_subagent"]);
-const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write", "memory_forget", "skill_save"]);
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "memory_profile", "memory_write", "memory_forget", "skill_save", "routine"]);
 
 const DESTRUCTIVE_CMD_PATTERNS = [
   /\brm\s+(-[rf]+\s+|\/|-recurse|-force)/i,
@@ -53,13 +53,14 @@ function isDestructiveAction(toolName, args = {}) {
 function evaluatePolicy({ toolName, args = {}, mode = "ask", alwaysAllowed = [], fullAccess = false }) {
   const allowedSet = alwaysAllowed instanceof Set ? alwaysAllowed : new Set(alwaysAllowed || []);
   const destructive = isDestructiveAction(toolName, args);
+  const routineList = toolName === "routine" && String(args && args.action || "").trim().toLowerCase() === "list";
 
   // Plan mode: read-only only (viewing the shared profile is read-only)
   if (toolName === "memory_profile" && ["view", "list"].includes(String(args?.action || "").toLowerCase())) {
     return { decision: "allow", destructive: false };
   }
   if (mode === "plan") {
-    if (READ_ONLY_TOOLS.has(toolName)) {
+    if (READ_ONLY_TOOLS.has(toolName) || routineList) {
       return { decision: "allow", destructive: false };
     }
     return { decision: "deny", destructive, reason: "Plan mode only allows read-only tools" };
@@ -77,7 +78,7 @@ function evaluatePolicy({ toolName, args = {}, mode = "ask", alwaysAllowed = [],
     };
   }
 
-  if (READ_ONLY_TOOLS.has(toolName)) {
+  if (READ_ONLY_TOOLS.has(toolName) || routineList) {
     return { decision: "allow", destructive: false };
   }
 

@@ -340,6 +340,25 @@ const ENGINE_TOOL_DEFS = [
     },
   },
   {
+    name: "routine",
+    description: "Ket Routine: add, change, or list tasks. add needs title and date. change needs match (id or title). list takes an optional date. If a start date is missing the tool does not save and asks. Never guess a date.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["add", "change", "list"], description: "add | change | list" },
+        title: { type: "string", description: "Task title for add, or the new title when changing" },
+        date: { type: "string", description: "Start date. YYYY-MM-DD, a weekday, today, or tomorrow. Required for add and for a new start." },
+        match: { type: "string", description: "Existing task id or title to change" },
+        id: { type: "string", description: "Existing task id to change" },
+        new_title: { type: "string", description: "Replacement title when a course or task is starting" },
+        ended: { type: "boolean", description: "True when the matched task has ended" },
+        time: { type: "string", description: "Clock time, for example 09:40" },
+        category: { type: "string", enum: ["class", "study", "workout", "review", "exam", "break", "other"], description: "class | study | workout | review | exam | break | other" },
+      },
+      required: ["action"],
+    },
+  },
+  {
     name: "summarize_context",
     description: "Ask Local Qwen to summarize a block of text or context. Use when context gets too long. Returns a concise summary.",
     inputSchema: {
@@ -359,4 +378,6 @@ function toolDefsForDepth(depth = 0, extraTools = []) {
   return [...base, ...extra].slice(0, 64);
 }
 
-module.exports = { ENGINE_TOOL_DEFS, toolDefsForDepth, CHILD_EXCLUDED_TOOLS };
+const { guardRoutineArgs, executeRoutineTool, prepareToolCall } = require("./routine-tool.cjs");
+
+module.exports = { ENGINE_TOOL_DEFS, toolDefsForDepth, CHILD_EXCLUDED_TOOLS, guardRoutineArgs, executeRoutineTool, prepareToolCall };

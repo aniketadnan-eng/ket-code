@@ -9,6 +9,7 @@ const { runShell } = require("./shell.cjs");
 const { executeGlob, makeGlobMatcher, lineDelta } = require("./fs-tools.cjs");
 const { replace: fuzzyReplace } = require("./edit-replacers.cjs");
 const { runPostEditCheck } = require("./post-edit-check.cjs");
+const { guardRoutineArgs, executeRoutineTool } = require("./routine-tool.cjs");
 
 const TEXT_EXT = new Set([
   ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc", ".md", ".txt", ".css",
@@ -501,6 +502,7 @@ function createToolGateway({
   // Task D: syntax check defaults on; tsc --noEmit defaults off (opt-in via agent.postEditCheck).
   postEditSyntaxCheck = true,
   postEditTsc = false,
+  dataDir = null,
 }) {
   let checkpointId = null;
   let checkpointCalled = false;
@@ -556,6 +558,22 @@ function createToolGateway({
       rawArgs = aliasArgs;
     }
     if (toolName === "spawn_subagent") toolName = "spawn_subagents";
+    // Routine date gate runs before schema, policy, and the store. A missing date asks. It does not save.
+    if (toolName === "routine" || toolName === "routine_add" || toolName === "routine_change" || toolName === "routine_list") {
+      let raw = rawArgs && typeof rawArgs === "object" ? { ...rawArgs } : {};
+      if (typeof rawArgs === "string") {
+        try { const j = JSON.parse(rawArgs); if (j && typeof j === "object") raw = { ...j }; } catch { /* keep empty */ }
+      }
+      if (toolName === "routine_add") raw.action = "add";
+      if (toolName === "routine_change") raw.action = "change";
+      if (toolName === "routine_list") raw.action = "list";
+      toolName = "routine";
+      const guarded = guardRoutineArgs(raw);
+      if (!guarded.ok) {
+        return { ok: false, needsDate: Boolean(guarded.needsDate), ask: guarded.ask || null, error: guarded.ask || guarded.error || "Routine call refused" };
+      }
+      rawArgs = guarded.args;
+    }
 
     // 1. Parse & coerce
     const parsed = parseToolArgs(rawArgs, TOOL_SCHEMAS[toolName]);
@@ -732,10 +750,12 @@ function createToolGateway({
       result = await require("../ddg-search.cjs").searchDuckDuckGo(args.query, {
         limit: args.limit,
       });
+    } else if (toolName === "routine") {
+      result = await executeRoutineTool(args, { dataDir: execOpts?.dataDir || dataDir || null });
     } else {
       const available = [
         "read_file", "edit_file", "write_file", "list_dir", "study_repo", "grep", "glob", "run_command",
-        "task_plan", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
+        "task_plan", "routine", "memory_profile", "memory_write", "memory_read", "search_chats", "load_skill",
         "web_consult", "news_fetch", "web_search", "plan_task", "computer_use", "spawn_subagents", "pc_maintenance", "clean_laptop", "summarize_context",
         ...Object.keys(customHandlers || {}),
       ];

@@ -309,6 +309,65 @@ describe("V11 regression guards", () => {
   });
 });
 
+describe("V12 security fixes", () => {
+  it("openTarget uses execFile not exec (no shell injection)", async () => {
+    const calls = [];
+    const fakeExecFile = (cmd, args, opts) => { calls.push({ cmd, args, opts }); };
+    const { openTarget } = req("../electron/tools.cjs");
+    // On Windows it should use "start" via execFile
+    await openTarget("https://example.com", { platform: "win32", shellOpenExternal: null, execFileImpl: fakeExecFile });
+    expect(calls.length).toBe(1);
+    expect(calls[0].cmd).toBe("start");
+    // URL must be quoted to avoid cmd metachar injection
+    expect(calls[0].args.join(" ")).toContain('"https://example.com"');
+  });
+
+  it("resolveInProject rejects null/undefined", () => {
+    const dir = tmp();
+    expect(() => resolveInProject(dir, null)).toThrow(/path must be a string/);
+    expect(() => resolveInProject(dir, undefined)).toThrow(/path must be a string/);
+  });
+
+  it("resolveInProject allows cross-folder paths when explicitly absolute", () => {
+    const dir = tmp();
+    const outside = path.join(tmp(), "elsewhere.txt");
+    // Absolute path to another folder is allowed (intentional design)
+    expect(resolveInProject(dir, outside)).toBe(path.normalize(outside));
+  });
+
+  it("resolveInProject still blocks traversal from relative paths", () => {
+    const dir = tmp();
+    expect(() => resolveInProject(dir, "../../etc/passwd")).toThrow(/escapes the project folder/);
+    expect(() => resolveInProject(dir, "subdir/../../outside.txt")).toThrow(/escapes the project folder/);
+  });
+
+  it("stripToolXml handles unclosed tags and multiple calls", () => {
+    const input = `Some text <tool>{"name":"x"}</tool> more <function_calls><invoke name="y">z</invoke></function_calls> end`;
+    expect(stripToolXml(input)).toBe("Some text  more  end");
+    // Unclosed tool tag should not crash
+    expect(stripToolXml("<tool>unclosed")).toBe("");
+    // Multiple function_calls blocks
+    const multi = `<function_calls><a/></function_calls> middle <function_calls><b/></function_calls>`;
+    expect(stripToolXml(multi)).toBe(" middle ");
+  });
+
+  it("openTarget path mode quotes Windows paths", async () => {
+    const calls = [];
+    const fakeExecFile = (cmd, args) => { calls.push({ cmd, args }); };
+    const fs2 = req("../electron/tools.cjs").__fs || require("fs");
+    // Mock existsSync to return true for our test path
+    const origExists = fs2.existsSync;
+    fs2.existsSync = () => true;
+    try {
+      const { openTarget } = req("../electron/tools.cjs");
+      await openTarget("C:\\Users\\Test\\file.txt", { platform: "win32", shellOpenExternal: null, execFileImpl: fakeExecFile });
+      expect(calls[0].args.join(" ")).toContain('"C:\\Users\\Test\\file.txt"');
+    } finally {
+      fs2.existsSync = origExists;
+    }
+  });
+});
+
 describe("V11 audit fixes: real tool-message shapes", () => {
   const { summarizeTorso } = req("compaction.cjs");
   const head = { role: "user", text: "fix the build please in the project root now" };
