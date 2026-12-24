@@ -8,6 +8,9 @@ import { renderMarkdown, attachCopyButtons } from "./markdown.js";
 import voice from "./voice.js";
 import { ModelDialog } from "./models.jsx";
 import { RoutineDash } from "./routine.jsx";
+import { CoachDash } from "./coach.jsx";
+import { ChessPane } from "./chess.jsx";
+import { StudyDash, AhaBoard } from "./study.jsx";
 import { SettingsPanel } from "./settings.jsx";
 import { TaskList } from "./TaskList.jsx";
 import * as TL from "./tasklist.mjs";
@@ -33,7 +36,7 @@ const MODES = [
     ["Fix a bug", "Find and repair it"],
     ["Build a feature", "Describe it, I'll plan it"],
     ["Explain code", "Paste code and ask anything"]]],
-  ["Ket Study", "✎", "What are we studying?", [
+  ["Ket Study", "✎", "Coach writes MCQs from your data; Chess gives puzzles at your Elo — both are tabs here.", [
     ["Explain a topic", "Step by step"],
     ["Quiz me", "From your notes"],
     ["Check a proof", "Logic, discrete maths"]]],
@@ -46,6 +49,10 @@ const MODES = [
     ["Exam plan", "I have a final coming up"],
     ["Weekly review", "How did the week go?"]]],
 ];
+// Which modes have a non-chat panel, and what the toggle calls it.
+const SYSTEM_VIEW = { 1: "Study", 3: "System" };
+// Inside Ket Study: the dashboard, the question trainer, the board, and the Aha board.
+const STUDY_VIEWS = [["dash", "Dashboard"], ["coach", "Coach"], ["chess", "Chess"], ["board", "Aha board"]];
 const PERMS = [["plan", "Plan"], ["ask", "Ask"], ["auto", "Auto"]];
 const ROUTES = [
   ["auto", "Auto", "Auto — smart routing: Ket decides when a free web AI takes the heavy work"],
@@ -61,9 +68,10 @@ export function App() {
   const [attachFiles, setAttachFiles] = useState([]);   // V5.14.5: pasted/attached files → uploaded to the web AI
   const [models, setModels] = useState([]);          // keystore entries (no key material)
   const [modelPick, setModelPick] = useState("auto");
-  const [sessionLists, setSessionLists] = useState([[], [], [], []]);
+  const [sessionLists, setSessionLists] = useState(() => MODES.map(() => []));
   const [cur, setCur] = useState(null);              // {id,title,msgs,mode}
   const [chatTab, setChatTab] = useState(false);
+  const [studyView, setStudyView] = useState("dash"); // Ket Study: dash | coach | chess | board
   const [box, setBox] = useState("");
   const [showOpts, setShowOpts] = useState(false);   // extra composer controls stay folded away
   const [status, setStatus] = useState("Ready");
@@ -250,12 +258,14 @@ export function App() {
   }, [models, modelPick]);
 
   const routine = mode === 3;
-  const showSystem = routine && !cur && !chatTab;
+  const systemLabel = SYSTEM_VIEW[mode] || "System";
+  const hasSystem = Boolean(SYSTEM_VIEW[mode]);
+  const showSystem = hasSystem && !cur && !chatTab;
 
   function syncStatusFor(id, text = "") {
     setStatus(streamsRef.current[id] ? "Thinking…" : (text || "Ready"));
   }
-  function switchMode(i) { setMode(i); setCur(null); setChatTab(false); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); refreshSessions(i); }
+  function switchMode(i) { setMode(i); setCur(null); setStudyView("dash"); setChatTab(false); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); refreshSessions(i); }
   function newSession() { setCur(null); setChatTab(true); setShowSettings(false); setAllowCloudImages(false); setStatus("Ready"); boxRef.current?.focus(); }
   async function openSession(id) {
     const live = liveRef.current.get(id);
@@ -835,8 +845,8 @@ export function App() {
                 {projectDir ? `📁 ${projectDir.split(/[\\/]/).pop()}` : "📁 Pick project"}
               </button>
             )}
-            <div className="seg" id="seg" style={{ display: routine ? "flex" : "none" }}>
-              <button className={!showSystem ? "" : "on"} onClick={() => setChatTab(false)}>System</button>
+            <div className="seg" id="seg" style={{ display: hasSystem ? "flex" : "none" }}>
+              <button className={!showSystem ? "" : "on"} onClick={() => setChatTab(false)}>{systemLabel}</button>
               <button className={showSystem ? "" : "on"} onClick={() => setChatTab(true)}>Chat</button>
             </div>
           </header>
@@ -865,7 +875,20 @@ export function App() {
               </div>
 
               <div className={`view${showSystem ? " on" : ""}`} id="v-system">
-                <RoutineDash onToast={pushToast} />
+                {mode === 3 ? <RoutineDash onToast={pushToast} /> : null}
+                {mode === 1 ? (
+                  <>
+                    <div className="tabs study-tabs" role="tablist" id="studyTabs">
+                      {STUDY_VIEWS.map(([key, label]) => (
+                        <button key={key} className={`tab${studyView === key ? " on" : ""}`} onClick={() => setStudyView(key)}>{label}</button>
+                      ))}
+                    </div>
+                    {studyView === "dash" ? <StudyDash onToast={pushToast} onAsk={(t) => { setChatTab(true); send(t); }} onBoard={() => setStudyView("board")} /> : null}
+                    {studyView === "coach" ? <CoachDash onToast={pushToast} /> : null}
+                    {studyView === "chess" ? <ChessPane onToast={pushToast} /> : null}
+                    {studyView === "board" ? <AhaBoard onToast={pushToast} permMode={permMode} routeMode={routeMode} /> : null}
+                  </>
+                ) : null}
               </div>
 
               <div className="composer-wrap" id="composerWrap" style={{ display: showSystem ? "none" : "flex" }}

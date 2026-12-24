@@ -108,6 +108,30 @@ contextBridge.exposeInMainWorld("ketcode", {
     },
   },
   // V5.14.3 Phase 2: KeT Study dashboard (focus sessions, materials, flashcards, progress)
+  // V5.16: the coach (questions/Elo/personality) and the chess board. Rules and ratings are
+  // computed in main; the renderer only draws and asks.
+  coach: {
+    snapshot: () => ipcRenderer.invoke("coach:snapshot"),
+    plan: () => ipcRenderer.invoke("coach:plan"),
+    packet: (input) => ipcRenderer.invoke("coach:packet", input),
+    answer: (payload) => ipcRenderer.invoke("coach:answer", payload),
+    explain: (itemId) => ipcRenderer.invoke("coach:explain", itemId),
+    solve: (itemId) => ipcRenderer.invoke("coach:solve", itemId),
+    scriptGet: () => ipcRenderer.invoke("coach:scriptGet"),
+    scriptSet: (text) => ipcRenderer.invoke("coach:scriptSet", text),
+    dismissNote: (text) => ipcRenderer.invoke("coach:dismissNote", text),
+    chessState: () => ipcRenderer.invoke("coach:chessState"),
+    chessNew: (opts) => ipcRenderer.invoke("coach:chessNew", opts),
+    chessMove: (uci) => ipcRenderer.invoke("coach:chessMove", uci),
+    chessUndo: () => ipcRenderer.invoke("coach:chessUndo"),
+    chessResign: () => ipcRenderer.invoke("coach:chessResign"),
+    puzzleNew: () => ipcRenderer.invoke("coach:puzzleNew"),
+    puzzleMove: (uci) => ipcRenderer.invoke("coach:puzzleMove", uci),
+    puzzleHint: () => ipcRenderer.invoke("coach:puzzleHint"),
+    narrate: () => ipcRenderer.invoke("coach:narrate"),
+    reset: () => ipcRenderer.invoke("coach:reset"),
+    onEvent: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("coach:event", h); return () => ipcRenderer.removeListener("coach:event", h); },
+  },
   study: {
     snapshot: () => ipcRenderer.invoke("study:snapshot"),
     configGet: () => ipcRenderer.invoke("study:configGet"),

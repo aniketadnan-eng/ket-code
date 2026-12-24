@@ -49,7 +49,7 @@ function readBridgeSurface() {
     "chat.onEvent": "chat", "approvals.onRequest": "approvals", "settings.onChange": "settings",
     "alerts.onChange": "alerts", "orchestrator.onEvent": "orchestrator", "power.onExecuted": "power",
     "voice.onModelProgress": "voice", "app.onNavigate": "nav", "app.onRoutineChanged": "routine",
-    "app.onGuardianEvent": "guardian", "smoke.onBegin": "smoke",
+    "app.onGuardianEvent": "guardian", "smoke.onBegin": "smoke", "coach.onEvent": "coach",
   };
   for (const line of src) {
     const mNs = /^  ([a-zA-Z]+): \{/.exec(line);
@@ -81,6 +81,7 @@ const { SessionStore } = electron("sessions.cjs");
 const { RoutineStore } = electron("routine.cjs");
 const { AlertStore } = electron("alerts.cjs");
 const { StudyStore } = electron("study.cjs");
+const { CoachStore } = electron("coach.cjs");
 const { Checkpoints } = electron("checkpoints.cjs");
 const { SafeState } = electron("safestate.cjs");
 const { UsageStore } = electron("usage.cjs");
@@ -94,12 +95,13 @@ const sessions = new SessionStore(dataDir);
 const routine = new RoutineStore(dataDir);
 const alerts = new AlertStore(dataDir, { settings });
 const study = new StudyStore(dataDir);
+const coach = new CoachStore(dataDir); // V5.16: questions, Elo, traits, the chess ladder
 const checkpoints = new Checkpoints(dataDir);
 const safe = new SafeState(dataDir, { keep: 5 });
 const usage = new UsageStore(dataDir);
 const memory = new Memory(dataDir);
 const webPool = new WebPool(dataDir, { createConsult: () => null });
-const stores = { dir: dataDir, settings, keystore, sessions, routine, alerts, study, checkpoints, safe, usage, memory, webPool, ketlog };
+const stores = { dir: dataDir, settings, keystore, sessions, routine, alerts, study, coach, checkpoints, safe, usage, memory, webPool, ketlog };
 
 const DEMO_LOCAL_NAME = "Local Qwen4 (PolyStrata)";
 const DEMO_PROXY_NAME = "Coder (local proxy)";
@@ -169,11 +171,122 @@ const turns = [];
 const currentTurn = { id: 0, label: "startup" };
 const portOf = (label) => providers.find((p) => p.label === label)?.srv?.address()?.port ?? 0;
 
+// The coach talks to the same endpoints with a different job: emit a JSON question packet,
+// or verify one question. Both have to come back as parseable JSON or the real validation
+// path rejects them — so the stubs follow the script instead of freewheeling.
+const FIX_TOPICS = {
+  algebra: [
+    ["Solve 3x - 7 = 2x + 5 for x.", ["x = 12", "x = 2", "x = -2", "x = 1"], 0, "Move the x terms left and the numbers right: x - 2x = 5 + 7, so x = 12. Dropping the sign on the 7 gives 2."],
+    ["Factorise x^2 - 9.", ["(x - 3)(x + 3)", "(x - 9)(x + 1)", "(x - 3)^2", "x(x - 9)"], 0, "Difference of two squares: a^2 - b^2 = (a - b)(a + b) with b = 3. There is no middle term to collect."],
+    ["Solve 2(x - 3) = 10 for x.", ["x = 8", "x = 2", "x = 6.5", "x = 7"], 0, "Divide both sides by 2 first: x - 3 = 5, so x = 8. Distributing then subtracting 6 is the slower route to the same place."],
+  ],
+  calculus: [
+    ["Differentiate f(x) = x^3 ln x.", ["3x^2 ln x + x^2", "3x^2 ln x", "x^3 / x", "3x^2 ln x + x^3"], 0, "Product rule on x^3 . ln x: the second term is x^3 * (1/x) = x^2. Dropping it is the common slip."],
+    ["Evaluate lim (x -> 0) sin x / x.", ["1", "0", "Infinity", "Does not exist"], 0, "The standard squeeze limit: sin x and x agree to first order at 0, so the ratio tends to 1."],
+  ],
+  logic: [
+    ["The contrapositive of \"if p then q\" is…", ["if not q then not p", "if not p then not q", "if q then p", "p and not q"], 0, "Contrapositive negates both sides AND swaps them; only it keeps the same truth value."],
+    ["A valid argument can have…", ["false premises and a true conclusion", "true premises and a false conclusion", "only true premises", "no conclusion"], 0, "Validity is about form: true premises guarantee a true conclusion. False premises are allowed."],
+  ],
+  probability: [
+    ["Two fair dice: probability the sum is 7?", ["1/6", "1/12", "1/36", "7/36"], 0, "Six ordered pairs make 7 out of 36, so 6/36 = 1/6."],
+    ["A bag has 3 red and 5 blue. Two drawn without replacement: P(both red)?", ["1/28", "9/64", "3/8", "3/56"], 0, "3/8 * 2/7 = 6/56 = 3/28 - the second draw loses both a red and a total. Squaring 3/8 assumes replacement."],
+  ],
+  physics: [
+    ["Car at 20 m/s brakes to rest in 5 s. Acceleration?", ["-4 m/s^2", "-0.25 m/s^2", "4 m/s^2", "-100 m/s^2"], 0, "a = (0 - 20)/5 = -4 m/s^2. Dividing the wrong way gives -0.25."],
+    ["KE of a 2 kg mass at 3 m/s?", ["9 J", "6 J", "18 J", "12 J"], 0, "KE = 1/2 m v^2 = 0.5 * 2 * 9 = 9 J. Forgetting the half gives 18."],
+  ],
+  grammar: [
+    ["Choose the correct sentence.", ["Neither of the answers is correct.", "Neither of the answers are correct.", "Neither of the answer is correct.", "Neither of the answers being correct."], 0, "\"Neither\" is singular, so it takes \"is\"; \"answers\" stays plural after \"of\"."],
+  ],
+  "chess-tactics": [
+    ["A knight attacking two pieces at once is a…", ["fork", "pin", "skewer", "discovered attack"], 0, "One knight, two targets, and the king cannot escape both - that is a fork."],
+    ["A piece cannot move without exposing a more valuable piece behind it. That is a…", ["pin", "fork", "skewer", "zugzwang"], 0, "A pin freezes the front piece because moving it loses what stands behind it. A skewer is the same idea aimed the other way round."],
+    ["Mate on the 8th rank because the king has no flight squares is a…", ["back-rank mate", "smothered mate", "scholar's mate", "fork"], 0, "Three own pawns box the king in, so any checking rook or queen is mate."],
+  ],
+  geometry: [
+    ["A triangle with sides 3, 4, 5 is…", ["right-angled", "acute", "obtuse", "equilateral"], 0, "3^2 + 4^2 = 5^2 satisfies Pythagoras exactly, so the angle opposite the 5 is 90 degrees."],
+    ["Circle radius 2: area?", ["4 pi", "2 pi", "pi r^2 with r = 4", "16 pi"], 0, "A = pi r^2 = pi * 2^2 = 4 pi. Squaring twice gives 16 pi."],
+  ],
+};
+
+function coachReply(body, asked, msgs) {
+  const sysOf = (m) => (typeof m.content === "string" ? m.content : (m.content || []).map?.((p) => p.text ?? "").join("") ?? "");
+  const sys = msgs.filter((m) => m.role === "system").map(sysOf).join("\n");
+
+  if (/chess coach talking to one player/i.test(sys)) {
+    const text = /SOLVED/i.test(asked)
+      ? "That worked because the move took a square away instead of just giving check. Next time, look at what the king cannot go to before you look at what you can attack."
+      : "You probably looked at the checking move first and stopped counting when it did not mate. Ask how many squares the king keeps, not how many pieces attack it.";
+    return { finishReason: "stop", textTokens: text.match(/\S+\s*/g) || [text], message: { role: "assistant", content: text } };
+  }
+  // "explain it a different way" — the local model's second attempt at the same answer.
+  if (/Explain it a second way/i.test(asked)) {
+    const stem = (asked.match(/is right for:([^\n]*)/) || [])[1] || "the question";
+    const text = `Look at ${String(stem).trim().slice(0, 60)} without the symbols for a second: the question is asking you to undo one operation. Do that operation in reverse, write what is left on each side, and the answer falls out. The wrong options are what you get when you undo it in the wrong order.`;
+    return { finishReason: "stop", textTokens: text.match(/\S+\s*/g) || [text], message: { role: "assistant", content: text } };
+  }
+  // "solve this and name the trap" — the cloud coder working a flagged question end to end.
+  if (/Solve this step by step, then name the trap/i.test(asked)) {
+    const opts = (asked.match(/Options:([^\n]*)/) || [])[1] || "";
+    const list = opts.split("|").map((x) => x.trim()).filter(Boolean);
+    const idx = Math.max(0, list.findIndex((x) => /^\d|^x\s*=|-/.test(x) && x.length > 1));
+    const text = [
+      "Read the question for the operation it wants, then do only that operation.",
+      `Isolate the unknown (or count the cases) on one side: nothing here needs a trick.`,
+      `Check the answer by substituting it back into the original — that is the step that catches the sign.`,
+      `The trap is the intermediate line everyone does in their head and gets wrong.`,
+      `Answer: ${idx}.`,
+    ].join("\n");
+    return { finishReason: "stop", textTokens: text.match(/\S+\s*/g) || [text], message: { role: "assistant", content: text } };
+  }
+  if (/Solve this multiple-choice question yourself/i.test(asked)) {
+    const block = asked.match(/Options:\s*([^\n]*)/)?.[1] || "";
+    const keys = block.split("|").map((t) => t.trim().toLowerCase());
+    const pick = (want) => keys.findIndex((k) => want.test(k));
+    let idx = keys.findIndex((k) => k.length > 1 && !/^(a|b|c|d)\.$/.test(k));
+    // answer the one that a careful solver would pick: prefer the mathematically correct form
+    const right = [/^-?\s*\d*\.?\d*\s*(x\s*=\s*-?\d+|1\/\d+|\d+\s*j)/, /(x\s*-\s*\d+)\(x\s*\+\s*\d+\)/, /is correct\.|neither of the answers is/, /^right-angled$/, /^4 pi$/, /ln x \+ x\^2/, /^if not q then not p$/, /^fork$/, /^pin$/, /^back-rank$/, /^zugzwang$/];
+    for (const re of right) { const n = keys.findIndex((k) => re.test(k)); if (n >= 0) { idx = n; break; } }
+    const text = JSON.stringify({
+      answer: Math.max(0, idx),
+      worked: `Taking it one step at a time: ${pick(/=/) >= 0 ? "isolate the unknown first, then undo the arithmetic." : "write the definition down before touching the options."} The trap is the step everyone does in their head - the sign, or the second factor. I would answer ${Math.max(0, idx)}.`,
+      confidence: 0.84,
+    });
+    return { finishReason: "stop", textTokens: [text], message: { role: "assistant", content: text } };
+  }
+  if (/LEARNER DATA \(authoritative/i.test(asked)) {
+    const want = Number(asked.match(/Return exactly (\d+) items/i)?.[1]) || 4;
+    const mastery = (asked.match(/Mastery:([^\n]*)/) || [])[1] || "";
+    const weak = [...mastery.matchAll(/([a-z][a-z-]+)\s+\d+%/g)].map((m) => m[1]);
+    const missed = [...asked.matchAll(/Missed[^\n]*"([^"]+)"/g)].map((m) => m[1].trim().toLowerCase());
+    const band = (asked.match(/difficulty band today: (\d+)-(\d+)/) || []).slice(1).map(Number);
+    const order = [...new Set([...weak, ...Object.keys(FIX_TOPICS)])];
+    const items = [];
+    for (let i = 0; i < order.length && items.length < want; i++) {
+      const bank = FIX_TOPICS[order[i]];
+      if (!bank) continue;
+      const [stem, options, answer, why] = bank[i % bank.length];
+      if (missed.includes(stem.trim().toLowerCase())) continue; // never re-serve a stem it just missed
+      const hard = items.length === 0 && (!band.length || band[1] >= 4);
+      items.push({ topic: order[i], stem, options, answer, why, difficulty: hard ? 5 : Math.min(5, Math.max(1, (band[0] || 1) + (i % 2))), ...(hard ? { needsCloud: true } : {}) });
+    }
+    const text = JSON.stringify({
+      items,
+      note: `${weak.length ? `Leading with ${weak.slice(0, 2).join(" and ")}` : "Calibration set"} - one escalation on the hardest item.`,
+    });
+    return { finishReason: "stop", textTokens: [text], message: { role: "assistant", content: text } };
+  }
+  return null;
+}
+
 function planReply(label, body) {
   const msgs = Array.isArray(body.messages) ? body.messages : [];
   const textOf = (m) => (typeof m.content === "string" ? m.content : (m.content || []).map?.((p) => p.text ?? "").join("") ?? "");
   const lastUser = [...msgs].reverse().find((m) => m.role === "user");
   const asked = String(textOf(lastUser || {}));
+  const coach = coachReply(body, asked, msgs);
+  if (coach) return coach;
   const toolNames = new Set((body.tools || []).map((t) => t.function?.name || t.name));
   const toolResults = msgs.filter((m) => m.role === "tool");
   const sampling = ["top_k", "chat_template_kwargs"].filter((k) => body[k] !== undefined);
@@ -457,6 +570,20 @@ async function seed() {
       "Nothing here is a recording: the tool loop reads and writes the demo repo at `/tmp/ket-preview-proj-*`, and checkpoints are real git commits you can undo from the diff card.",
     ].join("\n"), t: now - 4000 },
   ]);
+  mk(1, "Coach and Chess: start here", [
+    { r: "u", text: "where are the questions and the chess board?", t: now - 5000 },
+    { r: "b", text: [
+      "Both are tabs at the top of this panel — **Ket Study → Coach** and **Ket Study → Chess**. They are inside Study on purpose: one place for training, not three modes in the sidebar.",
+      "",
+      "**Coach** — press \u201cWrite my questions\u201d. The local model is handed your learner data block (mastery per topic, the exact options you picked wrong, your traits, your Elo) and returns a JSON packet that the validator either accepts or rejects item by item. Answer with the mouse or keys 1\u20134. The explanation only appears after you commit. Four options, one keyed answer, no “all of the above\u201d.",
+      "",
+      "**Chess** — puzzles are mined from real game trees and *proven* by the search before you ever see them, at your puzzle Elo. Rules, legality and mate detection are plain JavaScript: no tokens are spent on them, so a move is never “probably legal\u201d. Your local model only narrates the pattern afterwards. \u201cPlay a game\u201d sets the opponent from your Elo, including the mistakes that band actually makes.",
+      "",
+      "A missed puzzle becomes a question about that pattern (open Coach \u2014 it is in the queue), and a question you get wrong comes back sooner. The right column shows what the local knows about you; the script it follows is editable there.",
+      "",
+      "Watch `/harness.json` while you do it: the coach\u2019s calls are logged as turn \u201ccoach packet\u201d, with the local entry taking the llama.cpp sampling keys and the cloud Coder taking none \u2014 and being called only for the questions the writer flagged.",
+    ].join("\n"), t: now - 4000 },
+  ]);
   mk(0, "Fix the add() bug", [
     { r: "u", text: "add(2, 3) returns -1. fix it and run the test", t: now - 90000 },
     { r: "b", text: "Read `src/index.js`, changed `-` to `+`, ran `node src/index.test.js` → ok. The bug was the operator; nothing else in the file needed touching.", t: now - 88000, toolReceipt: "read_file src/index.js · edit_file src/index.js · run_command node src/index.test.js" },
@@ -659,6 +786,88 @@ H["app.pickFolder"] = () => ({ ok: false, canceled: true });
 H["app.setPermissionMode"] = (mode) => settings.set({ permissionMode: mode });
 H["smoke.report"] = () => ({ ok: true });
 
+// ---------------------------------------------------------------- V5.16 coach + chess
+// Mirrors the handlers in electron/main.cjs: rules, ratings and SRS are computed by coach.cjs
+// (JavaScript, no model), the stub endpoints only write question text and solve escalations.
+const coachSend = (payload) => publish("coach", payload);
+const coachCall = async (entry, payload) => {
+  if (!entry) throw new Error("no model entry for this role");
+  const cfg = (entry.id && keystore.secret(entry.id)) || entry;
+  if (!cfg || !cfg.url) throw new Error("model entry has no endpoint");
+  return electron("providers.cjs").complete({ ...cfg, ...payload }, { signal: payload.signal, timeoutMs: payload.timeoutMs ?? 90000 });
+};
+const coachEntries = () => require("../electron/coach-director.cjs").pickEntries({
+  keystore, settings, isLocalEntry: require("../electron/local-model.cjs").isLocalModelEntry,
+});
+H["coach.snapshot"] = () => coach.snapshot();
+H["coach.plan"] = () => require("../electron/coach-director.cjs").planToday(coach);
+H["coach.packet"] = async (input) => {
+  const { local, cloud } = coachEntries();
+  currentTurn.id = ++turnSeq; currentTurn.label = "coach packet";
+  try {
+    const r = await require("../electron/coach-director.cjs").makePacket({
+      coach, call: coachCall, local, cloud,
+      count: Math.max(2, Math.min(8, Number(input?.count) || 4)),
+      extra: String(input?.extra || "").slice(0, 400),
+      onEvent: coachSend,
+    });
+    coachSend({ type: "done", items: r.items.length, tier: r.tier, cloudCalls: r.cloudCalls, retired: r.retired });
+    return { ok: true, ...r };
+  } catch (e) {
+    coachSend({ type: "error", text: String(e.message || e) });
+    return { ok: false, error: String(e.message || e), items: coach.templatePacket(3) };
+  }
+};
+H["coach.answer"] = (payload) => coach.recordAnswer(payload || {});
+H["coach.dismissNote"] = (text) => coach.dismissNote(text);
+H["coach.scriptGet"] = () => coach.scriptGet();
+H["coach.scriptSet"] = (text) => coach.scriptSet(text);
+H["coach.reset"] = () => coach.reset();
+H["coach.chessState"] = () => ({ game: coach.chessView(), puzzle: coach.puzzleView(), profile: coach.profileChess() });
+H["coach.chessNew"] = (opts) => ({ game: coach.startGame(opts || {}), puzzle: coach.puzzleView(), profile: coach.profileChess() });
+H["coach.chessMove"] = (uci) => coach.chessMove({ uci });
+H["coach.chessUndo"] = () => coach.chessUndo();
+H["coach.chessResign"] = () => coach.chessResign();
+H["coach.puzzleNew"] = () => ({ game: coach.chessView(), puzzle: coach.puzzleNew(), profile: coach.profileChess() });
+H["coach.puzzleMove"] = (uci) => coach.puzzleMove({ uci });
+H["coach.puzzleHint"] = () => coach.puzzleHint();
+H["coach.narrate"] = async () => {
+  const view = coach.puzzleView();
+  if (!view) return { ok: false, error: "no puzzle on the board" };
+  const { local } = coachEntries();
+  const out = await require("../electron/coach-director.cjs").narrateChess({ coach, call: coachCall, local, puzzle: view, ok: Boolean(view.solved), hint: Boolean(view.progress && view.progress.hinted), onEvent: coachSend });
+  return { ok: true, ...out, motif: view.motif };
+};
+H["coach.explain"] = async (itemId) => {
+  const item = coach.snapshot().items.find((x) => x.id === itemId);
+  if (!item) return { ok: false, error: "unknown question" };
+  const { local } = coachEntries();
+  if (!local) return { ok: true, text: item.why, tier: "stored" };
+  try {
+    const res = await coachCall(local, {
+      messages: [{ role: "user", text: `Explain why "${item.options[item.answer]}" is right for: ${item.stem}\n\nOptions: ${item.options.join(" | ")}\n\nThe learner got it wrong. Explain it a second way, in two sentences, plainer than the first time. No markdown.` }],
+      system: "You explain one answer to one learner. Two sentences.", temperature: 0.7, maxTokens: 220, purpose: "coach-explain",
+    });
+    const text = String(res?.text || "").trim();
+    return text.length > 20 ? { ok: true, text, tier: "local" } : { ok: true, text: item.why, tier: "stored" };
+  } catch (e) { return { ok: false, error: String(e.message || e), text: item.why }; }
+};
+H["coach.solve"] = async (itemId) => {
+  const item = coach.snapshot().items.find((x) => x.id === itemId);
+  if (!item) return { ok: false, error: "unknown question" };
+  const { cloud, local } = coachEntries();
+  const entry = cloud || local;
+  if (!entry) return { ok: false, error: "no model configured" };
+  try {
+    const res = await coachCall(entry, {
+      messages: [{ role: "user", text: `Solve this step by step, then name the trap: ${item.stem}\nOptions: ${item.options.map((o, i) => `${i}. ${o}`).join(" | ")}` }],
+      system: "Show the working in 3-5 short lines. End with the option index.", temperature: 0.2, maxTokens: 700, purpose: "coach-solve",
+    });
+    const text = String(res?.text || "").trim();
+    return { ok: text.length > 10, text: text.slice(0, 1200), tier: entry === local ? "local" : "cloud" };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+};
+
 // orchestrator: reuse the real IPC wiring with a fake ipcMain + fake window
 function registerOrchestrator() {
   try {
@@ -769,7 +978,16 @@ async function main() {
       }, null, 2));
       return;
     }
-    if (u.pathname === "/" || u.pathname === "/index.html") { serveFile(res, path.join(ROOT, "dist", "ui.html")); return; }
+    if (u.pathname === "/" || u.pathname === "/index.html") {
+      // `npm run build:renderer` (and the test suite, which runs it) wipes dist/. Re-generate
+      // the shell on demand so a rebuild never leaves a running preview serving 404s.
+      if (!fs.existsSync(path.join(ROOT, "dist", "ui.html"))) {
+        console.log("[preview] dist/ui.html missing — regenerating the shell");
+        buildUiPage(readBridgeSurface());
+      }
+      serveFile(res, path.join(ROOT, "dist", "ui.html"));
+      return;
+    }
     const rel = path.join(ROOT, "dist", decodeURIComponent(u.pathname).replace(/^\/+/, ""));
     serveFile(res, rel);
   });

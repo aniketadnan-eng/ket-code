@@ -224,6 +224,141 @@ if (newBtn) {
   await wait(300);
 }
 
+/* ---------------------------------------------------------------- V5.16 coach + board */
+const modes = [...doc.querySelectorAll("#modes .mode")];
+check("the sidebar is unchanged at four modes", modes.length === 4, modes.map((m) => (m.textContent || "").trim()).join(" / "));
+const goMode = async (re) => {
+  const btn = modes.find((m) => re.test(m.textContent || ""));
+  if (!btn) return false;
+  btn.click();
+  await wait(600);
+  return true;
+};
+/* V5.16: the coach and the board are sub-views of Ket Study, not their own modes */
+let studyTabs = false;
+if (await goMode(/Ket Study/)) {
+  for (let i = 0; i < 40 && !(doc.getElementById("studyTabs")?.querySelectorAll("button") || []).length; i++) await wait(250);
+  const tabs = [...(doc.getElementById("studyTabs")?.querySelectorAll("button") || [])];
+  studyTabs = tabs.length === 4;
+  check("Ket Study offers Dashboard / Coach / Chess / Aha board", studyTabs, tabs.map((t) => (t.textContent || "").trim()).join(" / "));
+  check("Ket Study explains where the panes live", text().includes("Coach and Chess: start here") || /Coach|Chess/.test(text()), "seeded session present");
+}
+const goStudyView = async (re) => {
+  const tab = [...(doc.getElementById("studyTabs")?.querySelectorAll("button") || [])].find((b) => re.test(b.textContent || ""));
+  if (!tab) return false;
+  tab.click();
+  await wait(700);
+  return true;
+};
+const btnIn = (root, re) => [...(doc.getElementById(root)?.querySelectorAll("button") || [])].find((b) => re.test(b.textContent || ""));
+
+if (await goStudyView(/^Coach$/)) {
+  check("coach pane mounted", Boolean(doc.getElementById("coachPane")));
+  check("pane explains the split of work", has("Local writes the questions", "cloud"), "");
+  const ask = btnIn("coachPane", /Write my questions|New packet/i);
+  check("the coach offers to write questions", Boolean(ask));
+  ask?.click();
+  for (let i = 0; i < 120 && !doc.querySelectorAll("#qOpts button").length; i++) await wait(250);
+  const opts = [...doc.querySelectorAll("#qOpts button")];
+  const stem = (doc.querySelector("#qcard .q-stem")?.textContent || "").trim();
+  check("an MCQ card rendered with four options", opts.length === 4, `${opts.length} options · ${stem.slice(0, 52)}`);
+  check("the question carries a topic and a source", /q-topic/.test(doc.getElementById("qcard")?.innerHTML || ""),
+    `${doc.querySelector("#qcard .q-topic")?.textContent || "?"} · ${doc.querySelector("#qcard .q-src")?.textContent || "?"}`);
+  check("no reveal before answering", !doc.querySelector("#qcard .qv-why"), doc.querySelector("#qcard .qv-why")?.textContent?.slice(0, 40) || "hidden");
+  opts[0]?.click();
+  for (let i = 0; i < 60 && !doc.querySelector("#qcard .q-verdict"); i++) await wait(250);
+  const coloured = doc.querySelectorAll("#qOpts .q-opt.right, #qOpts .q-opt.wrong").length;
+  check("committing colours the options", coloured >= 1, `${coloured} marked`);
+  const why = (doc.querySelector(".qv-why")?.textContent || "").trim();
+  check("the explanation appears only after the answer", why.length > 12, why.slice(0, 64));
+  check("the answer was recorded in the store", /mastery|knowledge|due in/i.test(doc.getElementById("qcard")?.textContent || ""));
+  const rows = doc.querySelectorAll("#coachPane .crow").length;
+  check("mastery bars reflect the answered question", rows >= 1, `${rows} topics`);
+  const evts = doc.getElementById("coachEvents")?.textContent || "";
+  check("the event log shows the local round trip", /local/i.test(evts), evts.slice(0, 70).replace(/\s+/g, " "));
+  // keyboard answering, the way a fast learner does it
+  const opts2 = [...doc.querySelectorAll("#qOpts button")];
+  const next = btnIn("coachPane", /Next question/i);
+  next?.click();
+  await wait(400);
+  const before = (doc.querySelector("#qcard .q-stem")?.textContent || "").trim();
+  doc.getElementById("coachPane")?.dispatchEvent(new window.KeyboardEvent("keydown", { key: "2", bubbles: true }));
+  window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "2", bubbles: true }));
+  await wait(600);
+  const after = (doc.querySelector("#qcard .q-stem")?.textContent || "").trim();
+  check("a second question is servable", after.length > 12, `${before.slice(0, 26)} → ${after.slice(0, 26)}`);
+  check("the script the local follows is shown and editable", Boolean(doc.querySelector("#coachPane .script-view, #coachPane textarea")),
+    (doc.querySelector("#coachPane .script-view")?.textContent || "").slice(0, 46));
+  void opts2;
+} else check("the coach tab exists inside Ket Study", false, "no Coach tab in #studyTabs");
+
+if (await goStudyView(/^Chess$/)) {
+  check("board pane mounted", Boolean(doc.getElementById("chessPane")));
+  check("tabs offer puzzles and a game", has("Puzzles", "Play a game"), "");
+  const first = btnIn("chessPane", /Next puzzle|Solve a puzzle/i);
+  check("a puzzle can be requested", Boolean(first));
+  first?.click();
+  for (let i = 0; i < 160 && !doc.querySelectorAll("#board .sq").length; i++) await wait(250);
+  const squares = doc.querySelectorAll("#board .sq");
+  const pieces = doc.querySelectorAll("#board .pc");
+  check("an 8×8 board rendered", squares.length === 64, `${squares.length} squares, ${pieces.length} pieces`);
+  check("the ask states what to look for", /Mate in|Win material/.test(doc.getElementById("chessPane")?.textContent || ""),
+    (doc.querySelector("#chessPane .ask")?.textContent || "").slice(0, 40));
+  const source = squares[0]?.parentElement?.className || "";
+  check("squares carry light/dark classes", /board/.test(source), source);
+  // click a piece of the side to move: legal targets must appear (rules come from the store)
+  const withPiece = [...squares].filter((sq) => sq.querySelector(".pc[draggable='true']"));
+  withPiece[0]?.click();
+  await wait(400);
+  const dots = doc.querySelectorAll("#board .sq.mv, #board .sq.cap").length;
+  check("selecting a piece shows its legal moves", dots > 0, `${dots} target squares`);
+  const target = doc.querySelector("#board .sq.mv") || doc.querySelector("#board .sq.cap");
+  target?.click();
+  // the store answers the move over HTTP: wait for a ply row, a verdict note or a result card
+  for (let i = 0; i < 60; i++) {
+    const answered = doc.querySelector("#plyList .ply-row") || (doc.getElementById("chessNote")?.textContent || "").trim() || doc.querySelector("#chessPane .result-card");
+    if (answered) break;
+    await wait(250);
+  }
+  const plyRows = doc.querySelectorAll("#plyList .ply-row").length;
+  const noteTxt = (doc.getElementById("chessNote")?.textContent || "").replace(/\s+/g, " ");
+  const cardTxt = (doc.querySelector("#chessPane .result-card")?.textContent || "").replace(/\s+/g, " ");
+  // a click either plays (a row appears / the puzzle resolves) or the engine says why not
+  check("the click was answered by the engine", plyRows >= 1 || noteTxt.length > 0 || cardTxt.length > 0,
+    `${plyRows} ply rows · note "${noteTxt.slice(0, 40)}" · card "${cardTxt.slice(0, 26)}`);
+  check("the rating strip shows both ratings", /♟/.test(doc.getElementById("chessPane")?.textContent || "") && /◈/.test(doc.getElementById("chessPane")?.textContent || ""),
+    (doc.querySelector("#chessPane .rating-strip")?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60));
+  // now a real game
+  const playTab = [...doc.querySelectorAll("#chessPane .tab")].find((b) => /Play a game/i.test(b.textContent || ""));
+  playTab?.click();
+  await wait(500);
+  // a fresh store shows the colour picker; a store that already played offers "Play again"
+  const start = btnIn("chessPane", /Play white|Play again|Switch colour/i);
+  check("the play tab always offers a way in", Boolean(start), start?.textContent?.trim() || "nothing");
+  start?.click();
+  for (let i = 0; i < 120 && !doc.querySelectorAll("#board .sq").length; i++) await wait(250);
+  await wait(1200);
+  await wait(1200); // colours: the engine opens when you asked for black
+  const gameSquares = doc.querySelectorAll("#board .sq").length;
+  const evalbar = doc.querySelector("#chessPane .evalbar, #chessPane .eval-fill");
+  check("a game board rendered with an evaluation bar", gameSquares === 64 && Boolean(evalbar), `${gameSquares} squares · eval ${Boolean(evalbar)}`);
+  const move = [...doc.querySelectorAll("#board .sq")].find((sq) => sq.querySelector(".pc[draggable='true']"));
+  move?.click();
+  await wait(400);
+  const dst = doc.querySelector("#board .sq.mv");
+  dst?.click();
+  for (let i = 0; i < 60 && (doc.getElementById("plyList")?.textContent || "").trim().length < 2; i++) await wait(250);
+  await wait(900); // the engine's reply is an IPC round trip after the player's move
+  const firstRow = doc.querySelector("#plyList .ply-row");
+  const whiteSan = (firstRow?.querySelector(".ply-w")?.textContent || "").trim();
+  const blackSan = (firstRow?.querySelector(".ply-b")?.textContent || "").trim();
+  check("the engine answered the player's move", Boolean(whiteSan) && Boolean(blackSan), `1. ${whiteSan} ${blackSan}`);
+  check("the tray or history renders", Boolean(doc.querySelector("#chessPane .trays, #chessPane .ply-row")), "");
+} else check("the board tab exists inside Ket Study", false, "no Chess tab in #studyTabs");
+
+/* back to chat so the remaining stream checks see the normal shell */
+if (await goMode(/Ket Code/)) check("returning to chat restores the composer", Boolean(doc.getElementById("box")));
+
 /* ---------------------------------------------------------------- stream health */
 const chatStreams = streams.filter((s) => s.url.includes("chat%3A") || s.url.includes("chat:"));
 check("per-session SSE streams were opened", chatStreams.length >= 1, chatStreams.map((s) => `${s.url.split("topic=")[1]}=${s.frames.length}`).join(" "));

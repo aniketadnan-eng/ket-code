@@ -42,6 +42,7 @@ function initStores(dir) {
   const { AlertStore } = require("./alerts.cjs");
   const { CronStore } = require("./cron.cjs");
   const { StudyStore } = getStudy();
+  const { CoachStore } = require("./coach.cjs");
   const { SafeState } = require("./safestate.cjs");
   const { NotificationQueue, withQuietRetry } = require("./notify.cjs");
   const ketlog = require("./ketlog.cjs");
@@ -75,6 +76,8 @@ function initStores(dir) {
   const selfreview = new SelfReview({ appPath: app.getAppPath(), dataDir: dir });
   // V5.14.3 Phase 2: the KeT Study store (focus sessions, materials, flashcards, progress)
   const study = new StudyStore(dir);
+  // V5.16: the coach — question packets, Elo, personality traits, chess ladder
+  const coach = new CoachStore(dir);
   study.setConfig(settings.get().study ?? {}); // settings stay the source of truth at boot
   // V5.14.3 Phase 3: safe-state snapshots + one-click rollback
   const safe = new SafeState(dir, { keep: settings.get().safestate.keep ?? 10 });
@@ -87,7 +90,7 @@ function initStores(dir) {
     dedupeMs: (nCfg.dedupeSec ?? 60) * 1000,
     log: (e) => { try { ketlog.logEvent(dir, e); } catch { /* logging must never break delivery */ } },
   });
-  return { dir, settings, keystore, sessions, routine, alerts, cron, memory, selfimprove, usage, checkpoints, webConsult, webPool, selfreview, study, safe, notify, withQuietRetry, ketlog };
+  return { dir, settings, keystore, sessions, routine, alerts, cron, memory, selfimprove, usage, checkpoints, webConsult, webPool, selfreview, study, coach, safe, notify, withQuietRetry, ketlog };
 }
 
 /** One hidden, persistent-session browser window for driving the web AI chats. */
@@ -1141,6 +1144,96 @@ function registerIpc() {
   ipcMain.handle("alerts:cancel", (_e, id) => stores.alerts.cancel(id));
   ipcMain.handle("alerts:done", (_e, id) => stores.alerts.done(id));
   ipcMain.handle("alerts:snooze", (_e, { id, min }) => stores.alerts.snooze(id, min));
+
+  // V5.16: Ket Coach + Ket Chess. Truth lives in coach.cjs/chess.cjs (JavaScript); the
+  // models only write question text and solve the steps that need depth. Every model call
+  // goes through providers.cjs, so local/cloud classification and sampling keys stay correct.
+  const coachSend = (payload) => { try { state.window?.webContents.send("coach:event", payload); } catch { /* window gone */ } };
+  const coachCall = async (entry, payload) => {
+    const providers = require("./providers.cjs");
+    if (!entry || !entry.url) throw new Error("no model entry configured for this role");
+    const cfg = entry.id && !entry.model ? (stores.keystore.secret(entry.id) || entry) : entry;
+    return providers.complete({ ...cfg, ...payload }, { signal: payload.signal, timeoutMs: payload.timeoutMs ?? 120000 });
+  };
+  const coachEntries = () => require("./coach-director.cjs").pickEntries({
+    keystore: stores.keystore,
+    settings: stores.settings,
+    isLocalEntry: require("./local-model.cjs").isLocalModelEntry,
+  });
+  ipcMain.handle("coach:snapshot", () => stores.coach.snapshot());
+  ipcMain.handle("coach:plan", () => require("./coach-director.cjs").planToday(stores.coach));
+  ipcMain.handle("coach:packet", async (_e, input) => {
+    const { local, cloud } = coachEntries();
+    if (!local) return { ok: false, error: "Configure a local model in Settings → Models first — the coach writes questions locally." };
+    const director = require("./coach-director.cjs");
+    try {
+      const r = await director.makePacket({
+        coach: stores.coach, call: coachCall, local, cloud,
+        count: Math.max(2, Math.min(8, Number(input?.count) || 4)),
+        extra: String(input?.extra || "").slice(0, 400),
+        onEvent: coachSend,
+      });
+      coachSend({ type: "done", items: r.items.length, tier: r.tier, cloudCalls: r.cloudCalls, retired: r.retired });
+      return { ok: true, ...r };
+    } catch (e) {
+      coachSend({ type: "error", text: String(e.message || e) });
+      return { ok: false, error: String(e.message || e), items: stores.coach.templatePacket(3) };
+    }
+  });
+  ipcMain.handle("coach:answer", (_e, payload) => stores.coach.recordAnswer(payload || {}));
+  ipcMain.handle("coach:dismissNote", (_e, text) => stores.coach.dismissNote(text));
+  ipcMain.handle("coach:scriptGet", () => stores.coach.scriptGet());
+  ipcMain.handle("coach:scriptSet", (_e, text) => stores.coach.scriptSet(text));
+  ipcMain.handle("coach:chessState", () => ({ game: stores.coach.chessView(), puzzle: stores.coach.puzzleView(), profile: stores.coach.profileChess() }));
+  ipcMain.handle("coach:chessNew", (_e, opts) => ({ game: stores.coach.startGame(opts || {}), puzzle: stores.coach.puzzleView(), profile: stores.coach.profileChess() }));
+  ipcMain.handle("coach:chessMove", (_e, uci) => stores.coach.chessMove({ uci }));
+  ipcMain.handle("coach:chessUndo", () => stores.coach.chessUndo());
+  ipcMain.handle("coach:chessResign", () => stores.coach.chessResign());
+  ipcMain.handle("coach:puzzleNew", () => ({ game: stores.coach.chessView(), puzzle: stores.coach.puzzleNew(), profile: stores.coach.profileChess() }));
+  ipcMain.handle("coach:puzzleMove", (_e, uci) => stores.coach.puzzleMove({ uci }));
+  ipcMain.handle("coach:puzzleHint", () => stores.coach.puzzleHint());
+  // Narration after a puzzle: the local model explains the pattern it saw the learner use (or
+  // miss). The verdict itself is already decided by the engine — this is only the words.
+  ipcMain.handle("coach:narrate", async () => {
+    const view = stores.coach.puzzleView();
+    if (!view) return { ok: false, error: "no puzzle on the board" };
+    const { local } = coachEntries();
+    const r = await require("./coach-director.cjs").narrateChess({
+      coach: stores.coach, call: coachCall, local, puzzle: view, ok: Boolean(view.solved), hint: Boolean(view.progress && view.progress.hinted), onEvent: coachSend,
+    });
+    return { ok: true, ...r, motif: view.motif };
+  });
+  ipcMain.handle("coach:reset", () => stores.coach.reset());
+  ipcMain.handle("coach:explain", async (_e, itemId) => {
+    const item = stores.coach.snapshot().items.find((x) => x.id === itemId);
+    if (!item) return { ok: false, error: "unknown question" };
+    const { local } = coachEntries();
+    if (!local) return { ok: true, text: item.why, tier: "stored" };
+    try {
+      const res = await coachCall(local, {
+        messages: [{ role: "user", text: `Explain why "${item.options[item.answer]}" is right for: ${item.stem}\n\nOptions: ${item.options.join(" | ")}\n\nThe learner got it wrong. Explain it a second way, in two sentences, plainer than the first time. No markdown.` }],
+        system: "You explain one answer to one learner. Two sentences.", temperature: 0.7, maxTokens: 220, timeoutMs: 60000, purpose: "coach-explain",
+      });
+      stores.coach.recordModelCall({ tier: "local", ok: Boolean(res?.text) });
+      const text = String(res?.text || "").trim();
+      return text.length > 20 ? { ok: true, text, tier: "local" } : { ok: true, text: item.why, tier: "stored" };
+    } catch (e) { return { ok: false, error: String(e.message || e), text: item.why }; }
+  });
+  ipcMain.handle("coach:solve", async (_e, itemId) => {
+    const item = stores.coach.snapshot().items.find((x) => x.id === itemId);
+    if (!item) return { ok: false, error: "unknown question" };
+    const { cloud, local } = coachEntries();
+    const entry = cloud || local;
+    if (!entry) return { ok: false, error: "no model configured" };
+    const director = require("./coach-director.cjs");
+    const prompt = `Solve this step by step, then name the trap: ${item.stem}\nOptions: ${item.options.map((o, i) => `${i}. ${o}`).join(" | ")}`;
+    try {
+      const res = await coachCall(entry, { messages: [{ role: "user", text: prompt }], system: "Show the working in 3-5 short lines. End with the option index.", temperature: 0.2, maxTokens: 700, timeoutMs: 120000, purpose: "coach-solve" });
+      stores.coach.recordModelCall({ tier: entry === local ? "local" : "cloud", ok: Boolean(res?.text) });
+      const text = director.extractJson(res?.text)?.worked || String(res?.text || "");
+      return { ok: true, text: text.slice(0, 1200), tier: entry === local ? "local" : "cloud" };
+    } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  });
 
   // V5.14.3 Phase 2: KeT Study dashboard (focus sessions, materials, flashcards, progress)
   ipcMain.handle("study:snapshot", () => stores.study.snapshot());

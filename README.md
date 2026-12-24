@@ -89,9 +89,44 @@ details. The offline voice model can be installed after explicit consent.
   a one-question-at-a-time quiz on the shaky bits), Homework (ONE hint at a time —
   the full solution only on an explicit give-up). Drop or pin a picture/PDF on it.
 
+## V5.16 — Ket Coach and Ket Chess (tabs inside Ket Study)
+Two panes live in **Ket Study → Coach** and **Ket Study → Chess** (not new sidebar modes —
+training belongs in one place). The design follows one rule: **JavaScript owns truth, the local
+model is the writer, the cloud is the solver.**
+
+- **`electron/chess.cjs`** — a dependency-free 0x88 move generator, proven by perft against the
+  published reference counts (startpos, Kiwipete, positions 3–6 to depth 3–4 — exact). SAN, FEN,
+  mate/stalemate/insufficient detection, a material+PST evaluator, a depth-limited search that
+  prefers mate, an Elo→(depth, blunder-rate) profile for the opponent, and a **puzzle miner**
+  that only emits puzzles it has *proved*: mate-in-1 by replay, mate-in-2 with a full defence
+  tree (every legal reply still gets mated), material wins re-checked after the engine's answer.
+  Nothing is hard-coded from a model's memory of a position.
+- **`electron/coach.cjs`** — the learner model: MCQ validation (4 distinct options, one keyed
+  answer, a real explanation, no "all of the above"), Wilson-lower-bound mastery per topic, an
+  SM-2-style ladder `[1,2,4,7,14,30,60]` days (hinted solves advance one step, a miss collapses
+  to hours), Elo for games (K 24, 18 in short games) and for puzzles (K 22, 14 hinted), and
+  **personality traits inferred from behaviour** — answer time vs accuracy, guessing, verbal vs
+  numeric, with the evidence count that produced each one, so you can see and delete what it
+  thinks it knows. A missed chess pattern is written back as a *question* about that motif.
+- **`electron/coach-director.cjs`** — the routing. The local model is handed the learner data
+  block plus a script (`coach.scriptGet/Set`, editable in the UI) and must return one JSON
+  object; the validator's complaints are fed straight back for a self-repair pass; if the model
+  still fails, the built-in bank serves the session and says so. Items the writer flags
+  (`needsCloud`) — or that the heuristic recognises as multi-step — go to the cloud coder to be
+  solved independently. Agreement marks the item `verified: cloud`; **disagreement retires the
+  item** rather than serving a coin-flip answer key. A dead endpoint degrades to the template
+  bank instead of throwing.
+
+Measured on the target box (swift-qwen4 on an RTX 5060: 186.9 tok/s structured JSON, 4,013 tok/s
+prefill, 66.8 tok/s conversation) is what put the boundaries there: local tokens buy question
+*specs* and grading, never arithmetic, legality or prose; the ~4k tok/s prefill is why the whole
+learner block rides along on every call. `UI: src/coach.jsx` (MCQ cards, keys 1–4, why-panel
+after commit, mastery/traits/script panels) and `src/chess.jsx` (chess.com-style board: click or
+drag, legal-move dots, eval bar, move list, capture trays, puzzle proof tree, resign/undo).
+
 ## Layout
 - `electron/` — main process: stores (`settings`, `keystore`, `sessions`, `routine`, `alerts`,
-  `memory`, `study`), providers (OpenAI/Anthropic/Gemini, native tool calling), the agent loop
+  `memory`, `study`, `coach` + `coach-director` + `chess`), providers (OpenAI/Anthropic/Gemini, native tool calling), the agent loop
   (`agent.cjs`) and built-in tools (`tools.cjs`), `guardian.cjs`, `power.cjs`, `cleaner.cjs`,
   `mcp.cjs`, `plugins.cjs`, `selfimprove.cjs`, `voice.cjs` + `stt-worker.mjs`,
   `notify.cjs` (the notification queue), `safestate.cjs` (snapshots + rollback),
@@ -99,8 +134,8 @@ details. The offline voice model can be installed after explicit consent.
   `webprompt`), `selfreview.cjs` (the self-review round trip),
   `windows.cjs` (windows/tray/overlay), and `main.cjs` wiring.
 - `src/` — renderer: `app.jsx` shell/chat, `routine.jsx` dashboard, `study.jsx` (the KeT Study
-  dashboard + the Blackboard), `models.jsx`, `settings.jsx`, `voice.js`, `overlay.jsx`
-  (the alert/countdown window), markdown.
+  dashboard + the Blackboard), `coach.jsx` (the MCQ trainer), `chess.jsx` (the board),
+  `models.jsx`, `settings.jsx`, `voice.js`, `overlay.jsx` (the alert/countdown window), markdown.
 - `models/` — the bundled offline whisper model (ships via extraResources).
 - `test/` — vitest unit tests (temp dirs only) + the renderer check bridge.
 - `scripts/build-renderer.cjs` — esbuild bundles app + overlay + check page.
@@ -115,7 +150,7 @@ npx electron . --selftest      # gate: prints SELFTEST OK
 npx electron . --smoke         # gate: element assertions, prints SMOKE OK
 npx vitest run                 # unit tests
 npm run preview                # the whole UI in a browser, no Electron (see below)
-npm run preview:check          # 24 headless assertions against that preview
+npm run preview:check          # 54 headless assertions against that preview
 ./build_exe.ps1                # full build + gates on the built exe
 ```
 
@@ -130,7 +165,10 @@ classifier has all three endpoint shapes to work with.
 
 Everything is in temp dirs unless you pass `--data`/`--project`/`--keep`. Try
 `list what files are in the folder` (local tier), then `use coder, list what files are in the
-folder` — the harness override must keep the local engine completely idle. `npm run preview`
+folder` — the harness override must keep the local engine completely idle. In **Ket Study** the
+seeded session `Coach and Chess: start here` explains the two tabs; coach turns appear in
+`/harness.json` under their own turn label, so you can see which endpoint answered each call.
+`npm run preview`
 also prints `/harness.json`: per turn, which endpoint answered, the tools it ran and the
 llama.cpp-only sampling keys that were sent (they must never reach the proxy entry).
 `npm run preview:check` asserts the same thing headlessly in jsdom
