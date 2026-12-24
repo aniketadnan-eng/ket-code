@@ -166,7 +166,8 @@ const rootEl = doc.getElementById("root");
 check("renderer mounted #root", Boolean(rootEl) && rootEl.children.length > 0, `${rootEl?.children.length ?? 0} nodes`);
 check("composer present (#box / #send)", Boolean(doc.getElementById("box")) && Boolean(doc.getElementById("send")));
 check("mode tabs rendered", has("Ket Code") && has("Ket Study") && has("Ket Talk"));
-check("session list shows seeded chats", has("Fix the add() bug", "Add a preview note"), ["Fix the add() bug", "Add a preview note"].filter((n) => !text().includes(n)).join(", ") || "both listed");
+const seededTitles = ["Local vs cloud: read me first", "Fix the add() bug", "Add a preview note"];
+check("session list shows seeded chats", seededTitles.every((n) => text().includes(n)), seededTitles.filter((n) => !text().includes(n)).join(", ") || `${seededTitles.length} listed`);
 check("model picker lists both demo entries", has("Local Qwen4", "Coder (local proxy)"));
 check("composer rail is live", has("Self only") && Boolean(doc.getElementById("perm")), doc.getElementById("state")?.textContent);
 

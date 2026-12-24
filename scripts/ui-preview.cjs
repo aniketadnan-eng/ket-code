@@ -444,6 +444,19 @@ async function seed() {
     sessions.save({ ...s, msgs, createdAt: now - 1000, updatedAt: now });
     return s;
   };
+  mk(0, "Local vs cloud: read me first", [
+    { r: "u", text: "what should I type to check the local/cloud split?", t: now - 5000 },
+    { r: "b", text: [
+      "Two turns, in this order:",
+      "",
+      "1. `list what files are in the folder` — no override, so the harness picks the **local** tier. The Local entry answers, with the llama.cpp sampling keys attached.",
+      "2. `use coder, list what files are in the folder` — the harness override repoints the turn at **Coder (local proxy)**. The local engine must not be called even once.",
+      "",
+      "Then open `/harness.json`. Each turn records the tier, the tools that actually ran, and which endpoint answered. `electron/local-model.cjs` is what decides local vs cloud — the badges in Settings → Models are the same classification, not a label you typed.",
+      "",
+      "Nothing here is a recording: the tool loop reads and writes the demo repo at `/tmp/ket-preview-proj-*`, and checkpoints are real git commits you can undo from the diff card.",
+    ].join("\n"), t: now - 4000 },
+  ]);
   mk(0, "Fix the add() bug", [
     { r: "u", text: "add(2, 3) returns -1. fix it and run the test", t: now - 90000 },
     { r: "b", text: "Read `src/index.js`, changed `-` to `+`, ran `node src/index.test.js` → ok. The bug was the operator; nothing else in the file needed touching.", t: now - 88000, toolReceipt: "read_file src/index.js · edit_file src/index.js · run_command node src/index.test.js" },
