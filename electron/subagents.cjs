@@ -17,6 +17,7 @@ const { truncate } = require("./util.cjs");
 const { findTool, toolDefs } = require("./tools.cjs");
 const providers = require("./providers.cjs");
 const cloudPool = require("./cloud-pool.cjs");
+const { isLocalModelEntry } = require("./local-model.cjs");
 const { stripToolXml } = require("./breakers.cjs");
 
 const MAX_STEPS = 6;
@@ -89,9 +90,10 @@ function pinToolArgs(name, args, projectRoot, platform = process.platform) {
   return a;
 }
 
-/** Local PolyStrata entry for 429 exhaustion: a configured :8080 entry, else the default. */
+/** Local entry for 429 exhaustion: any entry the shared classifier calls local (the user's
+ *  saved Local core, whatever port it serves), else the default PolyStrata entry. */
 function localEntryFor(entries) {
-  return (entries ?? []).find((e) => e && providers.isPolyStrata(e.url)) ?? cloudPool.LOCAL_ENTRY;
+  return (entries ?? []).find((e) => e && isLocalModelEntry(e)) ?? cloudPool.LOCAL_ENTRY;
 }
 
 // V5.14.8 result contract: every sub-agent result carries the files it really changed, the

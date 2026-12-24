@@ -63,7 +63,18 @@ async function maybeSummarize({ sessionId, session, entry, store, providers, tim
     if (!chunk.items.length) { store.setSummary(sessionId, session.summary ?? "", chunk.to); return { ok: true, skipped: "no text" }; }
     const p = providers ?? require("./providers.cjs");
     const ctl = new AbortController();
-    const res = await p.complete({ url: entry.url, protocol: entry.protocol, model: entry.model, apiKey: entry.apiKey, messages: buildSummaryMessages(session.summary, chunk.items), maxTokens: 600 }, { signal: ctl.signal, timeoutMs });
+    // A local entry is often saved with the generic id "qwen" (or none at all). Every other call
+    // path resolves that through providers.resolveLocalModel; the summariser must too, or a local
+    // model with a probed id (swift-qwen4-35b-a3b-…) 404s and the session never gets a summary.
+    const { isLocalModelEntry } = require("./local-model.cjs");
+    const isLocal = isLocalModelEntry(entry);
+    let model = entry.model;
+    if (isLocal && typeof p.resolveLocalModel === "function") {
+      try {
+        model = await p.resolveLocalModel({ url: entry.url, model: entry.model, protocol: entry.protocol, apiKey: entry.apiKey });
+      } catch { /* probe failed: send the saved id as-is */ }
+    }
+    const res = await p.complete({ url: entry.url, protocol: entry.protocol, model, apiKey: entry.apiKey, local: isLocal, messages: buildSummaryMessages(session.summary, chunk.items), maxTokens: 600 }, { signal: ctl.signal, timeoutMs });
     const text = String(res && res.text != null ? res.text : "").trim();
     if (!text) return { ok: false, reason: "model returned nothing" };
     store.setSummary(sessionId, text.slice(0, SUMMARY_CAP), chunk.to);

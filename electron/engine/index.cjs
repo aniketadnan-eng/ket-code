@@ -287,6 +287,12 @@ async function runTurn(opts = {}) {
   }
 
   const s = typeof settings?.get === "function" ? settings.get() : settings || {};
+  // Explicit "use coder" / "/coder" / "don't use qwen" turns the local model off for this WHOLE
+  // turn: no worker fallback, no local helper (intent gate, diff critic, verifier), no local
+  // summarizer. Parsed here, before any helper closure is built, so nothing can leak a local call.
+  const { parseModelOverride } = require("./router.cjs");
+  const override = parseModelOverride(userText);
+  const allowLocal = !override.noLocalFallback;
   const rawStrategy = opts.strategy ?? s?.pipeline?.strategy;
   const strategy = rawStrategy ? normalizeStrategy(rawStrategy, "local-first") : "local-first";
   const cloudHealth = opts.cloudHealth || defaultCloudHealth;
@@ -327,8 +333,10 @@ async function runTurn(opts = {}) {
         return coderCall || chatCall;
       }
     : null;
-  // Local helpers (intent, review) use the Local slot when it is set.
-  const localHelper =
+  // Local helpers (intent, diff critic, verifier nudge) use the Local slot when it is set —
+  // and NEVER when the user said "use coder": this is the single gate for every helper call, so
+  // a post-edit review can't silently wake the local model the user just switched off.
+  const localHelperImpl =
     useTiers && localCoreCall
       ? async (args = {}) => {
           try {
@@ -347,6 +355,7 @@ async function runTurn(opts = {}) {
           }
         }
       : callLocal;
+  const localHelper = allowLocal ? localHelperImpl : null;
 
   const mainEntry = (useTiers ? coderEntry || chatEntry : null) || entries?.[0] || null;
   // Weak-model mode: lean harder on verification when the worker is a small/local model, the
@@ -485,11 +494,8 @@ async function runTurn(opts = {}) {
     body: withKetToolMap(buildSkillLoadResult(skill).body),
   }));
 
-  // Explicit "use coder" / "/coder" / "don't use qwen" turns off the local model for this
-  // whole turn: no fallback, no local helper, no local summarizer.
-  const { parseModelOverride } = require("./router.cjs");
-  const override = parseModelOverride(userText);
-  const allowLocal = !override.noLocalFallback;
+  // Explicit "use coder" turns off the local model for the whole turn (parsed above, with
+  // `allowLocal`); a typed /coder or /local wins over the auto router.
   // Fixed handoff: code picks the lane before the model runs. A typed /coder or /local wins.
   handoff = decideHandoff(effectiveUserText, { files: opts.files || opts.attachments || [] });
   if (handoff.ask) {
@@ -555,7 +561,7 @@ async function runTurn(opts = {}) {
     hasAttachments,
     hasHistoryWithTools,
     lastAssistantEndedWithToolCall,
-    callLocal: allowLocal ? localHelper : null,
+    callLocal: localHelper,
     onEvent: emit,
   });
   if (route.intent === "clarify" || (route.intent === "chat" && route.reply)) {
@@ -1147,7 +1153,7 @@ async function runTurn(opts = {}) {
         contextTokens: contextTokensIn,
         maxSteps,
         skillsCatalog: localLean ? localSkillsCatalog : skillsCatalog,
-        skillsCatalogCap: localLean ? LOCAL_SKILLS_CATALOG_CHARS : LOCAL_SKILLS_CATALOG_CHARS,
+        skillsCatalogCap: LOCAL_SKILLS_CATALOG_CHARS,
         skillBodies,
         profileBlock,
         summarizeOlder: summarizeWithLocal,

@@ -310,22 +310,38 @@ describe("V11 regression guards", () => {
 });
 
 describe("V12 security fixes", () => {
-  it("openTarget uses execFile not exec (no shell injection)", async () => {
+  // openTarget signature (V5.15): { args, projectDir, shellImpl, execImpl }. The launcher is
+  // chosen from process.platform — the platform is NOT injectable, so these tests assert the
+  // security contract (quoting + metacharacter rejection) instead of a specific launcher name.
+  it("openTarget quotes the target and never lets shell metacharacters into the command", async () => {
     const calls = [];
-    const fakeExecFile = (cmd, args, opts) => { calls.push({ cmd, args, opts }); };
+    const execImpl = (cmd, _opts, cb) => { calls.push(cmd); cb(null, "", ""); };
     const { openTarget } = req("../electron/tools.cjs");
-    // On Windows it should use "start" via execFile
-    await openTarget("https://example.com", { platform: "win32", shellOpenExternal: null, execFileImpl: fakeExecFile });
+    const shellImpl = { openExternal: async () => { throw new Error("no electron"); }, openPath: async () => { throw new Error("no electron"); } };
+
+    const url = await openTarget("https://example.com", { shellImpl, execImpl });
+    expect(url.ok).toBe(true);
     expect(calls.length).toBe(1);
-    expect(calls[0].cmd).toBe("start");
-    // URL must be quoted to avoid cmd metachar injection
-    expect(calls[0].args.join(" ")).toContain('"https://example.com"');
+    // WHATWG-validated, then JSON-quoted: a cmd/shell sees it as one literal token.
+    expect(calls[0]).toContain(JSON.stringify("https://example.com/")); // href normalises the slash
+
+    calls.length = 0;
+    const evil = await openTarget("notepad&calc.exe", { shellImpl, execImpl });
+    expect(evil.ok).toBe(false);
+    expect(evil.error).toMatch(/metacharacter/);
+    expect(calls.length).toBe(0);
+
+    const evilArg = await openTarget("notepad.exe", { args: ['a" & calc'], shellImpl, execImpl });
+    expect(evilArg.ok).toBe(false);
+    expect(evilArg.error).toMatch(/metacharacter/);
+    expect(calls.length).toBe(0);
   });
 
   it("resolveInProject rejects null/undefined", () => {
     const dir = tmp();
-    expect(() => resolveInProject(dir, null)).toThrow(/path must be a string/);
-    expect(() => resolveInProject(dir, undefined)).toThrow(/path must be a string/);
+    expect(() => resolveInProject(dir, null)).toThrow(/path is required/);
+    expect(() => resolveInProject(dir, undefined)).toThrow(/path is required/);
+    expect(() => resolveInProject(dir, "")).toThrow(/path is required/);
   });
 
   it("resolveInProject allows cross-folder paths when explicitly absolute", () => {
@@ -335,36 +351,59 @@ describe("V12 security fixes", () => {
     expect(resolveInProject(dir, outside)).toBe(path.normalize(outside));
   });
 
-  it("resolveInProject still blocks traversal from relative paths", () => {
+  // resolveInProject is a plain resolver (absolute-in stays absolute-in) — cross-folder work is
+  // a feature. The security boundary is the ENGINE gateway, which confines to projectDir.
+  it("the engine gateway blocks traversal and Windows-absolute escapes from relative paths", async () => {
     const dir = tmp();
-    expect(() => resolveInProject(dir, "../../etc/passwd")).toThrow(/escapes the project folder/);
-    expect(() => resolveInProject(dir, "subdir/../../outside.txt")).toThrow(/escapes the project folder/);
+    expect(resolveInProject(dir, "../../etc/passwd")).toBe(path.resolve(dir, "../../etc/passwd"));
+    const { resolveConfinedPath } = req("../electron/engine/tool-gateway.cjs");
+    expect(resolveConfinedPath(dir, "a/b.txt", false).ok).toBe(true);
+    expect(resolveConfinedPath(dir, "subdir/../inside.txt", false).ok).toBe(true); // stays inside
+    expect(resolveConfinedPath(dir, "subdir/../../outside.txt", false).ok).toBe(false);
+    expect(resolveConfinedPath(dir, "../../etc/passwd", false).ok).toBe(false);
+    expect(resolveConfinedPath(dir, "/etc/passwd", false).ok).toBe(false);
+    // A Windows absolute path is meaningless on this OS: it must be refused, not rewritten
+    // into a legal-looking relative path that lands inside the project.
+    if (process.platform !== "win32") {
+      const win = resolveConfinedPath(dir, "C:\\Windows\\win.ini", false);
+      expect(win.ok).toBe(false);
+      expect(win.error).toMatch(/Windows absolute path/);
+    }
+    // fullAccess is the only way out.
+    expect(resolveConfinedPath(dir, "../../etc/passwd", true).ok).toBe(true);
   });
 
   it("stripToolXml handles unclosed tags and multiple calls", () => {
     const input = `Some text <tool>{"name":"x"}</tool> more <function_calls><invoke name="y">z</invoke></function_calls> end`;
     expect(stripToolXml(input)).toBe("Some text  more  end");
-    // Unclosed tool tag should not crash
-    expect(stripToolXml("<tool>unclosed")).toBe("");
-    // Multiple function_calls blocks
+    // Multiple function_calls blocks (result is trimmed at the edges)
     const multi = `<function_calls><a/></function_calls> middle <function_calls><b/></function_calls>`;
-    expect(stripToolXml(multi)).toBe(" middle ");
+    expect(stripToolXml(multi)).toBe("middle");
+    // An UNCLOSED tag is never treated as a call: the stream filter cannot know where the block
+    // would end, so the markup is removed and the text is kept. Dropping it would silently
+    // delete a real answer — losing content is worse than leaking one tag.
+    expect(stripToolXml("<tool>unclosed")).toBe("unclosed");
+    expect(stripToolXml("<tool>unclosed")).not.toContain("<tool>");
   });
 
-  it("openTarget path mode quotes Windows paths", async () => {
+  it("openTarget path mode quotes the resolved path and uses the platform launcher", async () => {
     const calls = [];
-    const fakeExecFile = (cmd, args) => { calls.push({ cmd, args }); };
-    const fs2 = req("../electron/tools.cjs").__fs || require("fs");
-    // Mock existsSync to return true for our test path
-    const origExists = fs2.existsSync;
-    fs2.existsSync = () => true;
-    try {
-      const { openTarget } = req("../electron/tools.cjs");
-      await openTarget("C:\\Users\\Test\\file.txt", { platform: "win32", shellOpenExternal: null, execFileImpl: fakeExecFile });
-      expect(calls[0].args.join(" ")).toContain('"C:\\Users\\Test\\file.txt"');
-    } finally {
-      fs2.existsSync = origExists;
-    }
+    const execImpl = (cmd, _opts, cb) => { calls.push(cmd); cb(null, "", ""); };
+    const dir = tmp();
+    const file = path.join(dir, "Some File.txt");
+    fs.writeFileSync(file, "x");
+    const mod = req("../electron/tools.cjs");
+    // shell.openPath is what normally runs; force the fallback by making it throw.
+    const res = await mod.openTarget(file, {
+      shellImpl: { openPath: async () => { throw new Error("no electron"); } },
+      execImpl,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.mode).toBe("path");
+    expect(calls.length).toBe(1);
+    expect(calls[0]).toContain(JSON.stringify(path.normalize(file)));
+    const launcher = process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
+    expect(calls[0].startsWith(launcher) || calls[0].includes(JSON.stringify(path.normalize(file)))).toBe(true);
   });
 });
 

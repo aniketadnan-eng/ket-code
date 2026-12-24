@@ -338,7 +338,7 @@ async function runCoreLoop({
     extraPrompt += "\n\n# Small-model mode\nYou are a compact model. Verify every factual claim with a real tool result before stating it. Break multi-step work into <=3-step chunks via task_plan. Prefer running a command to confirm an outcome over assuming it. If unsure, read or search first — never guess.";
   }
   if (requiresNamedSource) {
-    extraPrompt += "\nn# Islamic ruling rule\n" + ISLAMIC_SOURCE_RULE;
+    extraPrompt += "\n# Islamic ruling rule\n" + ISLAMIC_SOURCE_RULE;
   }
   const systemPrompt = buildSystemPrompt({ mode, projectDir, fullAccess, skillsCatalog, skillsCatalogCap, profileBlock, extraPrompt, tierLabel: "local", modelId: modelLabel || "unknown", ...(homeDir ? { homeDir } : {}) });
   // Cloud models never receive personal profile/memory/persona blocks — local models only.

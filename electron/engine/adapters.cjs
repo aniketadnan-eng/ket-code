@@ -1,9 +1,7 @@
 "use strict";
 
-const http = require("node:http");
-const https = require("node:https");
 const { isQuestionEcho } = require("../webconsult.cjs");
-const { isLocalModelEntry: isLocalEntry } = require("../local-model.cjs");
+const { isLocalModelEntry: isLocalEntry, isLocalHost, DEFAULT_LOCAL_URL } = require("../local-model.cjs");
 const {
   callCloudWithRetry,
   checkToolCallArgs,
@@ -25,31 +23,8 @@ const TRANSIENT_STATUS = new Set([408, 429, 502, 503, 504]);
 const DEFAULT_MAX_TOKENS = 2048;
 const IMAGE_PROMPT_RULE = 'Describe only what is visible. If something is not visible, say "not visible" instead of guessing.';
 
-/** True when a base URL points to localhost, loopback, a private LAN IP, link-local, or *.local. */
-function isLocalHost(baseUrl) {
-  const raw = String(baseUrl || "").trim();
-  if (!raw) return false;
-  try {
-    const u = new URL(raw.includes("://") ? raw : `http://${raw}`);
-    let host = u.hostname.toLowerCase();
-    if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
-    if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
-    if (host.endsWith(".local")) return true;
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-    if (!m) return false;
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    if (a > 255 || b > 255) return false;
-    if (a === 127) return true;
-    if (a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
+// isLocalHost / isLocalEntry come from electron/local-model.cjs (single source of truth).
+// isLocalHost is re-exported below because callers import it from this module.
 
 
 /** Resolve the tier label for a provider entry; explicit local boolean wins,
@@ -363,6 +338,13 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
               protocol: entry.protocol || "openai",
               model: entry.model,
               apiKey: entry.apiKey || "",
+              // `local` is the single source of truth for sampling policy: an entry the user
+              // marked cloud on a loopback host (OmniRoute) must never get llama.cpp keys.
+              local: isLocal,
+              // Multi-account 429 rotation (providers.completeWithFallback) only fires when the
+              // call carries the saved account list; without this it was dead on the chat path.
+              ...(Array.isArray(entry.accounts) && entry.accounts.length ? { accounts: entry.accounts } : {}),
+              ...(entry.accountId ? { accountId: entry.accountId } : {}),
               messages: msgs,
               system: entrySystem,
               tools: toolDefs,
@@ -558,52 +540,40 @@ function createLiveAdapters({ entries = [], settings, ctx = {}, stores = null, s
   }
   const callModel = makeCaller(entries);
 
+  /** One plain, no-tools call on the local model (intent gate, diff reviewer, summarizer).
+   *  Uses the SAME provider path as every other call so sampling keys, URL normalisation and
+   *  model-id resolution stay consistent: the saved Local role entry wins, then settings.local.*,
+   *  then the :8080 default. Any failure returns null — a helper model must never break a turn. */
   async function callLocal({ prompt, timeoutMs = 2500 } = {}) {
-    const localUrl = s?.local?.url || "http://127.0.0.1:8080/v1/chat/completions";
-    const body = JSON.stringify({
-      model: (!s?.local?.model || s.local.model === "qwen" ? "swift-qwen4" : s.local.model),
-      messages: [{ role: "user", content: String(prompt || "") }],
-      temperature: 0.1,
-      max_tokens: 256,
-      cache_prompt: true,
-    });
-
-    return new Promise((resolve) => {
-      try {
-        const u = new URL(localUrl);
-        const lib = u.protocol === "https:" ? https : http;
-        const req = lib.request(
-          u,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
-            timeout: timeoutMs,
-          },
-          (res) => {
-            let data = "";
-            res.on("data", (c) => (data += c));
-            res.on("end", () => {
-              try {
-                const json = JSON.parse(data);
-                const text = json?.choices?.[0]?.message?.content || "";
-                resolve(text ? { text } : null);
-              } catch {
-                resolve(null);
-              }
-            });
-          }
-        );
-        req.on("error", () => resolve(null));
-        req.on("timeout", () => {
-          req.destroy();
-          resolve(null);
-        });
-        req.write(body);
-        req.end();
-      } catch {
-        resolve(null);
-      }
-    });
+    const providers = require("../providers.cjs");
+    const configured = entries.find((e) => isLocalEntry(e)) || null;
+    const url = String(configured?.url || s?.local?.url || DEFAULT_LOCAL_URL).trim();
+    try {
+      const protocol = configured?.protocol || "openai";
+      const model = await providers.resolveLocalModel({
+        url,
+        protocol,
+        apiKey: configured?.apiKey || "",
+        model: configured?.model || s?.local?.model || "",
+      });
+      const res = await providers.complete(
+        {
+          url,
+          protocol,
+          model,
+          apiKey: configured?.apiKey || "",
+          local: true,
+          messages: [{ role: "user", text: String(prompt || "") }],
+          maxTokens: 256,
+          sampling: { temperature: 0.1 },
+        },
+        { timeoutMs }
+      );
+      const text = String(res?.text || "").trim();
+      return text ? { text } : null;
+    } catch {
+      return null;
+    }
   }
 
   async function askWeb({ service, question, files, diff, errorTrace, mode } = {}) {

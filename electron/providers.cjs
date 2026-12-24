@@ -3,6 +3,7 @@
 // /chat/completions or /v1 — normalised. Errors are surfaced VERBATIM to the UI: real
 // status codes, real "connection refused", never a generic message.
 const { truncate, uid } = require("./util.cjs");
+const { isLocalHost, isLocalPortUrl } = require("./local-model.cjs");
 const { stripSpecialTokens, extractToolCallsFromText, ToolCallStreamFilter } = require("./engine/parse.cjs");
 const { stripPersonalContext } = require("./engine/context-files.cjs");
 
@@ -15,17 +16,11 @@ function baseUrl(raw) {
 
 /** True when the provider URL points at this machine or a LAN host — a locally served model
  *  (e.g. PolyStrata + Qwen4 on http://127.0.0.1:8080/v1), not a paid cloud API. Local engines
- *  are tuned differently, so we apply local sampling defaults instead of cloud ones. */
+ *  are tuned differently, so we apply local sampling defaults instead of cloud ones.
+ *  Host classification is shared with routing (electron/local-model.cjs) so an entry is never
+ *  tiered "local" by the router and sampled "cloud" by the provider. */
 function isLocalEndpoint(url) {
-  const raw = String(url ?? "").trim();
-  if (!raw) return false;
-  let host = "";
-  try { host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch { return false; }
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0") return true;
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return false;
-  const a = Number(m[1]), b = Number(m[2]);
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return isLocalHost(url);
 }
 
 // Nucleus sampling tuned for a locally served GGUF engine (PolyStrata + Qwen4-35B-A3B). The
@@ -40,7 +35,8 @@ const POLYSTRATA_SAMPLING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k:
 const POLYSTRATA_URL_RE = /127\.0\.0\.1:8080|\[::1\]:8080/;
 function isPolyStrata(url) { return POLYSTRATA_URL_RE.test(String(url ?? "")); }
 function isOmniRouteEndpoint(url) {
-  try { return new URL(String(url ?? "")).port === "20128"; } catch { return /127\\.0\\.0\\.1:20128|localhost:20128/i.test(String(url ?? "")); }
+  const raw = String(url ?? "");
+  try { return new URL(raw.includes("://") ? raw : `http://${raw}`).port === "20128"; } catch { return /127\.0\.0\.1:20128|localhost:20128/i.test(raw); }
 }
 
 // ket-unified FIX 1: "PolyStrata target" = a LOCAL endpoint that is the inference port 8080,
@@ -50,8 +46,14 @@ function isOmniRouteEndpoint(url) {
 // and every external cloud URL rejects the llama.cpp-style keys too - both lose the four keys.
 const DEFAULT_LOCAL_MODEL = "swift-qwen4";
 const POLYSTRATA_MODEL_RE = /swift-qwen4|qwen4|polystrata/i;
-function isPolyStrataTarget({ url, model } = {}) {
-  return isLocalEndpoint(String(url ?? "")) && (isPolyStrata(url) || POLYSTRATA_MODEL_RE.test(String(model ?? "")));
+function isPolyStrataTarget({ url, model, local } = {}) {
+  // An explicit `local` flag on the saved entry outranks URL/shape heuristics: a cloud entry
+  // must never receive llama.cpp-only keys, and a local entry on an odd port still gets them.
+  if (local === false) return false;
+  const localHost = local === true || isLocalEndpoint(String(url ?? ""));
+  if (!localHost) return false;
+  if (isOmniRouteEndpoint(url)) return false;
+  return isPolyStrata(url) || isLocalPortUrl(url) || POLYSTRATA_MODEL_RE.test(String(model ?? ""));
 }
 
 // ket-unified FIX 2: Qwen 4 anti-loop sampling. The four dials (temperature, top_p, top_k,
@@ -198,7 +200,9 @@ function anthropicBody({ model, messages, tools, maxTokens, temperature, stream,
   return body;
 }
 
-function geminiBody({ model, messages, tools, maxTokens, temperature, stream, system, sampling }) {
+// `model` and `stream` are intentionally unused: Gemini puts the model id in the URL and
+// uses a different endpoint per mode (see endpoint()). They stay in the signature as documentation.
+function geminiBody({ model: _model, messages, tools, maxTokens, temperature, stream: _stream, system, sampling }) {
   const sys = messages.filter((m) => m.role === "system").map((m) => m.text ?? "").join("\n\n") || system || "";
   const contents = [];
   for (const m of messages) {
@@ -271,12 +275,12 @@ function requestBody(cfg) {
   // keep that consistent so local requests still get cache_prompt when the caller leaves protocol unset.
   const protocol = cfg.protocol || "openai";
   // Default local requests to the Swift Qwen4 model when the caller did not pick one.
-  if (!cfg.model && isLocalEndpoint(cfg.url) && !isOmniRouteEndpoint(cfg.url)) cfg = { ...cfg, model: DEFAULT_LOCAL_MODEL };
+  if (!cfg.model && cfg.local !== false && isLocalEndpoint(cfg.url) && !isOmniRouteEndpoint(cfg.url)) cfg = { ...cfg, model: DEFAULT_LOCAL_MODEL };
   // Only a PolyStrata TARGET (local port 8080, or a qwen4/polystrata model on a local host) keeps the
   // llama.cpp-style keys, with the Qwen 4 anti-loop dials ENFORCED. OmniRoute (127.0.0.1:20128), cloud
   // proxies and external URLs lose them from a COPY (the caller's cfg is never mutated).
   let sampling = cfg.sampling;
-  const polyStrataTarget = isPolyStrataTarget({ url: cfg.url, model: cfg.model });
+  const polyStrataTarget = isPolyStrataTarget({ url: cfg.url, model: cfg.model, local: cfg.local });
   if (polyStrataTarget) {
     const requestedEffort = String(sampling?.reasoning_effort ?? "").toLowerCase();
     const explicitCtk = sampling?.chat_template_kwargs && typeof sampling.chat_template_kwargs === "object"
@@ -301,7 +305,7 @@ function requestBody(cfg) {
     sampling = { ...polyStrataSampling(baseSampling), cache_prompt: true };
     if (protocol !== "openai") { delete sampling.reasoning_effort; delete sampling.reasoning_budget_tokens; delete sampling.cache_prompt; }
   } else {
-    const localEndpoint = isLocalEndpoint(cfg.url);
+    const localEndpoint = cfg.local !== false && isLocalEndpoint(cfg.url);
     const localInferenceEndpoint = localEndpoint && !isOmniRouteEndpoint(cfg.url);
     if (localInferenceEndpoint) sampling = { ...LOCAL_SAMPLING_DEFAULTS, ...sampling };
     if (sampling) {
@@ -491,7 +495,6 @@ function parseTextToolCallsFromContent(text, tools, emit) {
       const obj = rawObj.args ? rawObj : { name: rawObj.name, args: rawObj.arguments ?? rawObj.args };
       if (obj && typeof obj.name === "string" && obj.name) {
         const id = 'txt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-        const tc = { id, name: obj.name, args: obj.args ?? {} };
         emit({ toolCallStart: { id, name: obj.name } });
         emit({ toolDelta: { index: 0, id, name: obj.name, args: JSON.stringify(obj.args ?? {}) } });
         // Store in tools map for final aggregation
@@ -776,7 +779,7 @@ async function testModel(cfg) {
 
 /** Provider-side speech-to-text (settings voice.stt = "provider"). 16 kHz mono WAV bytes. */
 async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
-  const { url: ep, headers } = endpoint(cfg, "chat");
+  const { headers } = endpoint(cfg, "chat"); // auth only; the transcription path is built from base
   const base = baseUrl(cfg.url);
   const form = new FormData();
   form.append("file", new Blob([Buffer.from(wavBase64, "base64")], { type: mime }), "audio.wav");
@@ -790,4 +793,4 @@ async function transcribeAudio(cfg, wavBase64, mime = "audio/wav") {
   return data.text ?? "";
 }
 
-module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, resolveLocalModel, DEFAULT_LOCAL_MODEL, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, sanitizeCloudRequest, isPersonalSafeEndpoint, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };
+module.exports = { baseUrl, endpoint, complete, completeStream, completeWithFallback, fetchModels, resolveLocalModel, DEFAULT_LOCAL_MODEL, testModel, transcribeAudio, parseResponse, httpError, openaiBody, parseTextToolCallsFromContent, isLocalEndpoint, isPolyStrata, isPolyStrataTarget, isOmniRouteEndpoint, polyStrataSampling, stripRawToolCallTags, mergeToolCalls, sanitizeCloudRequest, isPersonalSafeEndpoint, LOCAL_SAMPLING_DEFAULTS, POLYSTRATA_SAMPLING, requestBody };

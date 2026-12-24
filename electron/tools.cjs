@@ -1015,6 +1015,11 @@ const BUILTIN_TOOLS = [
 
 /** Opens a target with its default handler. Injectable openers keep it unit-testable
  *  without Electron (tests run under plain node). Modes: url | path | app. */
+/** Characters an executable name may contain: word chars, space, dot, dash, plus, colon,
+ *  slashes and backslashes (paths like "C:\Program Files\App\app.exe"). Anything shell-relevant
+ *  (& | $ ` ; " ' % \n) is refused before the command string is ever built. */
+const OPEN_APP_NAME_RE = /^[\w .+\-/:\\]{1,120}$/;
+
 async function openTarget(target, { args = [], projectDir, shellImpl = null, execImpl = null } = {}) {
   const t = String(target ?? "").trim();
   if (!t) return { ok: false, error: "target is required" };
@@ -1053,14 +1058,24 @@ async function openTarget(target, { args = [], projectDir, shellImpl = null, exe
   }
   // a path that is not on disk is not an app name: report it, never hand it to the shell (no OS error popup)
   if (path.isAbsolute(t) || /[\\/]/.test(t)) return { ok: false, error: `not found: ${abs}` };
-  // 3) app name / executable -> launch detached with optional args
+  // 3) app name / executable -> launch detached with optional args.
+  // The command string DOES go through a shell (`start` on Windows needs cmd.exe), so the app
+  // name is allow-listed and always quoted: "notepad" and "C:\Program Files\x.exe" pass, while
+  // "a & calc" / "$(rm -rf)" / "notepad;curl evil" never reach the shell as syntax.
+  if (!OPEN_APP_NAME_RE.test(t)) {
+    return { ok: false, error: `refusing to launch "${truncate(t, 60)}": an app name may not contain shell metacharacters` };
+  }
+  const badArg = (Array.isArray(args) ? args : []).find((a) => /["`$;&|\n\r]/.test(String(a ?? "")));
+  if (badArg !== undefined) {
+    return { ok: false, error: `refusing to pass argument "${truncate(String(badArg), 60)}": it contains a shell metacharacter` };
+  }
   const safeArgs = (Array.isArray(args) ? args : []).slice(0, 8).map((a) => JSON.stringify(String(a)));
-  const hasSpace = /\s/.test(t);
+  const quoted = JSON.stringify(t);
   const cmd = process.platform === "win32"
-    ? `start "" ${hasSpace ? JSON.stringify(t) : t}${safeArgs.length ? " " + safeArgs.join(" ") : ""}`
+    ? `start "" ${quoted}${safeArgs.length ? " " + safeArgs.join(" ") : ""}`
     : process.platform === "darwin"
-      ? `open -a ${JSON.stringify(t)}${safeArgs.length ? " --args " + safeArgs.join(" ") : ""}`
-      : `${hasSpace ? JSON.stringify(t) : t}${safeArgs.length ? " " + safeArgs.join(" ") : ""}`;
+      ? `open -a ${quoted}${safeArgs.length ? " --args " + safeArgs.join(" ") : ""}`
+      : `${quoted}${safeArgs.length ? " " + safeArgs.join(" ") : ""}`;
   return execOpen(cmd, t, "app", execImpl, true);
 }
 

@@ -126,7 +126,16 @@ const browserGlobals = {
 };
 
 const rules = {
-  "no-unused-vars": "warn",
+  // Warn on genuinely dead bindings, but not on the two idioms this codebase uses
+  // deliberately: `{ apiKeyEnc, ...rest } = e` to drop a secret key, and named-but-unused
+  // callback params that document a signature ( (_e, payload) => … ).
+  "no-unused-vars": ["warn", {
+    "args": "after-used",
+    "argsIgnorePattern": "^_",
+    "caughtErrors": "none",
+    "ignoreRestSiblings": true,
+    "varsIgnorePattern": "^_",
+  }],
   "no-undef": "error"
 };
 

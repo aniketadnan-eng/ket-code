@@ -388,7 +388,10 @@ async function runChatTurn(event, { sessionId, mode: appMode, text, modelId, per
   // so ONE poisoned empty reply silently kills EVERY later message in the session
   // ("after a problem, no messages come from my models"). Drop empty bot messages here;
   // providers.cjs drops them defensively too.
-  const useV2 = true;
+  // Real engine switch (Settings -> pipeline.engine). "v2" is the tiered Engine v2 path;
+  // "legacy" drops back to the V5 agent loop. Anything else stays on v2, so a stale value in a
+  // hand-edited settings.json can never silently change which engine answers.
+  const useV2 = String(stores.settings.get()?.pipeline?.engine || "v2").toLowerCase() !== "legacy";
   // Local models get smaller historical tool results so prompt reads stay fast.
   const firstIsLocal = useV2 && require("./engine/adapters.cjs").isLocalEntry(entries[0]);
   const localHistoryCaps = firstIsLocal
@@ -782,7 +785,8 @@ async function runSmoke() {
   let modelId = null;
   try {
     if (!stores.keystore.list().length) {
-      const seeded = stores.keystore.save({ name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1", protocol: "openai", model: "swift-qwen4", apiKey: "", local: true });
+      const { LOCAL_BASE_URL, DEFAULT_LOCAL_MODEL_ID } = require("./local-model.cjs");
+      const seeded = stores.keystore.save({ name: `local Qwen4 (PolyStrata)`, url: LOCAL_BASE_URL, protocol: "openai", model: DEFAULT_LOCAL_MODEL_ID, apiKey: "", local: true });
       modelId = seeded && seeded.id;
     } else {
       modelId = stores.keystore.first() && stores.keystore.first().id;

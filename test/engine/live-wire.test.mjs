@@ -82,6 +82,13 @@ function bodyOf(init) {
   return JSON.parse(String(init.body));
 }
 
+/** The call that went to the entry under test. Local helper calls (intent gate / diff critic)
+ *  now travel the SAME provider path as cloud calls, so they are visible at the fetch boundary
+ *  too — the assertions below must not accidentally inspect one of those instead. */
+function primaryCalls(port = "127.0.0.1:59999") {
+  return fetchCalls.filter((c) => c.url.includes(port));
+}
+
 let origFetch;
 let fetchCalls;
 
@@ -123,8 +130,9 @@ describe("Live wire: user prompt reaches the real HTTP JSON body (OpenAI / Anthr
 
       expect(res.ok).toBe(true);
       expect(res.text).toBe("4");
-      expect(fetchCalls.length).toBe(1);
-      const body = fetchCalls[0].body;
+      const toPrimary = primaryCalls();
+      expect(toPrimary.length).toBe(1);
+      const body = toPrimary[0].body;
       const userMsg = body.messages.find((m) => m.role === "user");
       expect(userMsg).toBeTruthy();
       expect(JSON.stringify(userMsg.content)).toContain("whats 2+2");
@@ -151,7 +159,7 @@ describe("Live wire: user prompt reaches the real HTTP JSON body (OpenAI / Anthr
       const adapters = createLiveAdapters({ entries, settings: closedLocalSettings(tmp), sessionId: "s-anth" });
       const res = await runTurn({ ...adapters, userText: "whats 2+2", mode: "auto", entries, settings: closedLocalSettings(tmp) });
       expect(res.text).toBe("4");
-      const body = fetchCalls[0].body;
+      const body = primaryCalls()[0].body;
       const flat = JSON.stringify(body.messages);
       expect(flat).toContain("whats 2+2");
       expect(body.system).toContain("Ket");
@@ -170,7 +178,7 @@ describe("Live wire: user prompt reaches the real HTTP JSON body (OpenAI / Anthr
       const adapters = createLiveAdapters({ entries, settings: closedLocalSettings(tmp), sessionId: "s-gem" });
       const res = await runTurn({ ...adapters, userText: "whats 2+2", mode: "auto", entries, settings: closedLocalSettings(tmp) });
       expect(res.text).toBe("4");
-      const body = fetchCalls[0].body;
+      const body = primaryCalls()[0].body;
       expect(JSON.stringify(body.contents)).toContain("whats 2+2");
       expect(body.systemInstruction.parts[0].text).toContain("Ket");
       expect(body.tools[0].functionDeclarations.some((f) => f.name === "edit_file")).toBe(true);

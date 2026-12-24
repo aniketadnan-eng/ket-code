@@ -1,7 +1,6 @@
 // KetCode V5 — model keystore. The ONE source of truth for models (fix-pack §1): chat uses
 // exactly the entry picked in the composer. Keys are encrypted with the OS credential store
 // (Electron safeStorage / DPAPI) and are never sent to the renderer in any form.
-const fs = require("node:fs");
 const path = require("node:path");
 const { readJson, writeJsonAtomic, uid } = require("./util.cjs");
 
@@ -132,9 +131,13 @@ class Keystore {
     this.persist();
     return { ok: true, activeAccount: e.activeAccount, accounts: this.listAccounts(id) };
   }
-  /** The entry + decrypted key for one provider call. Never log or persist the result. */
+  /** The entry + decrypted key for one provider call. Never log or persist the result.
+   *  With no id, the first saved entry is the default. With an id that does not exist the
+   *  result is null — silently answering from a different (wrong, possibly paid) model is
+   *  worse than a "No model configured" error, and callers all handle null. */
   secret(id) {
-    const e = this.get(id) ?? this.first();
+    const want = String(id ?? "").trim();
+    const e = want ? this.get(want) : this.first();
     if (!e) return null;
     const { apiKeyEnc, accounts: rawAccounts, ...rest } = e;
     const primaryKey = this.decrypt(apiKeyEnc);

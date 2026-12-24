@@ -1,12 +1,12 @@
 'use strict';
-// Standalone verification for the new harness modules (no vitest in sandbox).
+// Standalone verification for the harness modules that are NOT covered by vitest
+// (hashline anchors + patch application). Run: node scripts/verify-harness-modules.cjs
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const hashline = require('../electron/engine/hashline.cjs');
-const tiers = require('../electron/engine/effort-tiers.cjs');
 
 let pass = 0;
 function ok(name, cond) {
@@ -69,42 +69,5 @@ const ex = hashline.executeHashEdits(tf, {
 ok('execute ok', ex.ok === true && ex.applied === 1);
 ok('execute wrote', fs.readFileSync(tf, 'utf8') === 'alpha\nBETA\ngamma\n');
 fs.unlinkSync(tf);
-
-// ---- effort-tiers: provider gating ----
-const gFast = tiers.buildTierParams('fast', { provider: 'gemini', coderModelName: 'gemini-2.0' });
-ok('gemini fast has top_k', gFast.params.top_k === 20);
-ok('gemini fast has reasoning none? omitted', gFast.params.reasoning_effort === undefined);
-ok('gemini never temp 0', gFast.params.temperature === 0.7);
-
-const oFast = tiers.buildTierParams('fast', { provider: 'openai', coderModelName: 'gpt-4o' });
-ok('openai fast no top_k', oFast.params.top_k === undefined);
-ok('openai fast has temp', oFast.params.temperature === 0.7);
-
-const aDebug = tiers.buildTierParams('debug', { provider: 'anthropic', coderModelName: 'claude-3-opus' });
-ok('anthropic debug uses thinking', aDebug.params.thinking && aDebug.params.thinking.budget_tokens === 1536);
-ok('anthropic debug no reasoning_effort', aDebug.params.reasoning_effort === undefined);
-
-const gDeep = tiers.buildTierParams('deep', { provider: 'gemini', coderModelName: 'gemini-2.0' });
-ok('gemini deep budget tokens', gDeep.params.reasoning_budget_tokens === 4096);
-ok('gemini deep max_tokens', gDeep.params.max_tokens === 12288);
-
-const oEdit = tiers.buildTierParams('edit', { provider: 'openai', coderModelName: 'gpt-4o' });
-ok('edit low effort', oEdit.params.reasoning_effort === 'low');
-
-// ---- no temp:0 even under override ----
-const ov = tiers.buildTierParams('deep', { provider: 'openai', coderModelName: 'gpt-4o', overrides: { temperature: 0 } });
-ok('override temp 0 dropped', ov.params.temperature === undefined);
-
-// ---- routeEffort ----
-ok('route debug', tiers.routeEffort('fix the failing test') === 'debug');
-ok('route edit', tiers.routeEffort('rename symbol') === 'edit');
-ok('route deep', tiers.routeEffort('research architecture') === 'deep');
-ok('route fast default', tiers.routeEffort('hi') === 'fast');
-
-// ---- detectProvider ----
-ok('detect claude', tiers.detectProvider('claude-3-7-sonnet', null) === 'anthropic');
-ok('detect gemini', tiers.detectProvider('gemini-2.0-flash', null) === 'gemini');
-ok('detect local', tiers.detectProvider('qwen2.5-7b', null) === 'ollama');
-ok('provider arg wins', tiers.detectProvider('gpt', 'gemini') === 'gemini');
 
 console.log(`\nALL ${pass} CHECKS PASSED`);

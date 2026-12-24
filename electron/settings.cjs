@@ -16,7 +16,7 @@ const DEFAULTS_SPEC = {
     rounds: S("int", 3, { min: 1, max: 30 }),
     maxSteps: S("int", 50, { min: 1, max: 200 }),
     maxTokens: S("int", 8192, { min: 256, max: 65536 }),
-    engine: S("enum", "v2", { enum: ["v2"] }),
+    engine: S("enum", "v2", { enum: ["v2", "legacy"] }),
     strategy: S("enum", "auto", { enum: ["auto", "cloud-first", "local-first"] }),
     swarm: S("bool", false),
     // V5.14.2: a provider that emits nothing for this long counts as stalled -> retry,
@@ -31,6 +31,10 @@ const DEFAULTS_SPEC = {
     roles: S("obj", { chat: "", planner: "", coder: "", local: "", verifier: "", decider: "", instructor: "", search: "", image: "" }),
     // V5.14.7 Claude-Code-style parallel sub-agents (spawn_subagents tool)
     subagents: { enabled: S("bool", true), max: S("int", 1, { min: 1, max: 6 }) },
+    // Per-worker wall-clock budgets (ms) for the orchestrator's plan-and-verify lanes.
+    // A local model is slower per step but never rate-limited, so it gets the longer budget.
+    localBudgetMs: S("int", 120000, { min: 20000, max: 900000 }),
+    cloudBudgetMs: S("int", 90000, { min: 20000, max: 900000 }),
   },
   // V5.14.18: weak-model mode. When the worker is a small/local model (or the user flips this),
   // the harness leans harder on verification, chunks work into <=3 steps, and appends a

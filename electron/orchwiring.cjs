@@ -39,9 +39,22 @@ function parseJsonLoose(text) {
   try { return JSON.parse(s.slice(start, end + 1)); } catch { return null; }
 }
 
-function entriesFor(stores) {
-  const picks = [stores.settings.get().models.pick, ...(stores.settings.get().models.fallbackOrder ?? [])]
-    .flat().filter((x) => x && x !== "auto");
+function entryIdForRole(stores, role) {
+  if (!role) return "";
+  try { return String(stores.settings.get()?.pipeline?.roles?.[role] || "").trim(); } catch { return ""; }
+}
+
+/** The model pool for one orchestrator job. `role` (planner | verifier | coder) puts the
+ *  matching role entry FIRST, so planning/reviewing actually use the models the user assigned
+ *  in Settings → Models instead of always falling onto the composer pick. The composer pick and
+ *  the fallback order stay behind it, so a role that is unset behaves exactly as before. */
+function entriesFor(stores, role = "") {
+  const cfg = stores.settings.get().models || {};
+  const picks = [
+    entryIdForRole(stores, role),
+    cfg.pick,
+    ...(cfg.fallbackOrder ?? []),
+  ].flat().filter((x) => x && x !== "auto");
   const out = [];
   for (const id of picks) {
     const s = stores.keystore.secret(id);
@@ -52,8 +65,8 @@ function entriesFor(stores) {
 }
 
 /** One plain (no tools) model call on the picked model. */
-async function askModel(stores, { system, user, signal, maxTokens = 1200, timeoutMs = 120000 }) {
-  const entries = entriesFor(stores);
+async function askModel(stores, { system, user, signal, maxTokens = 1200, timeoutMs = 120000, role = "" } = {}) {
+  const entries = entriesFor(stores, role);
   if (!entries.length) throw new Error("No model is set up - add one under the box first.");
   const e = entries[0];
   const res = await providers.completeWithFallback({
@@ -110,7 +123,7 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
           "FILES ALREADY CHANGED:", (changed || []).join(", ") || "(none yet)", "",
           "REVIEW POINTS FROM THE LAST ROUND:", (advice || []).length ? advice.map((p, i) => (i + 1) + ". " + p).join("\n") : "(none yet)",
         ].join("\n");
-        const text = await askModel(stores, { system: PLAN_SYSTEM, user, signal: sig || signal });
+        const text = await askModel(stores, { system: PLAN_SYSTEM, user, signal: sig || signal, role: "planner" });
         const obj = parseJsonLoose(text);
         if (!obj) return { tasks: [{ title: "Do the goal", detail: goal, role: "Coder", files: [] }] };
         return obj;
@@ -123,7 +136,7 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
           role: t.role || "Coder",
           task: [t.detail || t.title, "Files to change: " + ((t.files || []).length ? t.files.join(", ") : "choose the right files"), "Do only this step. Make the real edits with tools."].join("\n"),
         }));
-        const entries = entriesFor(stores);
+        const entries = entriesFor(stores, "coder");
         const r = await subagents.runSubagents(list, {
           ctx: agentContext(), entries, emit: (e) => send(runId, e), signal: sig || signal, mode: "auto",
         });
@@ -146,7 +159,7 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
         return out;
       },
 
-      async review({ goal, round, results, changed, signal: sig }) {
+      async review({ goal, round: _round, results, changed, signal: sig }) {
         const files = Array.isArray(changed) ? changed : [];
         if (files.length) {
           const pre = safe.verify({ files, checks: checksFor(files) });
@@ -155,7 +168,7 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
         const diff = (files.length ? safe.diff({ files, maxChars: 10000 }) : "") || (results || []).map((r) => r.diff || "").filter(Boolean).join("\n\n");
         const reports = (results || []).map((r, i) => "AGENT " + (i + 1) + " [" + (r.role || "Coder") + "]\n" + String(r.report || r.failed || "(no report)").slice(0, 600)).join("\n\n");
         const user = ["GOAL:", goal, "", "STAGE 1 VERIFY: " + (files.length ? "PASS" : "SKIPPED (no files)"), "CHANGED FILES:", files.join(", ") || "(none)", "", "UNIFIED DIFF:", diff || "(no diff captured)", "", "WORKER NOTES:", reports || "(none)"].join("\n");
-        const text = await askModel(stores, { system: REVIEW_SYSTEM, user, signal: sig || signal, maxTokens: 400 });
+        const text = await askModel(stores, { system: REVIEW_SYSTEM, user, signal: sig || signal, maxTokens: 400, role: "verifier" });
         const obj = parseJsonLoose(text);
         if (!obj) return { done: false, note: "review gave no JSON" };
         return { done: obj.done === true, note: String(obj.note || "") };
@@ -180,13 +193,10 @@ function registerOrchestratorIpc({ ipcMain, stores, app, agentContext, getWindow
           goal, "", "Apply these review points now, with real tool calls. Do not explain, just do it.",
           (points || []).map((p, i) => (i + 1) + ". " + p).join("\n"),
         ].join("\n");
-        const entries = entriesFor(stores);
-        const useV2 = true;
-        const engine = useV2 ? require("./engine/index.cjs") : require("./agent.cjs");
+        const entries = entriesFor(stores, "coder");
+        const engine = require("./engine/index.cjs");
         const ctx = agentContext();
-        const adapters = useV2
-          ? require("./engine/adapters.cjs").createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId: runId, signal: sig || signal })
-          : {};
+        const adapters = require("./engine/adapters.cjs").createLiveAdapters({ entries, settings: stores.settings, ctx, stores, sessionId: runId, signal: sig || signal });
         const r = await engine.runTurn({
           ...adapters,
           history: [], convSummary: "", userText: text, mode: "auto",

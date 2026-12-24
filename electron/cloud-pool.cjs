@@ -11,10 +11,8 @@
 "use strict";
 const lib = require("./providers.cjs");
 
-const LOCAL_ENTRY = Object.freeze({
-  id: "local-qwen4", name: "local Qwen4 (PolyStrata)", url: "http://127.0.0.1:8080/v1",
-  protocol: "openai", model: "swift-qwen4", apiKey: "",
-});
+// Same default local entry the adapters and the keystore seed use (electron/local-model.cjs).
+const { DEFAULT_LOCAL_ENTRY: LOCAL_ENTRY, isLocalModelEntry } = require("./local-model.cjs");
 
 const DEFAULTS = {
   timeoutMs: 60000,
@@ -175,7 +173,9 @@ async function defaultCallProvider(entry, taskSpec, { signal, timeoutMs } = {}) 
   const messages = Array.isArray(taskSpec.messages) && taskSpec.messages.length
     ? taskSpec.messages
     : [{ role: "user", text: String(taskSpec.prompt ?? taskSpec.goal ?? "") }];
-  const cfg = { url: entry.url, protocol: entry.protocol, model: entry.model, apiKey: entry.apiKey, messages, maxTokens: Number(taskSpec.maxTokens) || 4096 };
+  // `local` is what providers.cjs uses to decide sampling keys + the personal-context guard, so
+  // a localhost proxy in this pool is never mistaken for the user's own engine.
+  const cfg = { url: entry.url, protocol: entry.protocol, model: entry.model, apiKey: entry.apiKey, local: isLocalModelEntry(entry), messages, maxTokens: Number(taskSpec.maxTokens) || 4096 };
   if (taskSpec.temperature !== undefined) cfg.temperature = taskSpec.temperature;
   return lib.complete(cfg, { signal, timeoutMs });
 }

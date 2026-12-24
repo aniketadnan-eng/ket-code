@@ -34,8 +34,16 @@ function resolveConfinedPath(projectDir, targetPath, fullAccess = false) {
     return { ok: false, error: "projectDir is required for path resolution" };
   }
   const root = path.resolve(projectDir);
-  const rawTarget = String(targetPath ?? ".").replace(/\\/g, "/");
-  if (rawTarget.includes("\0")) return { ok: false, error: "Invalid path" };
+  const raw = String(targetPath ?? ".");
+  if (raw.includes("\0")) return { ok: false, error: "Invalid path" };
+  // A Windows absolute path is only absolute on Windows. Elsewhere the backslash→slash
+  // rewrite below turns "C:\Windows\win.ini" into a legal-looking RELATIVE path that resolves
+  // inside the project, so the escape test would pass and a file literally named "C:/Windows/…"
+  // would be opened. Refuse it instead — the model clearly meant a system path.
+  if (process.platform !== "win32" && (/^[a-zA-Z]:[\\/]/.test(raw) || /^[\\/]{2}/.test(raw))) {
+    return { ok: false, error: `Path '${raw}' is a Windows absolute path and cannot be reached from '${root}'` };
+  }
+  const rawTarget = raw.replace(/\\/g, "/");
   const resolved = path.resolve(root, rawTarget);
 
   if (fullAccess === true) {
@@ -78,7 +86,7 @@ function resolveConfinedPath(projectDir, targetPath, fullAccess = false) {
 }
 
 /** Returns a small action-oriented context block around the line where an edit failed. */
-function editContext(content, needle, lineHint) {
+function editContext(content, needle) { // (lineHint was dropped: the slice is centred on the needle itself)
   const lines = content.split(/\r?\n/);
   const preview = lines.slice(0, 60).join("\n");
   const target = String(needle || "").split(/\r?\n/)[0].trim();

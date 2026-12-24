@@ -1,10 +1,16 @@
 // KetCode V5 — model dialog (simple 4 fields + Advanced) and the grouped Models settings page.
 import React, { useEffect, useState } from "react";
 
+// Presets fill name + URL + the two classifications KetCode routes on. PolyStrata serves Qwen4 on
+// 127.0.0.1:8080 (the local engine); OmniRoute on :20128 is a proxy ON this machine that forwards
+// to other providers, so it is "cloud" — otherwise it would be sent llama.cpp-only options and be
+// treated as private when it is not.
+// [chip label, model name, url, runsOn, costTier]
 const PRESETS = [
-  ["FreeLLMAPI (local)", "FreeLLMAPI", "http://127.0.0.1:31415/v1/chat/completions"],
-  ["NanoGPT", "NanoGPT", "https://nano-gpt.com/api/v1/chat/completions"],
-  ["Custom", "", ""],
+  ["Local Qwen4 (PolyStrata)", "Local Qwen4", "http://127.0.0.1:8080/v1", "local", "local"],
+  ["OmniRoute (local proxy)", "OmniRoute", "http://127.0.0.1:20128/v1", "cloud", "free"],
+  ["NanoGPT", "NanoGPT", "https://nano-gpt.com/api/v1/chat/completions", "cloud", "free"],
+  ["Custom", "", "", "auto", "unknown"],
 ];
 const ROLES = [
   ["chat", "Chat (final reply)"], ["decider", "Decider"], ["instructor", "Instructor"],
@@ -16,7 +22,7 @@ const TIER_DEFS = [
   ["chat", "Chat", "Answers you in plain talk. Tools are still available if you ask for work.", "Reply"],
   ["planner", "Planner", "Reasons and writes the plan for big tasks and Plan mode. Use a big-context free model (e.g. Gemini).", "Plan"],
   ["coder", "Coder / Subagent", "Reads, writes and runs tools. Parallel helpers use it too.", "Build"],
-  ["local", "Local core", "Your Qwen4-35B. Codes everything locally: fast, private, never rate-limited.", "Local"],
+  ["local", "Local core", "The model on your own machine (usually Qwen4-35B on port 8080). Also does intent, summaries and diff review: fast, private, never rate-limited.", "Local"],
   ["verifier", "Verifier", "A DIFFERENT free cloud model that independently reviews the executed work and flags bugs. Use a model other than the Planner for best results.", "Verify"],
 ];
 
@@ -28,6 +34,8 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   const [type, setType] = useState(edit?.type === "manual" ? "Manual (per role)" : "Single API");
   const [protocol, setProtocol] = useState(edit?.protocol ?? "openai");
   const [vision, setVision] = useState(edit?.supportsVision === true);
+  // "auto" = let KetCode classify (explicit port / qwen name on a local host).
+  const [localMode, setLocalMode] = useState(edit?.local === true ? "local" : edit?.local === false ? "cloud" : "auto");
   const [costTier, setCostTier] = useState(edit?.costTier ?? "unknown");
   const [showKey, setShowKey] = useState(false);
   const [st, setSt] = useState({ cls: "", text: "" });
@@ -39,6 +47,8 @@ export function ModelDialog({ edit, onClose, onSaved }) {
     setChip(i);
     setName(p[1]);
     setUrl(p[2]);
+    if (p[3]) setLocalMode(p[3]);
+    if (p[4]) setCostTier(p[4]);
   }
   function addPath() {
     let u = url.replace(/\/+$/, "");
@@ -65,7 +75,7 @@ export function ModelDialog({ edit, onClose, onSaved }) {
   async function save() {
     if (!url) { setSt({ cls: "bad", text: "URL is required." }); return; }
     try {
-      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier, supportsVision: vision });
+      await window.ketcode.models.save({ id: edit?.id ?? "", name: name || "My model", url, protocol, type: type === "Manual (per role)" ? "manual" : "single", apiKey: key, model, costTier, supportsVision: vision, local: localMode === "auto" ? null : localMode === "local" });
       onSaved();
       onClose();
     } catch (e) { setSt({ cls: "bad", text: e.message }); }
@@ -117,7 +127,15 @@ export function ModelDialog({ edit, onClose, onSaved }) {
                 <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />
                 Can read images (vision)
               </label>
-              <div className="hint">Turn on only for a vision model (Qwen-VL, Gemini, GPT-4o…). Images are still sent only when this chat allows cloud images. Local Qwen4 is text only.</div>
+              <div className="hint">Turn on only for a vision model (Qwen-VL, Gemini, GPT-4o…). The Local core is assumed to read images unless you turn this off; a CLOUD model only ever gets an image when it is marked here AND the chat allows cloud images.</div>
+            </div>
+            <div className="f"><label>Runs on</label>
+              <select value={localMode} onChange={(e) => setLocalMode(e.target.value)}>
+                <option value="auto">Auto-detect</option>
+                <option value="local">My machine (local model)</option>
+                <option value="cloud">Cloud / proxy (even if the URL is localhost)</option>
+              </select>
+              <div className="hint">Auto-detect calls an entry local when it serves the local port :8080, or has a qwen model name on a localhost/LAN address. A local proxy that forwards to paid models (OmniRoute :20128) should be Cloud: it must not receive llama.cpp-only options, and it is not private. This is the single switch behind the Local / Cloud badge in the list.</div>
             </div>
           </details>
         </div>
@@ -275,7 +293,7 @@ export function ModelsPage({ models, onModels, toast }) {
     return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
   });
   const roleLabel = (role, id) => {
-    if (!id) return role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "verifier" ? "off (no verifier)" : role === "coder" ? "same as Chat" : "auto (local on :8080)";
+    if (!id) return role === "chat" ? "same as composer pick" : role === "planner" ? "off (no planner)" : role === "verifier" ? "off (no verifier)" : role === "coder" ? "same as Chat" : "auto (Local badge, else port 8080)";
     return (models.find((m) => m.id === id) || { name: "(missing model)" }).name;
   };
 
