@@ -5,14 +5,15 @@
   "main": "electron/main.cjs",
   "scripts": {
     "build:renderer": "node scripts/build-renderer.cjs",
-    "preview:ui": "node scripts/build-renderer.cjs && node scripts/make-preview-page.cjs",
     "verify": "npm run lint && npm run build:renderer && node scripts/verify-harness-modules.cjs && vitest run --reporter=dot",
     "test": "vitest run --reporter=dot",
     "lint": "eslint .",
     "selftest": "electron . --selftest",
     "smoke": "electron . --smoke",
     "doctor": "electron scripts/doctor.cjs",
-    "start": "electron ."
+    "start": "electron .",
+    "preview": "node scripts/ui-preview.cjs",
+    "preview:check": "node scripts/ui-boot-check.mjs"
   },
   "keywords": [],
   "author": "Aniket",

@@ -114,8 +114,27 @@ node scripts/build-renderer.cjs
 npx electron . --selftest      # gate: prints SELFTEST OK
 npx electron . --smoke         # gate: element assertions, prints SMOKE OK
 npx vitest run                 # unit tests
+npm run preview                # the whole UI in a browser, no Electron (see below)
+npm run preview:check          # 24 headless assertions against that preview
 ./build_exe.ps1                # full build + gates on the built exe
 ```
+
+### Previewing the UI without Electron
+`npm run preview` (→ `scripts/ui-preview.cjs`) builds `dist/`, then serves the real renderer
+with the real stores and the real Engine v2, so you can click the actual app on
+`http://localhost:4173`. `electron/preload.cjs` is parsed for its `ipcRenderer.invoke` /
+`ipcRenderer.on` surface and mirrored by a same-origin bridge (`scripts/preview-bridge.js`:
+`POST /__api` + `EventSource` on `/__sse`), and two throwaway OpenAI-compatible servers answer
+on `127.0.0.1:8080` (local engine) and `127.0.0.1:20128` (localhost proxy) so the local/cloud
+classifier has all three endpoint shapes to work with.
+
+Everything is in temp dirs unless you pass `--data`/`--project`/`--keep`. Try
+`list what files are in the folder` (local tier), then `use coder, list what files are in the
+folder` — the harness override must keep the local engine completely idle. `npm run preview`
+also prints `/harness.json`: per turn, which endpoint answered, the tools it ran and the
+llama.cpp-only sampling keys that were sent (they must never reach the proxy entry).
+`npm run preview:check` asserts the same thing headlessly in jsdom
+(`npm i --no-save jsdom` first; jsdom is not an app dependency).
 
 ## Data (all local, %LOCALAPPDATA%\KetCode)
 sessions.json, routine.json + routine-config.json, alerts.json, study.json, models.json

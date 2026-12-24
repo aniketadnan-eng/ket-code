@@ -193,6 +193,17 @@ export default [
     rules
   },
   {
+    // Browser code shipped by the UI preview server (scripts/ui-preview.cjs injects it into
+    // dist/ui.html): a plain script tag with window globals, not a Node module.
+    files: ["scripts/preview-bridge.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "script",
+      globals: { ...browserGlobals, EventSource: "readonly" }
+    },
+    rules
+  },
+  {
     // Browser test bridge loaded by dist/check.html.
     files: ["test/test-bridge.js"],
     languageOptions: {
